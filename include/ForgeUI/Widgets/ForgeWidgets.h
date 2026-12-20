@@ -69,6 +69,18 @@ bool SliderInt(std::string_view label, int32_t* value, int32_t min, int32_t max,
 
 bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& style = {}, ForgeContext* ctx = nullptr);
 
+enum class ForgeLabelPlacement : uint8_t {
+    Right = 0, // Box on left, label to the right (default, matches Dear ImGui)
+    Above = 1, // Label above full-width box (modern form layout)
+    Left  = 2, // Fixed label column on left, box on right
+    None  = 3  // Label hidden (still used for widget ID)
+};
+
+void SetDefaultLabelPlacement(ForgeLabelPlacement placement) noexcept;
+ForgeLabelPlacement GetDefaultLabelPlacement() noexcept;
+void PushLabelPlacement(ForgeLabelPlacement placement) noexcept;
+void PopLabelPlacement() noexcept;
+
 bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, const ForgeDimension& width = ForgeDimension::Px(200.0f), ForgeContext* ctx = nullptr);
 
 bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const* items, size_t itemCount, bool* isOpen, const ForgeDimension& width = ForgeDimension::Px(200.0f), ForgeContext* ctx = nullptr);

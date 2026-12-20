@@ -76,6 +76,27 @@ FORGE_TEST(Widgets_SliderFloatClamping) {
     return true;
 }
 
+FORGE_TEST(Widgets_SliderFloatNoCrossWindowCapture) {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+
+    float val = 0.25f;
+    ctx.BeginFrame();
+    forge::ForgeInputState& input = ctx.GetInput();
+    // Same Y row (y=10), far outside slider X bounds [0..200], while idle
+    input.mousePos = forge::ForgeVec2(500.0f, 10.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+
+    bool changed = forge::SliderFloat("CrossWinTest", &val, 0.0f, 1.0f, forge::ForgeDimension::Px(200.0f));
+    if (changed) return false;
+    if (val != 0.25f) return false;
+    if (input.activeId != forge::FORGE_INVALID_ID) return false;
+
+    ctx.EndFrame();
+    return true;
+}
+
 FORGE_TEST(Widgets_CheckboxToggle) {
     forge::ForgeContext ctx;
     forge::SetCurrentContext(&ctx);
@@ -235,6 +256,7 @@ FORGE_TEST(Widgets_ContainerStackOverflowProtection) {
 void RegisterWidgetsTests() {
     RegisterTest("Widgets_ButtonInteraction", Test_Widgets_ButtonInteraction);
     RegisterTest("Widgets_SliderFloatClamping", Test_Widgets_SliderFloatClamping);
+    RegisterTest("Widgets_SliderFloatNoCrossWindowCapture", Test_Widgets_SliderFloatNoCrossWindowCapture);
     RegisterTest("Widgets_CheckboxToggle", Test_Widgets_CheckboxToggle);
     RegisterTest("Widgets_TextInputEditing", Test_Widgets_TextInputEditing);
     RegisterTest("Widgets_ScrollViewClipping", Test_Widgets_ScrollViewClipping);
