@@ -20,7 +20,9 @@
 #include "ForgeUI/Platform/ForgePlatform_GLFW.h"
 #include "ForgeUI/Backend/ForgeBackend_Null.h"
 #include "ForgeUI/Backend/ForgeBackend_CPU.h"
+#if !defined(FORGE_HAS_OPENGL) || FORGE_HAS_OPENGL
 #include "ForgeUI/Backend/ForgeBackend_OpenGL.h"
+#endif
 #include "ForgeUI/Backend/ForgeBackend_DX11.h"
 #include "ForgeUI/Backend/ForgeBackend_Vulkan.h"
 #include "ForgeUI/Backend/ForgeBackend_Metal.h"

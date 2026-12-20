@@ -6,8 +6,16 @@ int main() {
     forge::ForgeContext ctx;
     forge::SetCurrentContext(&ctx);
 
-    forge::ForgeBackend_OpenGL glBackend;
-    glBackend.Initialize();
+#if defined(FORGE_HAS_METAL) && FORGE_HAS_METAL
+    forge::ForgeBackend_Metal primaryBackend;
+#elif defined(FORGE_HAS_DX11) && FORGE_HAS_DX11
+    forge::ForgeBackend_DX11 primaryBackend;
+#elif !defined(FORGE_HAS_OPENGL) || FORGE_HAS_OPENGL
+    forge::ForgeBackend_OpenGL primaryBackend;
+#else
+    forge::ForgeBackend_Null primaryBackend;
+#endif
+    primaryBackend.Initialize();
 
     forge::ForgeBackend_CPU cpuBackend;
     cpuBackend.Initialize();
@@ -49,7 +57,7 @@ int main() {
             input.mouseDown[0] = true;
         }
 
-        glBackend.BeginFrame(1920, 1080);
+        primaryBackend.BeginFrame(1920, 1080);
         cpuBackend.BeginFrame(1920, 1080);
 
         if (forge::BeginWindow("Forge Engine Control Center", &winX, &winY, &winW, &winH)) {
@@ -95,8 +103,8 @@ int main() {
 
         ctx.EndFrame();
 
-        glBackend.RenderDrawList(&ctx.GetDrawList());
-        glBackend.EndFrame();
+        primaryBackend.RenderDrawList(&ctx.GetDrawList());
+        primaryBackend.EndFrame();
 
         cpuBackend.RenderDrawList(&ctx.GetDrawList());
         cpuBackend.EndFrame();
@@ -116,7 +124,7 @@ int main() {
 
     printf("Showcase Simulation successfully completed with 0 errors.\n");
 
-    glBackend.Shutdown();
+    primaryBackend.Shutdown();
     cpuBackend.Shutdown();
     return 0;
 }

@@ -8,16 +8,6 @@ namespace forge {
 
 typedef void* (*ForgeGLLoaderFunc)(const char* name);
 
-struct ForgeBackendStats {
-    uint32_t drawCallCount = 0;
-    uint32_t vertexCount = 0;
-    uint32_t indexCount = 0;
-    uint32_t vboBytes = 0;
-    uint32_t iboBytes = 0;
-    uint32_t vboCapacity = 0;
-    uint32_t iboCapacity = 0;
-};
-
 struct ForgeGLStateBackup {
     int32_t activeTexture = 0;
     int32_t program = 0;
@@ -57,6 +47,10 @@ public:
 
     // Configure font atlas decoding mode: 0 = smooth alpha, 1 = RGB MSDF with pxRange.
     void SetTextMode(int32_t mode, float pxRange = 4.0f, float atlasSize = 256.0f);
+
+    // Select GLSL 330 core (desktop OpenGL) or GLSL ES 3.00 (OpenGL ES 3.0 / WebGL2).
+    void SetShaderProfile(ForgeShaderProfile profile);
+    ForgeShaderProfile GetShaderProfile() const { return m_ShaderProfile; }
 
     const ForgeBackendStats& GetBackendStats() const { return m_Stats; }
 
@@ -111,6 +105,7 @@ private:
     uint32_t m_VBOSize;
     uint32_t m_IBOSize;
 
+    ForgeShaderProfile m_ShaderProfile;
     bool m_GLLoaded;
 };
 

@@ -4,6 +4,16 @@
 
 namespace forge {
 
+struct ForgeBackendStats {
+    uint32_t drawCallCount = 0;
+    uint32_t vertexCount = 0;
+    uint32_t indexCount = 0;
+    uint32_t vboBytes = 0;
+    uint32_t iboBytes = 0;
+    uint32_t vboCapacity = 0;
+    uint32_t iboCapacity = 0;
+};
+
 class IForgeBackend {
 public:
     virtual ~IForgeBackend() {}

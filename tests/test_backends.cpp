@@ -1,6 +1,8 @@
 #include "ForgeUI/Backend/ForgeBackend_Null.h"
 #include "ForgeUI/Backend/ForgeBackend_CPU.h"
+#if !defined(FORGE_HAS_OPENGL) || FORGE_HAS_OPENGL
 #include "ForgeUI/Backend/ForgeBackend_OpenGL.h"
+#endif
 #include "ForgeUI/Backend/ForgeBackend_DX11.h"
 #include "ForgeUI/Backend/ForgeBackend_Vulkan.h"
 #include "ForgeUI/Backend/ForgeBackend_Metal.h"
@@ -10,6 +12,12 @@
 #include <string>
 #include <functional>
 #include <cstring>
+
+#if defined(_WIN32) && defined(FORGE_HAS_DX11) && FORGE_HAS_DX11
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#endif
 
 extern void RegisterTest(const std::string& name, std::function<bool()> func);
 #define FORGE_TEST(name) \
@@ -71,6 +79,7 @@ FORGE_TEST(Backends_CPUSoftwareRasterizer) {
     return true;
 }
 
+#if !defined(FORGE_HAS_OPENGL) || FORGE_HAS_OPENGL
 FORGE_TEST(Backends_OpenGLAndESValidation) {
     forge::ForgeBackend_OpenGL glBackend;
     if (!glBackend.Initialize()) return false;
@@ -126,8 +135,137 @@ FORGE_TEST(Backends_OpenGL_StateBackupAndCustomLoader) {
 
     return true;
 }
+#endif
+
+#if defined(_WIN32) && defined(FORGE_HAS_DX11) && FORGE_HAS_DX11
+FORGE_TEST(Backends_DX11_HardwareRenderAndReadback) {
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_11_0;
+    HRESULT hr = D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION,
+        &device, &featureLevel, &context);
+    if (FAILED(hr) || !device || !context) return false;
+
+    D3D11_TEXTURE2D_DESC rtDesc{};
+    rtDesc.Width = 64;
+    rtDesc.Height = 64;
+    rtDesc.MipLevels = 1;
+    rtDesc.ArraySize = 1;
+    rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rtDesc.SampleDesc.Count = 1;
+    rtDesc.Usage = D3D11_USAGE_DEFAULT;
+    rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    ID3D11Texture2D* rtTex = nullptr;
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (FAILED(device->CreateTexture2D(&rtDesc, nullptr, &rtTex)) || !rtTex) {
+        context->Release();
+        device->Release();
+        return false;
+    }
+    if (FAILED(device->CreateRenderTargetView(rtTex, nullptr, &rtv)) || !rtv) {
+        rtTex->Release();
+        context->Release();
+        device->Release();
+        return false;
+    }
+
+    context->OMSetRenderTargets(1, &rtv, nullptr);
+
+    forge::ForgeBackend_DX11 dxBackend;
+    dxBackend.SetDevice(device, context);
+    dxBackend.SetAutoClear(true, forge::ForgeColor(0.0f, 0.0f, 0.0f, 1.0f));
+    dxBackend.SetDisplayScale(1.0f, 1.0f);
+    dxBackend.SetTextMode(1, 4.0f, 512.0f);
+    if (!dxBackend.Initialize()) {
+        rtv->Release();
+        rtTex->Release();
+        context->Release();
+        device->Release();
+        return false;
+    }
+
+    // Create RGBA and RGB textures (RGB tests 24->32 expansion path)
+    uint8_t rgbaPixel[4] = { 255, 128, 64, 255 };
+    uint8_t rgbPixel[3] = { 200, 100, 50 };
+    uint64_t tRgba = dxBackend.CreateTexture(1, 1, rgbaPixel, true);
+    uint64_t tRgb = dxBackend.CreateTexture(1, 1, rgbPixel, false);
+    if (!tRgba || !tRgb) {
+        if (tRgba) dxBackend.DestroyTexture(tRgba);
+        if (tRgb) dxBackend.DestroyTexture(tRgb);
+        dxBackend.Shutdown();
+        rtv->Release();
+        rtTex->Release();
+        context->Release();
+        device->Release();
+        return false;
+    }
+    dxBackend.UpdateTexture(tRgba, 0, 0, 1, 1, rgbaPixel);
+
+    forge::ForgeArena arena(64 * 1024);
+    forge::ForgeDrawList drawList;
+    drawList.Initialize(&arena, 256, 512, 32);
+    // Solid opaque green rect covering center of 64x64 target (0xAABBGGRR -> R=0, G=255, B=0, A=255)
+    drawList.AddRect(forge::ForgeVec2(16, 16), forge::ForgeVec2(48, 48), 0xFF00FF00u);
+
+    dxBackend.BeginFrame(64, 64);
+    dxBackend.RenderDrawList(&drawList);
+    dxBackend.EndFrame();
+
+    const auto& stats = dxBackend.GetBackendStats();
+    bool ok = (stats.drawCallCount == 1 && stats.vertexCount == 4 && stats.indexCount == 6);
+
+    // Read back via staging texture to verify actual HLSL shader output
+    D3D11_TEXTURE2D_DESC stDesc = rtDesc;
+    stDesc.Usage = D3D11_USAGE_STAGING;
+    stDesc.BindFlags = 0;
+    stDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D* staging = nullptr;
+    if (ok && SUCCEEDED(device->CreateTexture2D(&stDesc, nullptr, &staging)) && staging) {
+        context->CopyResource(staging, rtTex);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+            const uint8_t* row = static_cast<const uint8_t*>(mapped.pData);
+            const uint8_t* inside = row + 32 * mapped.RowPitch + 32 * 4;
+            const uint8_t* outside = row + 4 * mapped.RowPitch + 4 * 4;
+            if (!(inside[0] == 0 && inside[1] == 255 && inside[2] == 0 && inside[3] == 255)) ok = false;
+            if (!(outside[0] == 0 && outside[1] == 0 && outside[2] == 0 && outside[3] == 255)) ok = false;
+            context->Unmap(staging, 0);
+        } else {
+            ok = false;
+        }
+        staging->Release();
+    } else {
+        ok = false;
+    }
+
+    dxBackend.DestroyTexture(tRgba);
+    dxBackend.DestroyTexture(tRgb);
+    dxBackend.Shutdown();
+    rtv->Release();
+    rtTex->Release();
+    context->Release();
+    device->Release();
+    return ok;
+}
+#endif
 
 FORGE_TEST(Backends_VulkanPipelineLayoutValidation) {
+    // Verify GLSL ES 3.00 and Vulkan GLSL 450 shader profiles are always present and complete.
+    forge::ForgeShaderSource esSrc = forge::ForgePipelines::GetShaderSource(
+        forge::ForgePipelineType::Unified, forge::ForgeShaderProfile::GLSL_ES_300);
+    if (!esSrc.vertexSource || !esSrc.fragmentSource) return false;
+    if (std::strstr(esSrc.vertexSource, "#version 300 es") == nullptr) return false;
+    if (std::strstr(esSrc.fragmentSource, "#version 300 es") == nullptr) return false;
+
+    forge::ForgeShaderSource vkSrc = forge::ForgePipelines::GetShaderSource(
+        forge::ForgePipelineType::Unified, forge::ForgeShaderProfile::Vulkan_GLSL_450);
+    if (!vkSrc.vertexSource || !vkSrc.fragmentSource) return false;
+    if (std::strstr(vkSrc.vertexSource, "#version 450") == nullptr) return false;
+    if (std::strstr(vkSrc.fragmentSource, "#version 450") == nullptr) return false;
+
     forge::ForgeBackend_Vulkan vkBackend;
     if (!vkBackend.Initialize()) return false;
 
@@ -136,9 +274,13 @@ FORGE_TEST(Backends_VulkanPipelineLayoutValidation) {
     vkBackend.EndFrame();
 
     uint64_t tex = vkBackend.CreateTexture(64, 64, nullptr);
+#if !defined(FORGE_HAS_VULKAN) || !FORGE_HAS_VULKAN
     if (tex == 0) return false;
-    vkBackend.UpdateTexture(tex, 0, 0, 32, 32, nullptr);
-    vkBackend.DestroyTexture(tex);
+#endif
+    if (tex != 0) {
+        vkBackend.UpdateTexture(tex, 0, 0, 32, 32, nullptr);
+        vkBackend.DestroyTexture(tex);
+    }
 
     vkBackend.Shutdown();
     return true;
@@ -153,8 +295,10 @@ FORGE_TEST(Backends_MetalAndDX11Validation) {
     metalBackend.EndFrame();
 
     uint64_t mTex = metalBackend.CreateTexture(128, 128, nullptr);
+#if !defined(__APPLE__) || !defined(FORGE_HAS_METAL) || !FORGE_HAS_METAL
     if (mTex == 0) return false;
-    metalBackend.DestroyTexture(mTex);
+#endif
+    if (mTex != 0) metalBackend.DestroyTexture(mTex);
     metalBackend.Shutdown();
 
     forge::ForgeBackend_DX11 dxBackend;
@@ -165,8 +309,10 @@ FORGE_TEST(Backends_MetalAndDX11Validation) {
     dxBackend.EndFrame();
 
     uint64_t dxTex = dxBackend.CreateTexture(128, 128, nullptr);
+#if !defined(_WIN32) || !defined(FORGE_HAS_DX11) || !FORGE_HAS_DX11
     if (dxTex == 0) return false;
-    dxBackend.DestroyTexture(dxTex);
+#endif
+    if (dxTex != 0) dxBackend.DestroyTexture(dxTex);
     dxBackend.Shutdown();
 
     return true;
@@ -175,8 +321,13 @@ FORGE_TEST(Backends_MetalAndDX11Validation) {
 void RegisterBackendTests() {
     RegisterTest("Backends_NullBackendLifecycle", Test_Backends_NullBackendLifecycle);
     RegisterTest("Backends_CPUSoftwareRasterizer", Test_Backends_CPUSoftwareRasterizer);
+#if !defined(FORGE_HAS_OPENGL) || FORGE_HAS_OPENGL
     RegisterTest("Backends_OpenGLAndESValidation", Test_Backends_OpenGLAndESValidation);
     RegisterTest("Backends_OpenGL_StateBackupAndCustomLoader", Test_Backends_OpenGL_StateBackupAndCustomLoader);
+#endif
+#if defined(_WIN32) && defined(FORGE_HAS_DX11) && FORGE_HAS_DX11
+    RegisterTest("Backends_DX11_HardwareRenderAndReadback", Test_Backends_DX11_HardwareRenderAndReadback);
+#endif
     RegisterTest("Backends_VulkanPipelineLayoutValidation", Test_Backends_VulkanPipelineLayoutValidation);
     RegisterTest("Backends_MetalAndDX11Validation", Test_Backends_MetalAndDX11Validation);
 }

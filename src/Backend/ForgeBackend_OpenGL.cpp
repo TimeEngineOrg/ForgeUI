@@ -6,6 +6,8 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(__linux__) || defined(__ANDROID__)
+#include <dlfcn.h>
 #endif
 
 namespace forge {
@@ -208,6 +210,26 @@ static void* GetGLProc(const char* name) {
         p = (void*)GetProcAddress(hModule, name);
     }
     return p;
+#elif defined(__linux__) || defined(__ANDROID__)
+    static void* s_EGL = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_GLOBAL);
+    if (!s_EGL) s_EGL = dlopen("libEGL.so", RTLD_LAZY | RTLD_GLOBAL);
+    if (s_EGL) {
+        typedef void* (*PFNEGLGETPROCADDRESS)(const char*);
+        static PFNEGLGETPROCADDRESS eglGetProcAddress_ = (PFNEGLGETPROCADDRESS)dlsym(s_EGL, "eglGetProcAddress");
+        if (eglGetProcAddress_) {
+            void* p = eglGetProcAddress_(name);
+            if (p) return p;
+        }
+    }
+    static void* s_GLES = dlopen("libGLESv2.so.2", RTLD_LAZY | RTLD_GLOBAL);
+    if (!s_GLES) s_GLES = dlopen("libGLESv2.so", RTLD_LAZY | RTLD_GLOBAL);
+    if (s_GLES) {
+        void* p = dlsym(s_GLES, name);
+        if (p) return p;
+    }
+    static void* s_GL = dlopen("libGL.so.1", RTLD_LAZY | RTLD_GLOBAL);
+    if (!s_GL) s_GL = dlopen("libGL.so", RTLD_LAZY | RTLD_GLOBAL);
+    return s_GL ? dlsym(s_GL, name) : nullptr;
 #else
     return nullptr;
 #endif
@@ -230,6 +252,11 @@ ForgeBackend_OpenGL::ForgeBackend_OpenGL()
     , m_ClipUBO(0)
     , m_VBOSize(0)
     , m_IBOSize(0)
+#if defined(FORGE_HAS_GLES) && FORGE_HAS_GLES
+    , m_ShaderProfile(ForgeShaderProfile::GLSL_ES_300)
+#else
+    , m_ShaderProfile(ForgeShaderProfile::GLSL_330_Core)
+#endif
     , m_GLLoaded(false) {
     for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
         m_Programs[i] = 0;
@@ -267,6 +294,10 @@ void ForgeBackend_OpenGL::SetTextMode(int32_t mode, float pxRange, float atlasSi
     m_TextMode = mode;
     m_PxRange = (pxRange > 0.0f) ? pxRange : 4.0f;
     m_AtlasInvSize = (atlasSize > 0.0f) ? (1.0f / atlasSize) : (1.0f / 256.0f);
+}
+
+void ForgeBackend_OpenGL::SetShaderProfile(ForgeShaderProfile profile) {
+    m_ShaderProfile = profile;
 }
 
 bool ForgeBackend_OpenGL::LoadGLFunctions() {
@@ -456,7 +487,7 @@ bool ForgeBackend_OpenGL::CreatePipelineShaders() {
 
     for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
         ForgePipelineType type = static_cast<ForgePipelineType>(i);
-        ForgeShaderSource src = ForgePipelines::GetShaderSource(type);
+        ForgeShaderSource src = ForgePipelines::GetShaderSource(type, m_ShaderProfile);
 
         GLuint vs = CompileShader(GL_VERTEX_SHADER, src.vertexSource);
         GLuint fs = CompileShader(GL_FRAGMENT_SHADER, src.fragmentSource);

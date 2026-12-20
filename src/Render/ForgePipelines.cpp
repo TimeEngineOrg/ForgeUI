@@ -271,8 +271,337 @@ void main() {
 }
 )";
 
-ForgeShaderSource ForgePipelines::GetShaderSource(ForgePipelineType pipeline) {
+// ------------------------------------------------------------------------------
+// GLSL ES 3.00 Unified Uber-Shader (Android / iOS / WebGL2 / Embedded Linux)
+// ------------------------------------------------------------------------------
+static const char* s_UnifiedVertexShader_ES300 = R"(#version 300 es
+precision highp float;
+precision highp int;
+
+layout(location = 0) in vec2 a_Pos;
+layout(location = 1) in vec2 a_UV;
+layout(location = 2) in uint a_Color;
+layout(location = 3) in uint a_HalfSizeQ;
+layout(location = 4) in uint a_ShapePacked;
+layout(location = 5) in uint a_ClipIndex;
+
+uniform mat4 u_Proj;
+
+out vec2 v_Pos;
+out vec2 v_UV;
+out vec4 v_Color;
+flat out vec2 v_HalfSize;
+flat out vec2 v_Params;
+flat out uint v_ShapeType;
+flat out uint v_CornerMask;
+flat out uint v_ClipIndex;
+
+void main() {
+    v_Pos = a_Pos;
+    v_UV = a_UV;
+
+    v_Color = vec4(
+        float((a_Color >>  0u) & 0xFFu) / 255.0,
+        float((a_Color >>  8u) & 0xFFu) / 255.0,
+        float((a_Color >> 16u) & 0xFFu) / 255.0,
+        float((a_Color >> 24u) & 0xFFu) / 255.0
+    );
+
+    float hw = float(a_HalfSizeQ & 0xFFFFu) * 0.25;
+    float hh = float((a_HalfSizeQ >> 16u) & 0xFFFFu) * 0.25;
+    v_HalfSize = vec2(hw, hh);
+
+    float radius = float(a_ShapePacked & 0xFFu) * 0.5;
+    float borderOrBlur = float((a_ShapePacked >> 8u) & 0xFFu) * 0.5;
+    v_Params = vec2(radius, borderOrBlur);
+
+    v_ShapeType = (a_ShapePacked >> 16u) & 0xFu;
+    v_CornerMask = (a_ShapePacked >> 20u) & 0xFu;
+    v_ClipIndex = a_ClipIndex & 0x7Fu;
+
+    gl_Position = u_Proj * vec4(a_Pos, 0.0, 1.0);
+}
+)";
+
+static const char* s_UnifiedFragmentShader_ES300 = R"(#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform ClipBlock {
+    vec4 u_ClipRects[128];
+};
+
+uniform sampler2D u_Texture;
+uniform int u_TextMode;
+uniform float u_PxRange;
+uniform vec2 u_AtlasInvSize;
+
+in vec2 v_Pos;
+in vec2 v_UV;
+in vec4 v_Color;
+flat in vec2 v_HalfSize;
+flat in vec2 v_Params;
+flat in uint v_ShapeType;
+flat in uint v_CornerMask;
+flat in uint v_ClipIndex;
+
+out vec4 o_Color;
+
+float SelectCornerRadius(vec2 p, float r, uint mask) {
+    uint bit;
+    if (p.x < 0.0) {
+        bit = (p.y < 0.0) ? 1u : 8u;
+    } else {
+        bit = (p.y < 0.0) ? 2u : 4u;
+    }
+    return ((mask & bit) != 0u) ? r : 0.0;
+}
+
+float RoundedBoxSDF(vec2 p, vec2 b, float r) {
+    float rc = clamp(r, 0.0, min(b.x, b.y));
+    vec2 q = abs(p) - b + vec2(rc);
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rc;
+}
+
+float Median(float r, float g, float b) {
+    return max(min(r, g), min(max(r, g), b));
+}
+
+void main() {
+    vec2 uvDeriv = fwidth(v_UV);
+
+    vec4 clip = u_ClipRects[v_ClipIndex];
+    vec2 cMin = step(clip.xy, v_Pos);
+    vec2 cMax = step(v_Pos, clip.zw);
+    float clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+
+    float alpha = 1.0;
+
+    if (v_ShapeType == 0u) {
+        alpha = 1.0;
+    } else if (v_ShapeType == 1u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+    } else if (v_ShapeType == 2u) {
+        float d = length(v_UV) - v_Params.x;
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+    } else if (v_ShapeType == 3u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float w = max(v_Params.y, 0.5);
+        float aa = max(max(uvDeriv.x, uvDeriv.y), 0.7);
+        float outer = clamp(0.5 - d / aa, 0.0, 1.0);
+        float inner = clamp(0.5 - (d + w) / aa, 0.0, 1.0);
+        alpha = outer * (1.0 - inner);
+    } else if (v_ShapeType == 4u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float blur = max(v_Params.y, 1.0);
+        alpha = 1.0 - smoothstep(-blur * 0.25, blur, d);
+        alpha *= alpha;
+    } else if (v_ShapeType == 5u) {
+        vec4 s = texture(u_Texture, v_UV);
+        if (u_TextMode == 1) {
+            float sd = Median(s.r, s.g, s.b);
+            vec2 unitRange = vec2(u_PxRange) * u_AtlasInvSize;
+            vec2 screenTexSize = vec2(1.0) / max(uvDeriv, vec2(1e-6));
+            float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
+            alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
+        } else {
+            alpha = s.a;
+        }
+    } else {
+        vec4 tex = texture(u_Texture, v_UV);
+        o_Color = vec4(tex.rgb * v_Color.rgb, tex.a * v_Color.a * clipMask);
+        return;
+    }
+
+    o_Color = vec4(v_Color.rgb, v_Color.a * alpha * clipMask);
+}
+)";
+
+// ------------------------------------------------------------------------------
+// Vulkan GLSL 450 Unified Uber-Shader (compile to SPIR-V via glslang/shaderc)
+// ------------------------------------------------------------------------------
+static const char* s_UnifiedVertexShader_Vulkan450 = R"(#version 450
+layout(location = 0) in vec2 a_Pos;
+layout(location = 1) in vec2 a_UV;
+layout(location = 2) in uint a_Color;
+layout(location = 3) in uint a_HalfSizeQ;
+layout(location = 4) in uint a_ShapePacked;
+layout(location = 5) in uint a_ClipIndex;
+
+layout(push_constant) uniform FrameConstants {
+    mat4 u_Proj;
+    int u_TextMode;
+    float u_PxRange;
+    vec2 u_AtlasInvSize;
+    int u_IsSRGB;
+} pc;
+
+layout(location = 0) out vec2 v_Pos;
+layout(location = 1) out vec2 v_UV;
+layout(location = 2) out vec4 v_Color;
+layout(location = 3) flat out vec2 v_HalfSize;
+layout(location = 4) flat out vec2 v_Params;
+layout(location = 5) flat out uint v_ShapeType;
+layout(location = 6) flat out uint v_CornerMask;
+layout(location = 7) flat out uint v_ClipIndex;
+
+void main() {
+    v_Pos = a_Pos;
+    v_UV = a_UV;
+
+    v_Color = vec4(
+        float((a_Color >>  0u) & 0xFFu) / 255.0,
+        float((a_Color >>  8u) & 0xFFu) / 255.0,
+        float((a_Color >> 16u) & 0xFFu) / 255.0,
+        float((a_Color >> 24u) & 0xFFu) / 255.0
+    );
+
+    float hw = float(a_HalfSizeQ & 0xFFFFu) * 0.25;
+    float hh = float((a_HalfSizeQ >> 16u) & 0xFFFFu) * 0.25;
+    v_HalfSize = vec2(hw, hh);
+
+    float radius = float(a_ShapePacked & 0xFFu) * 0.5;
+    float borderOrBlur = float((a_ShapePacked >> 8u) & 0xFFu) * 0.5;
+    v_Params = vec2(radius, borderOrBlur);
+
+    v_ShapeType = (a_ShapePacked >> 16u) & 0xFu;
+    v_CornerMask = (a_ShapePacked >> 20u) & 0xFu;
+    v_ClipIndex = a_ClipIndex & 0x7Fu;
+
+    gl_Position = pc.u_Proj * vec4(a_Pos, 0.0, 1.0);
+}
+)";
+
+static const char* s_UnifiedFragmentShader_Vulkan450 = R"(#version 450
+layout(push_constant) uniform FrameConstants {
+    mat4 u_Proj;
+    int u_TextMode;
+    float u_PxRange;
+    vec2 u_AtlasInvSize;
+    int u_IsSRGB;
+} pc;
+
+layout(set = 0, binding = 0, std140) uniform ClipBlock {
+    vec4 u_ClipRects[128];
+};
+layout(set = 1, binding = 0) uniform sampler2D u_Texture;
+
+layout(location = 0) in vec2 v_Pos;
+layout(location = 1) in vec2 v_UV;
+layout(location = 2) in vec4 v_Color;
+layout(location = 3) flat in vec2 v_HalfSize;
+layout(location = 4) flat in vec2 v_Params;
+layout(location = 5) flat in uint v_ShapeType;
+layout(location = 6) flat in uint v_CornerMask;
+layout(location = 7) flat in uint v_ClipIndex;
+
+layout(location = 0) out vec4 o_Color;
+
+float SelectCornerRadius(vec2 p, float r, uint mask) {
+    uint bit;
+    if (p.x < 0.0) {
+        bit = (p.y < 0.0) ? 1u : 8u;
+    } else {
+        bit = (p.y < 0.0) ? 2u : 4u;
+    }
+    return ((mask & bit) != 0u) ? r : 0.0;
+}
+
+float RoundedBoxSDF(vec2 p, vec2 b, float r) {
+    float rc = clamp(r, 0.0, min(b.x, b.y));
+    vec2 q = abs(p) - b + vec2(rc);
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rc;
+}
+
+float Median(float r, float g, float b) {
+    return max(min(r, g), min(max(r, g), b));
+}
+
+vec3 SRGBToLinear(vec3 c) {
+    vec3 lo = c / 12.92;
+    vec3 hi = pow((c + vec3(0.055)) / 1.055, vec3(2.4));
+    return mix(lo, hi, step(vec3(0.04045), c));
+}
+
+void main() {
+    vec2 uvDeriv = fwidth(v_UV);
+
+    vec4 clip = u_ClipRects[v_ClipIndex];
+    vec2 cMin = step(clip.xy, v_Pos);
+    vec2 cMax = step(v_Pos, clip.zw);
+    float clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+
+    float alpha = 1.0;
+
+    if (v_ShapeType == 0u) {
+        alpha = 1.0;
+    } else if (v_ShapeType == 1u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+    } else if (v_ShapeType == 2u) {
+        float d = length(v_UV) - v_Params.x;
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+    } else if (v_ShapeType == 3u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float w = max(v_Params.y, 0.5);
+        float aa = max(max(uvDeriv.x, uvDeriv.y), 0.7);
+        float outer = clamp(0.5 - d / aa, 0.0, 1.0);
+        float inner = clamp(0.5 - (d + w) / aa, 0.0, 1.0);
+        alpha = outer * (1.0 - inner);
+    } else if (v_ShapeType == 4u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float blur = max(v_Params.y, 1.0);
+        alpha = 1.0 - smoothstep(-blur * 0.25, blur, d);
+        alpha *= alpha;
+    } else if (v_ShapeType == 5u) {
+        vec4 s = texture(u_Texture, v_UV);
+        if (pc.u_TextMode == 1) {
+            float sd = Median(s.r, s.g, s.b);
+            vec2 unitRange = vec2(pc.u_PxRange) * pc.u_AtlasInvSize;
+            vec2 screenTexSize = vec2(1.0) / max(uvDeriv, vec2(1e-6));
+            float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
+            alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
+        } else {
+            alpha = s.a;
+        }
+    } else {
+        vec4 tex = texture(u_Texture, v_UV);
+        vec3 rgb = tex.rgb * v_Color.rgb;
+        if (pc.u_IsSRGB != 0) rgb = SRGBToLinear(rgb);
+        o_Color = vec4(rgb, tex.a * v_Color.a * clipMask);
+        return;
+    }
+
+    vec3 outRgb = v_Color.rgb;
+    if (pc.u_IsSRGB != 0) outRgb = SRGBToLinear(outRgb);
+    o_Color = vec4(outRgb, v_Color.a * alpha * clipMask);
+}
+)";
+
+ForgeShaderSource ForgePipelines::GetShaderSource(ForgePipelineType pipeline, ForgeShaderProfile profile) {
     ForgeShaderSource src{};
+    if (profile == ForgeShaderProfile::GLSL_ES_300) {
+        src.vertexSource = s_UnifiedVertexShader_ES300;
+        src.fragmentSource = s_UnifiedFragmentShader_ES300;
+        return src;
+    }
+    if (profile == ForgeShaderProfile::Vulkan_GLSL_450) {
+        src.vertexSource = s_UnifiedVertexShader_Vulkan450;
+        src.fragmentSource = s_UnifiedFragmentShader_Vulkan450;
+        return src;
+    }
+
     src.vertexSource = s_UnifiedVertexShader;
     switch (pipeline) {
         case ForgePipelineType::SDF_Shapes:

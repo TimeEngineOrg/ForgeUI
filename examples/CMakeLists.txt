@@ -10,8 +10,8 @@ target_link_libraries(ForgeDemo PRIVATE ForgeUI)
 add_executable(ForgeStressTest StressTest/main.cpp)
 target_link_libraries(ForgeStressTest PRIVATE ForgeUI)
 
-# Shared GLFW dependency for windowed demo and hardware GL benchmark
-if(FORGE_BUILD_WINDOWED_DEMO OR FORGE_BUILD_BENCHMARK)
+# Shared GLFW dependency for windowed OpenGL demo and hardware GL benchmark
+if(FORGE_ENABLE_OPENGL AND (FORGE_BUILD_WINDOWED_DEMO OR FORGE_BUILD_BENCHMARK))
     enable_language(C)
     include(FetchContent)
     set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
@@ -30,7 +30,7 @@ if(FORGE_BUILD_WINDOWED_DEMO OR FORGE_BUILD_BENCHMARK)
 endif()
 
 # 3. Interactive Hardware OpenGL 3.3 Windowed Demo
-if(FORGE_BUILD_WINDOWED_DEMO)
+if(FORGE_ENABLE_OPENGL AND FORGE_BUILD_WINDOWED_DEMO)
     add_executable(ForgeWindowedDemo WindowedDemo/main.cpp)
     target_link_libraries(ForgeWindowedDemo PRIVATE ForgeUI glfw)
     if(WIN32)
@@ -41,7 +41,7 @@ if(FORGE_BUILD_WINDOWED_DEMO)
 endif()
 
 # 4. Dear ImGui Head-to-Head Hardware OpenGL 3.3 Comparison Benchmark
-if(FORGE_BUILD_BENCHMARK)
+if(FORGE_ENABLE_OPENGL AND FORGE_BUILD_BENCHMARK)
     include(FetchContent)
     FetchContent_Declare(
         imgui
