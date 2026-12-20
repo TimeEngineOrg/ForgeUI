@@ -211,6 +211,27 @@ static void* GetGLProc(const char* name) {
     }
     return p;
 #elif defined(__linux__) || defined(__ANDROID__)
+    // Avoid resolving real GL entry points when no GL/EGL context is current (headless test runners).
+    if (!s_ActiveCustomLoader) {
+        typedef void* (*PFN_GET_CURRENT_CTX)(void);
+        void* egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!egl) egl = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+        bool hasCurrentContext = false;
+        if (egl) {
+            auto eglGetCurrentContext_ = (PFN_GET_CURRENT_CTX)dlsym(egl, "eglGetCurrentContext");
+            if (eglGetCurrentContext_ && eglGetCurrentContext_() != nullptr) hasCurrentContext = true;
+        }
+        if (!hasCurrentContext) {
+            void* gl = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+            if (!gl) gl = dlopen("libGL.so", RTLD_LAZY | RTLD_LOCAL);
+            if (gl) {
+                auto glXGetCurrentContext_ = (PFN_GET_CURRENT_CTX)dlsym(gl, "glXGetCurrentContext");
+                if (glXGetCurrentContext_ && glXGetCurrentContext_() != nullptr) hasCurrentContext = true;
+            }
+        }
+        if (!hasCurrentContext) return nullptr;
+    }
+
     static void* s_EGL = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_GLOBAL);
     if (!s_EGL) s_EGL = dlopen("libEGL.so", RTLD_LAZY | RTLD_GLOBAL);
     if (s_EGL) {

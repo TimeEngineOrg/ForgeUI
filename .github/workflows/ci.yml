@@ -64,12 +64,19 @@ jobs:
 
       - name: Check Binary Backend Leaks (Windows DX11)
         if: runner.os == 'Windows'
-        shell: cmd
+        shell: pwsh
         run: |
-          for /f "delims=" %%F in ('where /r build ForgeCoreTests.exe') do (
-            dumpbin /dependents "%%F" | findstr /i "d3d11.dll" || exit /b 1
-            dumpbin /dependents "%%F" | findstr /i "opengl32.dll" && exit /b 1 || exit /b 0
-          )
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Recurse -Filter "dumpbin.exe" |
+                     Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin.exe$' } |
+                     Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $exe = Get-ChildItem -Path build -Recurse -Filter "ForgeCoreTests.exe" | Select-Object -First 1 -ExpandProperty FullName
+          $deps = & $dumpbin /dependents $exe
+          $deps | Write-Host
+          if (-not ($deps -match 'd3d11\.dll')) { throw "ERROR: d3d11.dll missing from Windows binary" }
+          if ($deps -match 'opengl32\.dll') { throw "ERROR: opengl32.dll leaked into Windows binary" }
 
       - name: Check Binary Backend Leaks (macOS Metal)
         if: runner.os == 'macOS'
