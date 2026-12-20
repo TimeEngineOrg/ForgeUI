@@ -14,10 +14,17 @@ void ForgeLayoutEngine::MeasurePass(ForgeStorage& storage, float rootWidth, floa
     size_t count = storage.Count();
     if (count == 0) return;
 
+    ForgeLayoutArray& arr = storage.Layout();
+    const ForgeLayoutConfig* layouts = arr.layouts;
+    const uint32_t* parentIdx = arr.parentIndex;
+    const uint32_t* childCounts = arr.childCount;
+    const uint32_t* subtreeSizes = arr.subtreeSize;
+    float* compW = arr.computedWidth;
+    float* compH = arr.computedHeight;
+
     for (size_t idx = count; idx > 0; --idx) {
         uint32_t i = static_cast<uint32_t>(idx - 1);
-        const auto& config = storage.GetConfig(i);
-        const auto& layout = config.layout;
+        const ForgeLayoutConfig& layout = layouts[i];
 
         float padH = layout.padding.x + layout.padding.z;
         float padV = layout.padding.y + layout.padding.w;
@@ -28,33 +35,36 @@ void ForgeLayoutEngine::MeasurePass(ForgeStorage& storage, float rootWidth, floa
         if (layout.width.mode == ForgeSizingMode::Fixed) {
             w = layout.width.value;
         } else if (layout.width.mode == ForgeSizingMode::Percent) {
-            uint32_t p = storage.GetParentIndex(i);
-            float parentW = (p == i) ? rootWidth : storage.GetWidth(p);
+            uint32_t p = parentIdx[i];
+            float parentW = (p == i) ? rootWidth : compW[p];
             w = (parentW * layout.width.value) / 100.0f;
         }
 
         if (layout.height.mode == ForgeSizingMode::Fixed) {
             h = layout.height.value;
         } else if (layout.height.mode == ForgeSizingMode::Percent) {
-            uint32_t p = storage.GetParentIndex(i);
-            float parentH = (p == i) ? rootHeight : storage.GetHeight(p);
+            uint32_t p = parentIdx[i];
+            float parentH = (p == i) ? rootHeight : compH[p];
             h = (parentH * layout.height.value) / 100.0f;
         }
 
-        uint16_t childCount = storage.GetChildCount(i);
-        if (childCount > 0) {
+        uint32_t childCount = childCounts[i];
+        if (childCount == 0) {
+            if (layout.width.mode == ForgeSizingMode::FitContent && w == 0.0f) w = padH;
+            if (layout.height.mode == ForgeSizingMode::FitContent && h == 0.0f) h = padV;
+        } else if (layout.width.mode == ForgeSizingMode::FitContent || layout.height.mode == ForgeSizingMode::FitContent) {
             float childSumMain = 0.0f;
             float childMaxCross = 0.0f;
 
             uint32_t c = i + 1;
-            uint32_t endChild = i + storage.GetSubtreeSize(i);
+            uint32_t endChild = i + subtreeSizes[i];
             uint32_t directChildren = 0;
 
             while (c < endChild && c < count) {
-                if (storage.GetParentIndex(c) == i) {
-                    float cw = storage.GetWidth(c);
-                    float ch = storage.GetHeight(c);
-                    const auto& childLayout = storage.GetConfig(c).layout;
+                if (parentIdx[c] == i) {
+                    float cw = compW[c];
+                    float ch = compH[c];
+                    const ForgeLayoutConfig& childLayout = layouts[c];
                     float cmX = childLayout.margin.x + childLayout.margin.z;
                     float cmY = childLayout.margin.y + childLayout.margin.w;
 
@@ -67,7 +77,7 @@ void ForgeLayoutEngine::MeasurePass(ForgeStorage& storage, float rootWidth, floa
                     }
                     ++directChildren;
                 }
-                c += storage.GetSubtreeSize(c);
+                c += subtreeSizes[c];
             }
 
             if (directChildren > 1) {
@@ -75,26 +85,10 @@ void ForgeLayoutEngine::MeasurePass(ForgeStorage& storage, float rootWidth, floa
             }
 
             if (layout.width.mode == ForgeSizingMode::FitContent) {
-                if (layout.direction == ForgeFlexDirection::Row) {
-                    w = childSumMain + padH;
-                } else {
-                    w = childMaxCross + padH;
-                }
+                w = (layout.direction == ForgeFlexDirection::Row ? childSumMain : childMaxCross) + padH;
             }
-
             if (layout.height.mode == ForgeSizingMode::FitContent) {
-                if (layout.direction == ForgeFlexDirection::Row) {
-                    h = childMaxCross + padV;
-                } else {
-                    h = childSumMain + padV;
-                }
-            }
-        } else {
-            if (layout.width.mode == ForgeSizingMode::FitContent && w == 0.0f) {
-                w = padH;
-            }
-            if (layout.height.mode == ForgeSizingMode::FitContent && h == 0.0f) {
-                h = padV;
+                h = (layout.direction == ForgeFlexDirection::Row ? childMaxCross : childSumMain) + padV;
             }
         }
 
@@ -105,8 +99,8 @@ void ForgeLayoutEngine::MeasurePass(ForgeStorage& storage, float rootWidth, floa
             if (layout.height.mode == ForgeSizingMode::Percent) h = rootHeight;
         }
 
-        storage.SetWidth(i, w);
-        storage.SetHeight(i, h);
+        compW[i] = w;
+        compH[i] = h;
     }
 }
 
@@ -114,28 +108,43 @@ void ForgeLayoutEngine::ArrangePass(ForgeStorage& storage, float rootWidth, floa
     size_t count = storage.Count();
     if (count == 0) return;
 
-    storage.SetX(0, 0.0f);
-    storage.SetY(0, 0.0f);
-    storage.SetClipRect(0, ForgeRect{0.0f, 0.0f, rootWidth, rootHeight});
+    ForgeLayoutArray& arr = storage.Layout();
+    const ForgeLayoutConfig* layouts = arr.layouts;
+    const uint32_t* parentIdx = arr.parentIndex;
+    const uint32_t* childCounts = arr.childCount;
+    const uint32_t* subtreeSizes = arr.subtreeSize;
+    float* compW = arr.computedWidth;
+    float* compH = arr.computedHeight;
+    float* compX = arr.computedX;
+    float* compY = arr.computedY;
+    ForgeCullFlags* cullFlags = arr.cullFlags;
+    ForgeRect* clipRects = arr.clipRects;
+
+    compX[0] = 0.0f;
+    compY[0] = 0.0f;
+    clipRects[0] = ForgeRect{0.0f, 0.0f, rootWidth, rootHeight};
 
     for (uint32_t i = 0; i < count; ++i) {
-        if ((storage.GetCullFlags(i) & ForgeCullFlags::Offscreen) != ForgeCullFlags::None) {
-            uint16_t subSize = storage.GetSubtreeSize(i);
+        if ((cullFlags[i] & ForgeCullFlags::Offscreen) != ForgeCullFlags::None) {
+            uint32_t subSize = subtreeSizes[i];
             if (subSize > 1) {
                 i += (subSize - 1);
             }
             continue;
         }
 
-        float parentX = storage.GetX(i);
-        float parentY = storage.GetY(i);
-        float parentW = storage.GetWidth(i);
-        float parentH = storage.GetHeight(i);
+        uint32_t childCount = childCounts[i];
+        if (childCount == 0) continue;
 
-        const auto& parentConfig = storage.GetConfig(i);
-        const auto& layout = parentConfig.layout;
+        float parentX = compX[i];
+        float parentY = compY[i];
+        float parentW = compW[i];
+        float parentH = compH[i];
 
-        ForgeRect parentClip = storage.GetClipRect(i);
+        const ForgeLayoutConfig& layout = layouts[i];
+        const bool isRow = (layout.direction == ForgeFlexDirection::Row);
+
+        ForgeRect parentClip = clipRects[i];
         if (layout.clipContent) {
             ForgeRect selfRect{parentX, parentY, parentW, parentH};
             parentClip = parentClip.Intersect(selfRect);
@@ -143,58 +152,98 @@ void ForgeLayoutEngine::ArrangePass(ForgeStorage& storage, float rootWidth, floa
 
         float innerW = std::max(0.0f, parentW - (layout.padding.x + layout.padding.z));
         float innerH = std::max(0.0f, parentH - (layout.padding.y + layout.padding.w));
+        uint32_t endChild = i + subtreeSizes[i];
 
-        uint16_t childCount = storage.GetChildCount(i);
-        if (childCount == 0) continue;
+        // Single-pass fast path when justify == Start and no Grow child requires pre-pass.
+        if (layout.justify == ForgeJustify::Start && layout.alignment == ForgeAlignment::Start) {
+            bool foundGrow = false;
+            float curMain = 0.0f;
+            uint32_t c = i + 1;
+            const float baseX = parentX + layout.padding.x;
+            const float baseY = parentY + layout.padding.y;
+            const float gap = layout.gap;
+
+            while (c < endChild && c < count) {
+                if (parentIdx[c] == i) {
+                    const ForgeLayoutConfig& childLayout = layouts[c];
+                    const ForgeDimension& mainDim = isRow ? childLayout.width : childLayout.height;
+                    if (mainDim.mode == ForgeSizingMode::Grow) {
+                        foundGrow = true;
+                        break;
+                    }
+                    float childW = compW[c];
+                    float childH = compH[c];
+                    float posX, posY;
+                    if (isRow) {
+                        posX = baseX + curMain + childLayout.margin.x;
+                        posY = baseY + childLayout.margin.y;
+                        curMain += childW + childLayout.margin.x + childLayout.margin.z + gap;
+                    } else {
+                        posX = baseX + childLayout.margin.x;
+                        posY = baseY + curMain + childLayout.margin.y;
+                        curMain += childH + childLayout.margin.y + childLayout.margin.w + gap;
+                    }
+                    compX[c] = posX;
+                    compY[c] = posY;
+                    clipRects[c] = parentClip;
+                    if (childW > 0.0f && childH > 0.0f) {
+                        ForgeRect childBounds{posX, posY, childW, childH};
+                        if (!childBounds.Overlaps(parentClip)) {
+                            cullFlags[c] = cullFlags[c] | ForgeCullFlags::Offscreen;
+                        }
+                    }
+                }
+                c += subtreeSizes[c];
+            }
+            if (!foundGrow) continue;
+        }
 
         float totalFixedMain = 0.0f;
         float totalGrowWeight = 0.0f;
         uint32_t directChildren = 0;
 
         uint32_t c = i + 1;
-        uint32_t endChild = i + storage.GetSubtreeSize(i);
-
         while (c < endChild && c < count) {
-            if (storage.GetParentIndex(c) == i) {
-                const auto& childLayout = storage.GetConfig(c).layout;
-                float cmMain = (layout.direction == ForgeFlexDirection::Row)
+            if (parentIdx[c] == i) {
+                const ForgeLayoutConfig& childLayout = layouts[c];
+                float cmMain = isRow
                     ? (childLayout.margin.x + childLayout.margin.z)
                     : (childLayout.margin.y + childLayout.margin.w);
 
-                const auto& mainDim = (layout.direction == ForgeFlexDirection::Row) ? childLayout.width : childLayout.height;
+                const ForgeDimension& mainDim = isRow ? childLayout.width : childLayout.height;
                 if (mainDim.mode == ForgeSizingMode::Grow) {
                     totalGrowWeight += (mainDim.value > 0.0f ? mainDim.value : 1.0f);
                     totalFixedMain += cmMain;
                 } else {
-                    float measuredMain = (layout.direction == ForgeFlexDirection::Row) ? storage.GetWidth(c) : storage.GetHeight(c);
+                    float measuredMain = isRow ? compW[c] : compH[c];
                     totalFixedMain += measuredMain + cmMain;
                 }
                 ++directChildren;
             }
-            c += storage.GetSubtreeSize(c);
+            c += subtreeSizes[c];
         }
 
         float gapTotal = (directChildren > 1) ? (directChildren - 1) * layout.gap : 0.0f;
-        float availableMain = (layout.direction == ForgeFlexDirection::Row) ? innerW : innerH;
+        float availableMain = isRow ? innerW : innerH;
         float remainingSpace = std::max(0.0f, availableMain - totalFixedMain - gapTotal);
 
         if (totalGrowWeight > 0.0f && remainingSpace > 0.0f) {
             c = i + 1;
             while (c < endChild && c < count) {
-                if (storage.GetParentIndex(c) == i) {
-                    const auto& childLayout = storage.GetConfig(c).layout;
-                    const auto& mainDim = (layout.direction == ForgeFlexDirection::Row) ? childLayout.width : childLayout.height;
+                if (parentIdx[c] == i) {
+                    const ForgeLayoutConfig& childLayout = layouts[c];
+                    const ForgeDimension& mainDim = isRow ? childLayout.width : childLayout.height;
                     if (mainDim.mode == ForgeSizingMode::Grow) {
                         float weight = (mainDim.value > 0.0f ? mainDim.value : 1.0f);
                         float allocated = (remainingSpace * weight) / totalGrowWeight;
-                        if (layout.direction == ForgeFlexDirection::Row) {
-                            storage.SetWidth(c, allocated);
+                        if (isRow) {
+                            compW[c] = allocated;
                         } else {
-                            storage.SetHeight(c, allocated);
+                            compH[c] = allocated;
                         }
                     }
                 }
-                c += storage.GetSubtreeSize(c);
+                c += subtreeSizes[c];
             }
             remainingSpace = 0.0f;
         }
@@ -221,15 +270,15 @@ void ForgeLayoutEngine::ArrangePass(ForgeStorage& storage, float rootWidth, floa
         c = i + 1;
 
         while (c < endChild && c < count) {
-            if (storage.GetParentIndex(c) == i) {
-                const auto& childLayout = storage.GetConfig(c).layout;
-                float childW = storage.GetWidth(c);
-                float childH = storage.GetHeight(c);
+            if (parentIdx[c] == i) {
+                const ForgeLayoutConfig& childLayout = layouts[c];
+                float childW = compW[c];
+                float childH = compH[c];
 
-                if (layout.direction == ForgeFlexDirection::Row) {
+                if (isRow) {
                     if (layout.alignment == ForgeAlignment::Stretch && childLayout.height.mode != ForgeSizingMode::Fixed) {
                         childH = std::max(0.0f, innerH - (childLayout.margin.y + childLayout.margin.w));
-                        storage.SetHeight(c, childH);
+                        compH[c] = childH;
                     }
 
                     float crossOffset = 0.0f;
@@ -243,20 +292,22 @@ void ForgeLayoutEngine::ArrangePass(ForgeStorage& storage, float rootWidth, floa
                     float posX = parentX + layout.padding.x + curMain + childLayout.margin.x;
                     float posY = parentY + layout.padding.y + crossOffset + childLayout.margin.y;
 
-                    storage.SetX(c, posX);
-                    storage.SetY(c, posY);
-                    storage.SetClipRect(c, parentClip);
+                    compX[c] = posX;
+                    compY[c] = posY;
+                    clipRects[c] = parentClip;
 
-                    ForgeRect childBounds{posX, posY, childW, childH};
-                    if (childW > 0.0f && childH > 0.0f && !childBounds.Overlaps(parentClip)) {
-                        storage.SetCullFlags(c, storage.GetCullFlags(c) | ForgeCullFlags::Offscreen);
+                    if (childW > 0.0f && childH > 0.0f) {
+                        ForgeRect childBounds{posX, posY, childW, childH};
+                        if (!childBounds.Overlaps(parentClip)) {
+                            cullFlags[c] = cullFlags[c] | ForgeCullFlags::Offscreen;
+                        }
                     }
 
                     curMain += childW + childLayout.margin.x + childLayout.margin.z + layout.gap + extraSpacing;
                 } else {
                     if (layout.alignment == ForgeAlignment::Stretch && childLayout.width.mode != ForgeSizingMode::Fixed) {
                         childW = std::max(0.0f, innerW - (childLayout.margin.x + childLayout.margin.z));
-                        storage.SetWidth(c, childW);
+                        compW[c] = childW;
                     }
 
                     float crossOffset = 0.0f;
@@ -270,19 +321,21 @@ void ForgeLayoutEngine::ArrangePass(ForgeStorage& storage, float rootWidth, floa
                     float posX = parentX + layout.padding.x + crossOffset + childLayout.margin.x;
                     float posY = parentY + layout.padding.y + curMain + childLayout.margin.y;
 
-                    storage.SetX(c, posX);
-                    storage.SetY(c, posY);
-                    storage.SetClipRect(c, parentClip);
+                    compX[c] = posX;
+                    compY[c] = posY;
+                    clipRects[c] = parentClip;
 
-                    ForgeRect childBounds{posX, posY, childW, childH};
-                    if (childW > 0.0f && childH > 0.0f && !childBounds.Overlaps(parentClip)) {
-                        storage.SetCullFlags(c, storage.GetCullFlags(c) | ForgeCullFlags::Offscreen);
+                    if (childW > 0.0f && childH > 0.0f) {
+                        ForgeRect childBounds{posX, posY, childW, childH};
+                        if (!childBounds.Overlaps(parentClip)) {
+                            cullFlags[c] = cullFlags[c] | ForgeCullFlags::Offscreen;
+                        }
                     }
 
                     curMain += childH + childLayout.margin.y + childLayout.margin.w + layout.gap + extraSpacing;
                 }
             }
-            c += storage.GetSubtreeSize(c);
+            c += subtreeSizes[c];
         }
     }
 }

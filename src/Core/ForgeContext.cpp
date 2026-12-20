@@ -5,24 +5,38 @@ namespace forge {
 
 static ForgeContext* g_CurrentContext = nullptr;
 
+void ForgeContext::OnGrowthCallback(void* userData) noexcept {
+    if (userData) {
+        static_cast<ForgeContext*>(userData)->m_frameAllocCount++;
+    }
+}
+
 ForgeContext::ForgeContext() noexcept
-    : m_storage()
-    , m_arena(8 * 1024 * 1024)
+    : ForgeContext(ForgeContextConfig{}) {}
+
+ForgeContext::ForgeContext(const ForgeContextConfig& config) noexcept
+    : m_storage(config.initialElements)
+    , m_frameArena(config.frameArenaBytes)
+    , m_persistentArena(config.persistentArenaBytes)
     , m_idStack()
     , m_input()
     , m_drawList()
     , m_font()
     , m_frameIndex(0)
     , m_rootWidth(1920.0f)
-    , m_rootHeight(1080.0f) {
-    m_drawList.Initialize(&m_arena);
-    m_font.Initialize(&m_arena);
+    , m_rootHeight(1080.0f)
+    , m_frameAllocCount(0) {
+    m_drawList.InitializeOwned(config.initialVertices, config.initialIndices, config.initialCommands);
+    m_font.Initialize(&m_persistentArena);
+    m_storage.SetGrowthCallback(&ForgeContext::OnGrowthCallback, this);
+    m_drawList.SetGrowthCallback(&ForgeContext::OnGrowthCallback, this);
 }
 
 void ForgeContext::BeginFrame() noexcept {
     m_frameIndex++;
+    m_frameAllocCount = 0;
     m_storage.Reset();
-    m_arena.Reset();
+    m_frameArena.Reset();
     m_idStack.Reset();
     m_drawList.Reset();
     m_input.ResetFrameDeltas();
