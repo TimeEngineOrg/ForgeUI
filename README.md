@@ -4,10 +4,9 @@
 > A lightweight, data-oriented, immediate-mode C++20 GUI library engineered for real-time creative tools, workstation applications, simulation software, and game engines.
 
 [![CI](https://github.com/TimeEngineOrg/ForgeUI/actions/workflows/ci.yml/badge.svg)](https://github.com/TimeEngineOrg/ForgeUI/actions)
-[![Tests](https://img.shields.io/badge/tests-32%2F32%20passing-brightgreen.svg)]()
-[![Standard](https://img.shields.io/badge/c%2B%2B-20-blue.svg)]()
+![C++20](https://img.shields.io/badge/c%2B%2B-20-blue.svg)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Zero-Heap Hot-Path](https://img.shields.io/badge/hot--path%20heap-0%20bytes-orange.svg)]()
+![Zero-Heap Hot-Path](https://img.shields.io/badge/hot--path%20heap-0%20bytes-orange.svg)
 
 ---
 
@@ -39,7 +38,22 @@ ForgeUI bridges the ergonomic simplicity of **Immediate-Mode APIs** with the cac
 * **Dual-Tier Font Architecture:** Ships zero-dependency with an embedded **Inter Regular (SIL OFL-1.1)** `256×256` RGB MSDF atlas (sharp at every DPI), plus an opt-in header-only `ForgeFont_STB.h` runtime TTF/OTF loader.
 * **Configurable Label Placement:** User-defined `ForgeLabelPlacement` (`Right`, `Above`, `Left`, `None`) per widget or via `Push/PopLabelPlacement`.
 * **Work-Stealing Multithreading:** Lock-free `ForgeJobSystem` with `ParallelFor` and parallel prefix sums for high-throughput vertex and index batching.
-* **Modular Multi-Backend Architecture:** Pluggable backend abstractions for OpenGL 3.3+, Vulkan 1.2+, DirectX 11, Metal, and pure CPU software rasterization.
+* **Modular Multi-Backend Architecture:** Native single-draw-call unified uber-shader backends for **DirectX 11**, **Metal**, **OpenGL 3.3+**, **OpenGL ES 3.0**, and **Vulkan** (plus headless **CPU** and **Null** backends).
+
+---
+
+## 🖥️ Platform & Backend Support
+
+Each platform compiles only its default backend unless explicitly overridden, verified in CI with binary dependency leak checks (`dumpbin`, `otool -L`, `ldd`).
+
+| Platform | Default Backend | CMake Option | Status |
+| :--- | :--- | :--- | :--- |
+| **Windows** | **DirectX 11** (`vs_5_0`/`ps_5_0`) | `FORGE_ENABLE_DX11=ON` (default) | Verified (CI + `±1/255` GL parity) |
+| **macOS** | **Metal only** (MSL, ARC) | `FORGE_ENABLE_METAL=ON` (enforced) | Verified (CI, rejects OpenGL/GLES/DX11/Vulkan) |
+| **Linux** | **OpenGL 3.3 Core** | `FORGE_ENABLE_OPENGL=ON` (default) | Verified (CI GCC & Clang) |
+| **Mobile / Embedded** | **OpenGL ES 3.0** (`#version 300 es`) | `FORGE_ENABLE_GLES=ON` (opt-in) | Verified (shader parity `99.93%` exact) |
+| **Cross-Platform** | **Vulkan** (`#version 450`, SPIR-V) | `FORGE_ENABLE_VULKAN=ON` (opt-in) | Implemented (requires Vulkan SDK) |
+| **Headless / Tests** | **CPU** & **Null** | Always available | Verified (CI) |
 
 ---
 
@@ -161,12 +175,18 @@ scripts\build_and_test.bat
 
 ### Direct CMake Workflow
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DFORGE_BUILD_TESTS=ON -DFORGE_BUILD_WINDOWED_DEMO=ON
+# Uses each platform's default backend (Windows: DX11, macOS: Metal, Linux: OpenGL)
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DFORGE_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build --output-on-failure
+
+# Optional explicit backend selection (non-macOS)
+cmake -B build-gl -DFORGE_ENABLE_OPENGL=ON -DFORGE_ENABLE_DX11=OFF -DFORGE_BUILD_WINDOWED_DEMO=ON
+cmake -B build-gles -DFORGE_ENABLE_GLES=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENABLE_DX11=OFF
+cmake -B build-vk -DFORGE_ENABLE_VULKAN=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENABLE_DX11=OFF
 ```
 
-All 32 tests validate memory allocation invariants, dirty tree cascades, flexbox layouts, clipping stacks, widget interactions, parallel work-stealing job systems, and hardware backend state isolation.
+The test suite validates memory allocation invariants, dirty tree cascades, flexbox layouts, clipping stacks, widget interactions, parallel work-stealing job systems, shader profile parity, and backend lifecycle checks.
 
 ---
 
