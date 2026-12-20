@@ -554,8 +554,8 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
     }
 
     bool focused = (input.focusedId == id);
-    uint32_t bg = focused ? HexRGBA(0x28303DFF) : HexRGBA(0x1C2029FF);
-    uint32_t border = focused ? HexRGBA(0x3B82F6FF) : HexRGBA(0x3A4150FF);
+    uint32_t bg = focused ? HexRGBA(0x1E293BFF) : HexRGBA(0x151922FF);
+    uint32_t border = focused ? HexRGBA(0x38BDF8FF) : HexRGBA(0x2A3242FF);
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, bg);
     drawList.AddBorder(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, 1.0f, border);
 
@@ -611,8 +611,8 @@ static void FlushPendingPopup(ForgeContext* c) {
     ForgeVec2 mMax = mMin + fullMenuRect.Size();
 
     drawList.AddShadow(mMin + ForgeVec2(0.0f, 3.0f), mMax + ForgeVec2(0.0f, 3.0f), 4.0f, 8.0f, HexRGBA(0x00000080));
-    drawList.AddRoundedRect(mMin, mMax, 4.0f, HexRGBA(0x14171EFF));
-    drawList.AddBorder(mMin, mMax, 4.0f, 1.0f, HexRGBA(0x3D4450FF));
+    drawList.AddRoundedRect(mMin, mMax, 4.0f, HexRGBA(0x11151DFF));
+    drawList.AddBorder(mMin, mMax, 4.0f, 1.0f, HexRGBA(0x2A3242FF));
 
     for (size_t i = 0; i < g_PendingPopup.itemCount; ++i) {
         ForgeRect itemRect(g_PendingPopup.bounds.x + 2.0f, startY + static_cast<float>(i) * itemH + 1.0f, w - 4.0f, itemH - 2.0f);
@@ -700,8 +700,8 @@ bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const*
         *isOpen = false;
     }
 
-    uint32_t bg = (hovered || *isOpen) ? HexRGBA(0x303642FF) : HexRGBA(0x242830FF);
-    uint32_t border = *isOpen ? HexRGBA(0x3B82F6FF) : HexRGBA(0x3D4450FF);
+    uint32_t bg = (hovered || *isOpen) ? HexRGBA(0x262E3FFF) : HexRGBA(0x1D2330FF);
+    uint32_t border = *isOpen ? HexRGBA(0x38BDF8FF) : HexRGBA(0x2A3242FF);
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, bg);
     drawList.AddBorder(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, 1.0f, border);
 
@@ -840,7 +840,7 @@ void ProgressBar(float fraction, const ForgeDimension& width, const ForgeDimensi
     ForgeRect bounds(pos.x, pos.y, w, h);
     if (IsClippedOut(drawList, bounds)) return;
 
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, HexRGBA(0x1C1E24FF));
+    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, HexRGBA(0x151922FF));
 
     float frac = std::clamp(fraction, 0.0f, 1.0f);
     if (frac > 0.0f) {
@@ -877,7 +877,7 @@ bool CollapsingHeader(std::string_view label, bool* isExpanded, ForgeContext* ct
         return *isExpanded;
     }
 
-    uint32_t bg = hover ? HexRGBA(0x353C48FF) : HexRGBA(0x242830FF);
+    uint32_t bg = hover ? HexRGBA(0x262E3FFF) : HexRGBA(0x1D2330FF);
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, bg);
 
     DrawChevron(drawList, ForgeVec2(bounds.x + 12.0f, bounds.y + bounds.h * 0.5f), 7.5f, *isExpanded ? 1 : 0, HexRGBA(0x94A3B8FF));
