@@ -9,49 +9,51 @@
 namespace forge {
 
 struct ForgeButtonStyle {
-    ForgeColor normalBg = ForgeColor(0.094f, 0.125f, 0.180f, 1.0f);
-    ForgeColor hoveredBg = ForgeColor(0.129f, 0.173f, 0.247f, 1.0f);
-    ForgeColor activeBg = ForgeColor(0.071f, 0.094f, 0.141f, 1.0f);
-    ForgeColor textColor = ForgeColor(0.945f, 0.961f, 0.976f, 1.0f);
-    ForgeColor borderColor = ForgeColor(0.165f, 0.212f, 0.294f, 1.0f);
-    float cornerRadius = 5.0f;
+    ForgeColor normalBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.085f);
+    ForgeColor hoveredBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.145f);
+    ForgeColor activeBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.045f);
+    ForgeColor textColor = ForgeColor(0.961f, 0.969f, 0.980f, 1.0f);
+    ForgeColor borderColor = ForgeColor(1.0f, 1.0f, 1.0f, 0.16f);
+    float cornerRadius = 7.0f;
     float borderWidth = 1.0f;
-    float paddingX = 12.0f;
-    float paddingY = 6.0f;
+    float paddingX = 14.0f;
+    float paddingY = 7.0f;
     float fontSize = 13.0f;
 };
 
 struct ForgeSliderStyle {
-    ForgeColor trackBg = ForgeColor(0.075f, 0.098f, 0.141f, 1.0f);
-    ForgeColor fillBg = ForgeColor(0.055f, 0.580f, 0.855f, 1.0f);
-    ForgeColor thumbBg = ForgeColor(0.886f, 0.910f, 0.941f, 1.0f);
+    ForgeColor trackBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.055f);
+    ForgeColor fillBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.22f);
+    ForgeColor thumbBg = ForgeColor(0.961f, 0.961f, 0.969f, 0.96f);
     ForgeColor thumbHoverBg = ForgeColor(1.0f, 1.0f, 1.0f, 1.0f);
-    ForgeColor textColor = ForgeColor(0.945f, 0.961f, 0.976f, 1.0f);
-    float height = 22.0f;
-    float thumbWidth = 6.0f;
-    float cornerRadius = 4.0f;
-    float fontSize = 12.0f;
+    ForgeColor textColor = ForgeColor(0.945f, 0.945f, 0.955f, 1.0f);
+    float height = 26.0f;
+    float thumbWidth = 3.0f;
+    float cornerRadius = 6.0f;
+    float fontSize = 12.5f;
 };
 
 struct ForgeCheckboxStyle {
-    ForgeColor boxBg = ForgeColor(0.075f, 0.098f, 0.141f, 1.0f);
-    ForgeColor checkColor = ForgeColor(0.055f, 0.647f, 0.914f, 1.0f);
-    ForgeColor borderColor = ForgeColor(0.200f, 0.255f, 0.345f, 1.0f);
-    ForgeColor textColor = ForgeColor(0.910f, 0.935f, 0.965f, 1.0f);
+    ForgeColor boxBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.055f);
+    ForgeColor checkColor = ForgeColor(0.961f, 0.961f, 0.969f, 1.0f);
+    ForgeColor borderColor = ForgeColor(1.0f, 1.0f, 1.0f, 0.22f);
+    ForgeColor textColor = ForgeColor(0.914f, 0.914f, 0.925f, 1.0f);
     float boxSize = 16.0f;
-    float cornerRadius = 4.0f;
+    float cornerRadius = 5.0f;
     float borderWidth = 1.0f;
     float fontSize = 13.0f;
 };
 
 struct ForgePanelStyle {
-    ForgeColor bgColor = ForgeColor(0.063f, 0.082f, 0.122f, 0.98f);
-    ForgeColor headerColor = ForgeColor(0.082f, 0.110f, 0.157f, 1.0f);
-    ForgeColor borderColor = ForgeColor(0.141f, 0.180f, 0.251f, 1.0f);
-    ForgeColor shadowColor = ForgeColor(0.0f, 0.0f, 0.0f, 0.55f);
-    float cornerRadius = 8.0f;
+    ForgeColor bgColor = ForgeColor(0.102f, 0.102f, 0.114f, 0.64f);
+    ForgeColor bgBottomColor = ForgeColor(0.047f, 0.047f, 0.055f, 0.78f);
+    ForgeColor headerColor = ForgeColor(1.0f, 1.0f, 1.0f, 0.035f);
+    ForgeColor borderColor = ForgeColor(1.0f, 1.0f, 1.0f, 0.22f);
+    ForgeColor borderBottomColor = ForgeColor(1.0f, 1.0f, 1.0f, 0.06f);
+    ForgeColor shadowColor = ForgeColor(0.0f, 0.0f, 0.0f, 0.65f);
+    float cornerRadius = 12.0f;
     float borderWidth = 1.0f;
-    float shadowBlur = 12.0f;
+    float shadowBlur = 20.0f;
 };
 
 bool BeginPanel(std::string_view title, const ForgeDimension& width, const ForgeDimension& height, const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr);

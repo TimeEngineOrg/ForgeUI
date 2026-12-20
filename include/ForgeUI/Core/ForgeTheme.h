@@ -5,28 +5,32 @@
 namespace forge {
 
 struct ForgeTheme {
-    ForgeColor background{0.08f, 0.09f, 0.11f, 1.0f};
-    ForgeColor panelBg{0.13f, 0.14f, 0.17f, 0.95f};
-    ForgeColor panelHeader{0.16f, 0.18f, 0.22f, 1.0f};
-    ForgeColor widgetBase{0.18f, 0.20f, 0.24f, 1.0f};
-    ForgeColor widgetHover{0.24f, 0.28f, 0.35f, 1.0f};
-    ForgeColor widgetActive{0.20f, 0.45f, 0.85f, 1.0f};
-    ForgeColor accent{0.18f, 0.52f, 0.92f, 1.0f};
-    ForgeColor accentHover{0.25f, 0.60f, 1.0f, 1.0f};
-    ForgeColor textPrimary{0.95f, 0.96f, 0.98f, 1.0f};
-    ForgeColor textMuted{0.60f, 0.64f, 0.70f, 1.0f};
-    ForgeColor border{0.22f, 0.25f, 0.30f, 1.0f};
-    ForgeColor success{0.20f, 0.75f, 0.40f, 1.0f};
-    ForgeColor warning{0.95f, 0.65f, 0.15f, 1.0f};
-    ForgeColor error{0.90f, 0.25f, 0.25f, 1.0f};
+    ForgeColor background{0.031f, 0.031f, 0.035f, 1.0f};
+    ForgeColor panelBg{0.102f, 0.102f, 0.118f, 0.66f};
+    ForgeColor panelHeader{1.0f, 1.0f, 1.0f, 0.035f};
+    ForgeColor widgetBase{1.0f, 1.0f, 1.0f, 0.06f};
+    ForgeColor widgetHover{1.0f, 1.0f, 1.0f, 0.12f};
+    ForgeColor widgetActive{1.0f, 1.0f, 1.0f, 0.24f};
+    ForgeColor accent{0.961f, 0.961f, 0.969f, 1.0f};
+    ForgeColor accentHover{1.0f, 1.0f, 1.0f, 1.0f};
+    ForgeColor textPrimary{0.961f, 0.961f, 0.969f, 1.0f};
+    ForgeColor textMuted{0.631f, 0.631f, 0.667f, 1.0f};
+    ForgeColor border{1.0f, 1.0f, 1.0f, 0.14f};
+    ForgeColor success{0.894f, 0.894f, 0.906f, 1.0f};
+    ForgeColor warning{0.831f, 0.831f, 0.847f, 1.0f};
+    ForgeColor error{0.710f, 0.710f, 0.741f, 1.0f};
 
-    float windowRounding{6.0f};
-    float widgetRounding{4.0f};
+    float windowRounding{12.0f};
+    float widgetRounding{6.0f};
     float borderWidth{1.0f};
-    float itemSpacing{8.0f};
+    float itemSpacing{10.0f};
     float scrollbarWidth{8.0f};
 
     static ForgeTheme Dark() noexcept {
+        return ForgeTheme{};
+    }
+
+    static ForgeTheme Glass() noexcept {
         return ForgeTheme{};
     }
 

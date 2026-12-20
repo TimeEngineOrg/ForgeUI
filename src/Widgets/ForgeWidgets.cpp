@@ -21,6 +21,22 @@ static bool IsClippedOut(const ForgeDrawList& drawList, const ForgeRect& bounds)
            (bounds.y >= clip.w);
 }
 
+static void DrawCheckmark(ForgeDrawList& drawList, ForgeVec2 boxMin, float boxSize, float thickness, uint32_t color) {
+    ForgeVec2 p0(boxMin.x + boxSize * 0.23f, boxMin.y + boxSize * 0.53f);
+    ForgeVec2 p1(boxMin.x + boxSize * 0.42f, boxMin.y + boxSize * 0.72f);
+    ForgeVec2 p2(boxMin.x + boxSize * 0.78f, boxMin.y + boxSize * 0.30f);
+    drawList.AddLine(p0, p1, thickness, color);
+    drawList.AddLine(p1, p2, thickness, color);
+}
+
+static inline float CapCenterY(const ForgeFont_MSDF& font, float boxY, float boxH, float fontSize) noexcept {
+    return std::round(boxY + boxH * 0.5f - font.GetCapCenterOffset(fontSize));
+}
+
+static inline ForgeColor ScaleAlpha(const ForgeColor& c, float factor) noexcept {
+    return ForgeColor(c.r, c.g, c.b, std::clamp(c.a * factor, 0.0f, 1.0f));
+}
+
 static void DrawChevron(ForgeDrawList& drawList, ForgeVec2 center, float size, int dir, uint32_t color) {
     // dir: 0 = right (>), 1 = down (v), 2 = up (^)
     const float r = size * 0.5f;
@@ -195,7 +211,7 @@ bool BeginWindow(std::string_view title, float* posX, float* posY, float* width,
     ForgeDrawList& drawList = c->GetDrawList();
     ForgeFont_MSDF& font = c->GetFont();
 
-    const float headerH = 28.0f;
+    const float headerH = 38.0f;
     ForgeRect headerRect(*posX, *posY, *width, headerH);
     if (headerRect.Contains(input.mousePos) && input.mousePressed[0]) {
         input.activeId = id;
@@ -214,35 +230,35 @@ bool BeginWindow(std::string_view title, float* posX, float* posY, float* width,
     ForgeVec2 winMin = winRect.Position();
     ForgeVec2 winMax = winMin + winRect.Size();
 
-    drawList.AddShadow(winMin + ForgeVec2(0.0f, 3.0f), winMax + ForgeVec2(0.0f, 3.0f), style.cornerRadius, 10.0f, HexRGBA(0x00000055));
-    drawList.AddRoundedRect(winMin, winMax, style.cornerRadius, style.bgColor.ToRGBA8());
+    drawList.AddShadow(winMin + ForgeVec2(0.0f, 6.0f), winMax + ForgeVec2(0.0f, 6.0f), style.cornerRadius, style.shadowBlur, style.shadowColor.ToRGBA8());
+    drawList.AddRoundedRectGradient(winMin, winMax, style.cornerRadius, style.bgColor.ToRGBA8(), style.bgBottomColor.ToRGBA8());
     drawList.AddRoundedRectEx(headerRect.Position(), headerRect.Position() + headerRect.Size(), style.cornerRadius, FORGE_CORNER_TOP, style.headerColor.ToRGBA8());
-    drawList.AddRect(ForgeVec2(*posX, *posY + headerH - 1.0f), ForgeVec2(*posX + *width, *posY + headerH), HexRGBA(0x2D333FFF));
+    drawList.AddRect(ForgeVec2(*posX + 1.0f, *posY + headerH - 1.0f), ForgeVec2(*posX + *width - 1.0f, *posY + headerH), HexRGBA(0xFFFFFF12));
     if (style.borderWidth > 0.0f) {
-        drawList.AddBorder(winMin, winMax, style.cornerRadius, style.borderWidth, style.borderColor.ToRGBA8());
+        drawList.AddBorderGradient(winMin, winMax, style.cornerRadius, style.borderWidth,
+                                   style.borderColor.ToRGBA8(), style.borderBottomColor.ToRGBA8());
     }
 
-    ForgeVec2 titleSize = font.MeasureText(title.data(), 14.0f);
-    float titleY = *posY + (headerH - titleSize.y) * 0.5f;
-    font.AppendTextToDrawList(&drawList, title.data(), ForgeVec2(*posX + 12.0f, titleY), 14.0f, HexRGBA(0xF1F5F9FF));
+    float titleY = CapCenterY(font, *posY, headerH, 13.5f);
+    font.AppendTextToDrawList(&drawList, title.data(), ForgeVec2(*posX + 16.0f, titleY), 13.5f, HexRGBA(0xF5F7FAFF));
 
     ForgeElementConfig config{};
     config.layout.width = ForgeDimension::Px(*width);
     config.layout.height = ForgeDimension::Px(*height - headerH);
-    config.layout.padding = ForgeVec4(12.0f, 12.0f, 12.0f, 12.0f);
-    config.layout.gap = 8.0f;
+    config.layout.padding = ForgeVec4(16.0f, 14.0f, 16.0f, 14.0f);
+    config.layout.gap = 10.0f;
     config.layout.direction = ForgeFlexDirection::Column;
 
     c->Begin(title, config);
 
     if (g_ContainerStackDepth < FORGE_MAX_CONTAINER_DEPTH) {
         auto& state = g_ContainerStack[g_ContainerStackDepth++];
-        state.startX = *posX + 12.0f;
-        state.startY = *posY + headerH + 10.0f;
+        state.startX = *posX + 16.0f;
+        state.startY = *posY + headerH + 14.0f;
         state.curX = state.startX;
         state.curY = state.startY;
-        state.contentW = *width - 24.0f;
-        state.gap = 8.0f;
+        state.contentW = *width - 32.0f;
+        state.gap = 10.0f;
         state.isRow = false;
     }
 
@@ -320,13 +336,16 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
         bg = style.hoveredBg;
     }
 
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, bg.ToRGBA8());
+    ForgeColor bgBot = ScaleAlpha(bg, 0.58f);
+    drawList.AddRoundedRectGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, bg.ToRGBA8(), bgBot.ToRGBA8());
     if (style.borderWidth > 0.0f) {
-        drawList.AddBorder(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, style.borderWidth, style.borderColor.ToRGBA8());
+        ForgeColor rimBot = ScaleAlpha(style.borderColor, 0.42f);
+        drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, style.borderWidth,
+                                   style.borderColor.ToRGBA8(), rimBot.ToRGBA8());
     }
 
     float textX = bounds.x + (bounds.w - textSize.x) * 0.5f;
-    float textY = bounds.y + (bounds.h - textSize.y) * 0.5f;
+    float textY = CapCenterY(font, bounds.y, bounds.h, style.fontSize);
     font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(textX, textY), style.fontSize, style.textColor.ToRGBA8());
 
     return clicked;
@@ -408,22 +427,31 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
 
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, style.trackBg.ToRGBA8());
 
-    ForgeVec2 fillMax(bounds.x + normVal * bounds.w, bounds.y + bounds.h);
-    if (fillMax.x > bounds.x + 1.0f) {
-        drawList.AddRoundedRect(bounds.Position(), fillMax, style.cornerRadius, style.fillBg.ToRGBA8());
+    float fillW = normVal * bounds.w;
+    if (fillW > 2.0f) {
+        ForgeVec2 fillMax(bounds.x + fillW, bounds.y + bounds.h);
+        ForgeColor fillTop = (hovered || input.activeId == id) ? ScaleAlpha(style.fillBg, 1.25f) : style.fillBg;
+        ForgeColor fillBot = ScaleAlpha(fillTop, 0.72f);
+        drawList.AddRoundedRectGradient(bounds.Position(), fillMax, style.cornerRadius, fillTop.ToRGBA8(), fillBot.ToRGBA8());
     }
 
-    float thumbX = bounds.x + normVal * (bounds.w - style.thumbWidth);
-    ForgeVec2 thumbMin(thumbX, bounds.y);
-    ForgeVec2 thumbMax(thumbX + style.thumbWidth, bounds.y + bounds.h);
-    ForgeColor thumbCol = (input.activeId == id || hovered) ? style.thumbHoverBg : style.thumbBg;
-    drawList.AddRoundedRect(thumbMin, thumbMax, style.cornerRadius, thumbCol.ToRGBA8());
+    drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, 1.0f,
+                               HexRGBA(hovered || input.activeId == id ? 0xFFFFFF2A : 0xFFFFFF18), HexRGBA(0xFFFFFF0B));
 
-    char buf[96];
-    snprintf(buf, sizeof(buf), "%s: %.2f", label.data(), *value);
-    ForgeVec2 txtSize = font.MeasureText(buf, style.fontSize);
-    ForgeVec2 textPos(bounds.x + 8.0f, bounds.y + (bounds.h - txtSize.y) * 0.5f);
-    font.AppendTextToDrawList(&drawList, buf, textPos, style.fontSize, style.textColor.ToRGBA8());
+    // Sleek inset indicator pill at fill edge instead of a full-height block cutting through text.
+    float thumbX = std::clamp(bounds.x + fillW - style.thumbWidth * 0.5f, bounds.x + 3.0f, bounds.x + bounds.w - style.thumbWidth - 3.0f);
+    ForgeVec2 thumbMin(thumbX, bounds.y + 4.0f);
+    ForgeVec2 thumbMax(thumbX + style.thumbWidth, bounds.y + bounds.h - 4.0f);
+    ForgeColor thumbCol = (input.activeId == id || hovered) ? style.thumbHoverBg : style.thumbBg;
+    drawList.AddRoundedRect(thumbMin, thumbMax, style.thumbWidth * 0.5f, thumbCol.ToRGBA8());
+
+    // Ergonomic split layout: label left-aligned, tabular numeric value right-aligned.
+    char valBuf[48];
+    snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
+    ForgeVec2 valSize = font.MeasureText(valBuf, style.fontSize);
+    float textY = CapCenterY(font, bounds.y, bounds.h, style.fontSize);
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(bounds.x + 10.0f, textY), style.fontSize, style.textColor.ToRGBA8());
+    font.AppendTextToDrawList(&drawList, valBuf, ForgeVec2(bounds.x + bounds.w - valSize.x - 10.0f, textY), style.fontSize, HexRGBA(0xFFFFFFFF));
 
     return changed;
 }
@@ -474,21 +502,17 @@ bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& sty
     ForgeVec2 boxMax(boxMin.x + style.boxSize, boxMin.y + style.boxSize);
 
     uint32_t boxFill = *value ? style.checkColor.ToRGBA8() : style.boxBg.ToRGBA8();
-    uint32_t borderCol = (hovered || *value) ? style.checkColor.ToRGBA8() : style.borderColor.ToRGBA8();
+    uint32_t borderTop = *value ? HexRGBA(0xFFFFFF40) : (hovered ? HexRGBA(0xFFFFFF55) : style.borderColor.ToRGBA8());
+    uint32_t borderBot = *value ? HexRGBA(0xFFFFFF18) : HexRGBA(0xFFFFFF12);
     drawList.AddRoundedRect(boxMin, boxMax, style.cornerRadius, boxFill);
-    drawList.AddBorder(boxMin, boxMax, style.cornerRadius, style.borderWidth, borderCol);
+    drawList.AddBorderGradient(boxMin, boxMax, style.cornerRadius, style.borderWidth, borderTop, borderBot);
 
     if (*value) {
-        ForgeVec2 p0(boxMin.x + style.boxSize * 0.24f, boxMin.y + style.boxSize * 0.52f);
-        ForgeVec2 p1(boxMin.x + style.boxSize * 0.43f, boxMin.y + style.boxSize * 0.72f);
-        ForgeVec2 p2(boxMin.x + style.boxSize * 0.77f, boxMin.y + style.boxSize * 0.30f);
-        uint32_t markCol = HexRGBA(0xFFFFFFFF);
-        drawList.AddLine(p0, p1, 1.9f, markCol);
-        drawList.AddLine(p1, p2, 1.9f, markCol);
+        DrawCheckmark(drawList, boxMin, style.boxSize, 1.95f, HexRGBA(0x09090BFF));
     }
 
-    ForgeVec2 textPos(boxMax.x + 8.0f, bounds.y + (totalH - textSize.y) * 0.5f);
-    font.AppendTextToDrawList(&drawList, label.data(), textPos, style.fontSize, style.textColor.ToRGBA8());
+    float textY = CapCenterY(font, bounds.y, totalH, style.fontSize);
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(boxMax.x + 10.0f, textY), style.fontSize, style.textColor.ToRGBA8());
 
     return changed;
 }
@@ -505,7 +529,7 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
     ContainerLayoutState* cont = CurrentContainer();
     float fallbackW = cont ? cont->contentW : 200.0f;
     float totalW = (width.mode == ForgeSizingMode::Fixed) ? width.value : fallbackW;
-    float h = 26.0f;
+    float h = 28.0f;
 
     ForgeVec2 labelSize = (!label.empty()) ? font.MeasureText(label.data(), 13.0f) : ForgeVec2(0.0f, 0.0f);
     const ForgeLabelPlacement placement = GetDefaultLabelPlacement();
@@ -554,24 +578,30 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
     }
 
     bool focused = (input.focusedId == id);
-    uint32_t bg = focused ? HexRGBA(0x1E293BFF) : HexRGBA(0x151922FF);
-    uint32_t border = focused ? HexRGBA(0x38BDF8FF) : HexRGBA(0x2A3242FF);
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, bg);
-    drawList.AddBorder(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, 1.0f, border);
+    uint32_t bg = focused ? HexRGBA(0x0A0A0CBC) : HexRGBA(0x05050778);
+    uint32_t borderTop = focused ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xFFFFFF22);
+    uint32_t borderBot = focused ? HexRGBA(0xFFFFFFAA) : HexRGBA(0xFFFFFF0E);
+    if (focused) {
+        drawList.AddBorder(bounds.Position() - ForgeVec2(1.0f, 1.0f), bounds.Position() + bounds.Size() + ForgeVec2(1.0f, 1.0f), 7.0f, 2.0f, HexRGBA(0xFFFFFF2E));
+    }
+    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
+    drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, borderTop, borderBot);
 
     ForgeVec2 txtSize = font.MeasureText(buffer, 13.0f);
-    ForgeVec2 textPos(bounds.x + 8.0f, bounds.y + (bounds.h - txtSize.y) * 0.5f);
+    ForgeVec2 textPos(bounds.x + 10.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f));
     drawList.PushClipRect(ForgeVec4(bounds.x + 4.0f, bounds.y, bounds.x + bounds.w - 4.0f, bounds.y + bounds.h));
-    font.AppendTextToDrawList(&drawList, buffer, textPos, 13.0f, HexRGBA(0xF1F5F9FF));
+    font.AppendTextToDrawList(&drawList, buffer, textPos, 13.0f, HexRGBA(0xF5F5F7FF));
     if (focused) {
-        ForgeVec2 curMin(textPos.x + txtSize.x + 1.0f, bounds.y + 4.0f);
-        ForgeVec2 curMax(curMin.x + 1.5f, bounds.y + bounds.h - 4.0f);
+        ForgeVec2 curMin(textPos.x + txtSize.x + 1.0f, bounds.y + 6.0f);
+        ForgeVec2 curMax(curMin.x + 1.5f, bounds.y + bounds.h - 6.0f);
         drawList.AddRect(curMin, curMax, HexRGBA(0xFFFFFFFF));
     }
     drawList.PopClipRect();
 
     if (drawLabel) {
-        font.AppendTextToDrawList(&drawList, label.data(), labelPos, 13.0f, HexRGBA(0xCBD5E1FF));
+        float ly = CapCenterY(font, labelPos.y, (placement == ForgeLabelPlacement::Above) ? labelSize.y : bounds.h, 12.5f);
+        if (placement != ForgeLabelPlacement::Above) ly = CapCenterY(font, bounds.y, bounds.h, 12.5f);
+        font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(labelPos.x, ly), 12.5f, HexRGBA(0xC4C4CCFF));
     }
 
     return modified;
@@ -603,31 +633,36 @@ static void FlushPendingPopup(ForgeContext* c) {
 
     float w = g_PendingPopup.bounds.w;
     float h = g_PendingPopup.bounds.h;
-    float startY = g_PendingPopup.bounds.y + h + 2.0f;
-    float itemH = 26.0f;
-    float totalPopupH = static_cast<float>(g_PendingPopup.itemCount) * itemH;
+    float startY = g_PendingPopup.bounds.y + h + 5.0f;
+    float pad = 4.0f;
+    float itemH = 28.0f;
+    float totalPopupH = static_cast<float>(g_PendingPopup.itemCount) * itemH + pad * 2.0f;
     ForgeRect fullMenuRect(g_PendingPopup.bounds.x, startY, w, totalPopupH);
     ForgeVec2 mMin = fullMenuRect.Position();
     ForgeVec2 mMax = mMin + fullMenuRect.Size();
 
-    drawList.AddShadow(mMin + ForgeVec2(0.0f, 3.0f), mMax + ForgeVec2(0.0f, 3.0f), 4.0f, 8.0f, HexRGBA(0x00000080));
-    drawList.AddRoundedRect(mMin, mMax, 4.0f, HexRGBA(0x11151DFF));
-    drawList.AddBorder(mMin, mMax, 4.0f, 1.0f, HexRGBA(0x2A3242FF));
+    drawList.AddShadow(mMin + ForgeVec2(0.0f, 8.0f), mMax + ForgeVec2(0.0f, 8.0f), 8.0f, 18.0f, HexRGBA(0x000000C8));
+    drawList.AddRoundedRectGradient(mMin, mMax, 8.0f, HexRGBA(0x161618FC), HexRGBA(0x0D0D0FFE));
+    drawList.AddBorderGradient(mMin, mMax, 8.0f, 1.0f, HexRGBA(0xFFFFFF32), HexRGBA(0xFFFFFF12));
 
     for (size_t i = 0; i < g_PendingPopup.itemCount; ++i) {
-        ForgeRect itemRect(g_PendingPopup.bounds.x + 2.0f, startY + static_cast<float>(i) * itemH + 1.0f, w - 4.0f, itemH - 2.0f);
+        ForgeRect itemRect(g_PendingPopup.bounds.x + pad, startY + pad + static_cast<float>(i) * itemH, w - pad * 2.0f, itemH);
         bool itemHover = IsHovered(itemRect, input.mousePos);
         bool isSelected = g_PendingPopup.selectedIndex && (*g_PendingPopup.selectedIndex == static_cast<int32_t>(i));
 
         if (itemHover) {
-            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 3.0f, HexRGBA(0x2D5A9EFF));
+            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 5.0f, HexRGBA(0xFFFFFF18));
         } else if (isSelected) {
-            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 3.0f, HexRGBA(0x24344DFF));
+            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 5.0f, HexRGBA(0xFFFFFF24));
         }
 
-        ForgeVec2 txtSize = font.MeasureText(g_PendingPopup.items[i].text, 13.0f);
-        float textY = itemRect.y + (itemRect.h - txtSize.y) * 0.5f;
-        font.AppendTextToDrawList(&drawList, g_PendingPopup.items[i].text, ForgeVec2(itemRect.x + 8.0f, textY), 13.0f, HexRGBA(0xF1F5F9FF));
+        float textY = CapCenterY(font, itemRect.y, itemRect.h, 13.0f);
+        uint32_t txtCol = (isSelected || itemHover) ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xD4D4D8FF);
+        font.AppendTextToDrawList(&drawList, g_PendingPopup.items[i].text, ForgeVec2(itemRect.x + 10.0f, textY), 13.0f, txtCol);
+        if (isSelected) {
+            ForgeVec2 ckMin(itemRect.x + itemRect.w - 22.0f, itemRect.y + (itemRect.h - 14.0f) * 0.5f);
+            DrawCheckmark(drawList, ckMin, 14.0f, 1.65f, HexRGBA(0xFFFFFFFF));
+        }
 
         if (itemHover && input.mousePressed[0]) {
             if (g_PendingPopup.selectedIndex) {
@@ -664,7 +699,7 @@ bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const*
     ContainerLayoutState* cont = CurrentContainer();
     float fallbackW = cont ? cont->contentW : 200.0f;
     float totalW = (width.mode == ForgeSizingMode::Fixed) ? width.value : fallbackW;
-    float h = 26.0f;
+    float h = 28.0f;
 
     ForgeVec2 labelSize = (!label.empty()) ? font.MeasureText(label.data(), 13.0f) : ForgeVec2(0.0f, 0.0f);
     const ForgeLabelPlacement placement = GetDefaultLabelPlacement();
@@ -700,19 +735,20 @@ bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const*
         *isOpen = false;
     }
 
-    uint32_t bg = (hovered || *isOpen) ? HexRGBA(0x262E3FFF) : HexRGBA(0x1D2330FF);
-    uint32_t border = *isOpen ? HexRGBA(0x38BDF8FF) : HexRGBA(0x2A3242FF);
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, bg);
-    drawList.AddBorder(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, 1.0f, border);
+    uint32_t bg = (hovered || *isOpen) ? HexRGBA(0xFFFFFF1C) : HexRGBA(0xFFFFFF10);
+    uint32_t borderTop = *isOpen ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xFFFFFF28);
+    uint32_t borderBot = *isOpen ? HexRGBA(0xFFFFFF88) : HexRGBA(0xFFFFFF0E);
+    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
+    drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, borderTop, borderBot);
 
     const char* current = (*selectedIndex >= 0 && static_cast<size_t>(*selectedIndex) < itemCount) ? items[*selectedIndex] : "Select...";
-    ForgeVec2 curTxtSize = font.MeasureText(current, 13.0f);
-    font.AppendTextToDrawList(&drawList, current, ForgeVec2(bounds.x + 8.0f, bounds.y + (bounds.h - curTxtSize.y) * 0.5f), 13.0f, HexRGBA(0xF1F5F9FF));
+    font.AppendTextToDrawList(&drawList, current, ForgeVec2(bounds.x + 10.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f, HexRGBA(0xF5F5F7FF));
 
-    DrawChevron(drawList, ForgeVec2(bounds.x + bounds.w - 13.0f, bounds.y + bounds.h * 0.5f), 7.5f, *isOpen ? 2 : 1, HexRGBA(0x94A3B8FF));
+    DrawChevron(drawList, ForgeVec2(bounds.x + bounds.w - 14.0f, bounds.y + bounds.h * 0.5f), 7.0f, *isOpen ? 2 : 1, HexRGBA(0xA1A1AAFF));
 
     if (drawLabel) {
-        font.AppendTextToDrawList(&drawList, label.data(), labelPos, 13.0f, HexRGBA(0xCBD5E1FF));
+        float ly = (placement == ForgeLabelPlacement::Above) ? labelPos.y : CapCenterY(font, bounds.y, bounds.h, 12.5f);
+        font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(labelPos.x, ly), 12.5f, HexRGBA(0xC4C4CCFF));
     }
 
     if (*isOpen) {
@@ -740,47 +776,56 @@ bool TabBar(std::string_view id, const char* const* tabNames, size_t tabCount, i
 
     ForgeElementConfig config{};
     config.layout.width = ForgeDimension::Grow();
-    config.layout.height = ForgeDimension::Px(32.0f);
+    config.layout.height = ForgeDimension::Px(34.0f);
     config.layout.direction = ForgeFlexDirection::Row;
-    config.layout.gap = 4.0f;
+    config.layout.gap = 3.0f;
     c->Begin(id, config);
 
     ContainerLayoutState* cont = CurrentContainer();
     float totalW = cont ? cont->contentW : 300.0f;
-    ForgeVec2 startPos = AllocateWidgetSlot(totalW, 32.0f);
+    ForgeVec2 startPos = AllocateWidgetSlot(totalW, 34.0f);
 
     bool changed = false;
-    float tabW = (totalW - (static_cast<float>(tabCount - 1) * 4.0f)) / static_cast<float>(tabCount);
-    float curX = startPos.x;
+    // Recessed frosted glass segmented pill track
+    const float barH = 34.0f;
+    const float pad = 3.0f;
+    ForgeVec2 barMin(startPos.x, startPos.y);
+    ForgeVec2 barMax(startPos.x + totalW, startPos.y + barH);
+    drawList.AddRoundedRect(barMin, barMax, 8.0f, HexRGBA(0xFFFFFF0B));
+    drawList.AddBorderGradient(barMin, barMax, 8.0f, 1.0f, HexRGBA(0xFFFFFF18), HexRGBA(0xFFFFFF0A));
 
-    // Baseline divider strip underneath tabs
-    drawList.AddRect(ForgeVec2(startPos.x, startPos.y + 27.0f), ForgeVec2(startPos.x + totalW, startPos.y + 28.0f), HexRGBA(0x242E40FF));
+    float innerW = totalW - pad * 2.0f;
+    float gap = 3.0f;
+    float tabW = (innerW - (static_cast<float>(tabCount - 1) * gap)) / static_cast<float>(tabCount);
+    float curX = startPos.x + pad;
 
     for (size_t i = 0; i < tabCount; ++i) {
-        ForgeRect tabRect(curX, startPos.y, tabW, 28.0f);
+        ForgeRect tabRect(curX, startPos.y + pad, tabW, barH - pad * 2.0f);
 
         bool active = (*selectedTab == static_cast<int32_t>(i));
         bool hover = IsHovered(tabRect, input.mousePos);
 
-        ForgeColor activeCol(0.055f, 0.580f, 0.855f, 1.0f);
-        ForgeColor hoverCol(0.129f, 0.173f, 0.247f, 1.0f);
-        ForgeColor normalCol(0.082f, 0.110f, 0.157f, 1.0f);
-        ForgeColor col = active ? activeCol : (hover ? hoverCol : normalCol);
+        if (active) {
+            drawList.AddRoundedRectGradient(tabRect.Position(), tabRect.Position() + tabRect.Size(), 6.0f,
+                                            HexRGBA(0xFFFFFF2A), HexRGBA(0xFFFFFF16));
+            drawList.AddBorderGradient(tabRect.Position(), tabRect.Position() + tabRect.Size(), 6.0f, 1.0f,
+                                       HexRGBA(0xFFFFFF38), HexRGBA(0xFFFFFF12));
+        } else if (hover) {
+            drawList.AddRoundedRect(tabRect.Position(), tabRect.Position() + tabRect.Size(), 6.0f, HexRGBA(0xFFFFFF10));
+        }
 
-        drawList.AddRoundedRectEx(tabRect.Position(), tabRect.Position() + tabRect.Size(), 4.0f, FORGE_CORNER_TOP, col.ToRGBA8());
-
-        ForgeVec2 txtSize = font.MeasureText(tabNames[i], 12.0f);
-        float tx = tabRect.x + (tabW - txtSize.x) * 0.5f;
-        float ty = tabRect.y + (28.0f - txtSize.y) * 0.5f;
-        uint32_t txtCol = active ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xCBD5E1FF);
-        font.AppendTextToDrawList(&drawList, tabNames[i], ForgeVec2(tx, ty), 12.0f, txtCol);
+        ForgeVec2 txtSize = font.MeasureText(tabNames[i], 11.8f);
+        float tx = std::round(tabRect.x + (tabW - txtSize.x) * 0.5f);
+        float ty = CapCenterY(font, tabRect.y, tabRect.h, 11.8f);
+        uint32_t txtCol = active ? HexRGBA(0xFFFFFFFF) : (hover ? HexRGBA(0xE8ECF4FF) : HexRGBA(0xA6B0C2FF));
+        font.AppendTextToDrawList(&drawList, tabNames[i], ForgeVec2(tx, ty), 11.8f, txtCol);
 
         if (hover && input.mousePressed[0]) {
             *selectedTab = static_cast<int32_t>(i);
             changed = true;
         }
 
-        curX += tabW + 4.0f;
+        curX += tabW + gap;
     }
 
     c->End();
@@ -800,17 +845,16 @@ bool ColorPicker(std::string_view label, ForgeColor* color, const ForgeDimension
 
     ForgeElementConfig config{};
     config.layout.width = ForgeDimension::Px(w);
-    config.layout.height = ForgeDimension::Px(84.0f);
+    config.layout.height = ForgeDimension::Px(110.0f);
     config.layout.direction = ForgeFlexDirection::Column;
-    config.layout.gap = 4.0f;
+    config.layout.gap = 6.0f;
     c->Begin(label, config);
 
     ForgeVec2 pos = AllocateWidgetSlot(w, 22.0f);
     ForgeRect preview(pos.x, pos.y, 32.0f, 18.0f);
-    drawList.AddRoundedRect(preview.Position(), preview.Position() + preview.Size(), 3.0f, color->ToRGBA8());
-    drawList.AddBorder(preview.Position(), preview.Position() + preview.Size(), 3.0f, 1.0f, HexRGBA(0x475569FF));
-    ForgeVec2 labelSize = font.MeasureText(label.data(), 13.0f);
-    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(pos.x + 40.0f, pos.y + (18.0f - labelSize.y) * 0.5f), 13.0f, HexRGBA(0xF1F5F9FF));
+    drawList.AddRoundedRect(preview.Position(), preview.Position() + preview.Size(), 4.0f, color->ToRGBA8());
+    drawList.AddBorderGradient(preview.Position(), preview.Position() + preview.Size(), 4.0f, 1.0f, HexRGBA(0xFFFFFF40), HexRGBA(0xFFFFFF18));
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(pos.x + 42.0f, CapCenterY(font, pos.y, 18.0f, 13.0f)), 13.0f, HexRGBA(0xF1F5F9FF));
 
     bool chgR = SliderFloat("R", &color->r, 0.0f, 1.0f, ForgeDimension::Px(w), {}, c);
     bool chgG = SliderFloat("G", &color->g, 0.0f, 1.0f, ForgeDimension::Px(w), {}, c);
@@ -840,12 +884,14 @@ void ProgressBar(float fraction, const ForgeDimension& width, const ForgeDimensi
     ForgeRect bounds(pos.x, pos.y, w, h);
     if (IsClippedOut(drawList, bounds)) return;
 
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, HexRGBA(0x151922FF));
+    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), bounds.h * 0.5f, HexRGBA(0xFFFFFF10));
+    drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), bounds.h * 0.5f, 1.0f, HexRGBA(0xFFFFFF18), HexRGBA(0xFFFFFF0A));
 
     float frac = std::clamp(fraction, 0.0f, 1.0f);
     if (frac > 0.0f) {
-        ForgeVec2 fillMax(bounds.x + frac * bounds.w, bounds.y + bounds.h);
-        drawList.AddRoundedRect(bounds.Position(), fillMax, 4.0f, barColor.ToRGBA8());
+        ForgeVec2 fillMax(bounds.x + std::max(bounds.h, frac * bounds.w), bounds.y + bounds.h);
+        ForgeColor fillBot = ScaleAlpha(barColor, 0.72f);
+        drawList.AddRoundedRectGradient(bounds.Position(), fillMax, bounds.h * 0.5f, barColor.ToRGBA8(), fillBot.ToRGBA8());
     }
 }
 
@@ -862,11 +908,11 @@ bool CollapsingHeader(std::string_view label, bool* isExpanded, ForgeContext* ct
 
     ForgeElementConfig config{};
     config.layout.width = ForgeDimension::Grow();
-    config.layout.height = ForgeDimension::Px(26.0f);
+    config.layout.height = ForgeDimension::Px(30.0f);
     c->Element(label, config);
 
-    ForgeVec2 pos = AllocateWidgetSlot(w, 26.0f);
-    ForgeRect bounds(pos.x, pos.y, w, 26.0f);
+    ForgeVec2 pos = AllocateWidgetSlot(w, 30.0f);
+    ForgeRect bounds(pos.x, pos.y, w, 30.0f);
     bool hover = IsHovered(bounds, input.mousePos);
 
     if (hover && input.mousePressed[0]) {
@@ -877,13 +923,13 @@ bool CollapsingHeader(std::string_view label, bool* isExpanded, ForgeContext* ct
         return *isExpanded;
     }
 
-    uint32_t bg = hover ? HexRGBA(0x262E3FFF) : HexRGBA(0x1D2330FF);
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 4.0f, bg);
+    uint32_t bg = hover ? HexRGBA(0xFFFFFF17) : HexRGBA(0xFFFFFF0D);
+    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
+    drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, HexRGBA(0xFFFFFF1E), HexRGBA(0xFFFFFF0A));
 
-    DrawChevron(drawList, ForgeVec2(bounds.x + 12.0f, bounds.y + bounds.h * 0.5f), 7.5f, *isExpanded ? 1 : 0, HexRGBA(0x94A3B8FF));
+    DrawChevron(drawList, ForgeVec2(bounds.x + 14.0f, bounds.y + bounds.h * 0.5f), 7.0f, *isExpanded ? 1 : 0, HexRGBA(0xAEB6C4FF));
 
-    ForgeVec2 txtSize = font.MeasureText(label.data(), 13.0f);
-    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(bounds.x + 25.0f, bounds.y + (bounds.h - txtSize.y) * 0.5f), 13.0f, HexRGBA(0xF1F5F9FF));
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(bounds.x + 28.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f, HexRGBA(0xF0F3F8FF));
 
     return *isExpanded;
 }

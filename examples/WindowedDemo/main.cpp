@@ -158,6 +158,116 @@ static uint64_t CreateDefaultFontAtlas(forge::ForgeBackend_OpenGL& backend) {
     return backend.CreateTexture(atlasSize, atlasSize, pixels.data(), true);
 }
 
+#if defined(_WIN32)
+#define DEMO_GLAPI APIENTRY
+#else
+#define DEMO_GLAPI
+#endif
+
+// Lightweight fullscreen ambient mesh-gradient backdrop rendered behind frosted glass ForgeUI panels.
+struct AmbientBackdrop {
+    unsigned int program = 0;
+    unsigned int vao = 0;
+    int locRes = -1;
+    void (DEMO_GLAPI *glUseProgram_)(unsigned int) = nullptr;
+    void (DEMO_GLAPI *glBindVertexArray_)(unsigned int) = nullptr;
+    void (DEMO_GLAPI *glUniform2f_)(int, float, float) = nullptr;
+    void (DEMO_GLAPI *glDrawArrays_)(unsigned int, int, int) = nullptr;
+    void (DEMO_GLAPI *glDisable_)(unsigned int) = nullptr;
+    void (DEMO_GLAPI *glDeleteProgram_)(unsigned int) = nullptr;
+    void (DEMO_GLAPI *glDeleteVertexArrays_)(int, const unsigned int*) = nullptr;
+
+    void Init() {
+        using PFN_CreateShader = unsigned int (DEMO_GLAPI*)(unsigned int);
+        using PFN_ShaderSource = void (DEMO_GLAPI*)(unsigned int, int, const char* const*, const int*);
+        using PFN_CompileShader = void (DEMO_GLAPI*)(unsigned int);
+        using PFN_CreateProgram = unsigned int (DEMO_GLAPI*)(void);
+        using PFN_AttachShader = void (DEMO_GLAPI*)(unsigned int, unsigned int);
+        using PFN_LinkProgram = void (DEMO_GLAPI*)(unsigned int);
+        using PFN_DeleteShader = void (DEMO_GLAPI*)(unsigned int);
+        using PFN_GetUniformLoc = int (DEMO_GLAPI*)(unsigned int, const char*);
+        using PFN_GenVAOs = void (DEMO_GLAPI*)(int, unsigned int*);
+
+        auto glCreateShader_ = (PFN_CreateShader)glfwGetProcAddress("glCreateShader");
+        auto glShaderSource_ = (PFN_ShaderSource)glfwGetProcAddress("glShaderSource");
+        auto glCompileShader_ = (PFN_CompileShader)glfwGetProcAddress("glCompileShader");
+        auto glCreateProgram_ = (PFN_CreateProgram)glfwGetProcAddress("glCreateProgram");
+        auto glAttachShader_ = (PFN_AttachShader)glfwGetProcAddress("glAttachShader");
+        auto glLinkProgram_ = (PFN_LinkProgram)glfwGetProcAddress("glLinkProgram");
+        auto glDeleteShader_ = (PFN_DeleteShader)glfwGetProcAddress("glDeleteShader");
+        auto glGetUniformLoc_ = (PFN_GetUniformLoc)glfwGetProcAddress("glGetUniformLocation");
+        auto glGenVAOs_ = (PFN_GenVAOs)glfwGetProcAddress("glGenVertexArrays");
+
+        glUseProgram_ = (decltype(glUseProgram_))glfwGetProcAddress("glUseProgram");
+        glBindVertexArray_ = (decltype(glBindVertexArray_))glfwGetProcAddress("glBindVertexArray");
+        glUniform2f_ = (decltype(glUniform2f_))glfwGetProcAddress("glUniform2f");
+        glDrawArrays_ = (decltype(glDrawArrays_))glfwGetProcAddress("glDrawArrays");
+        glDisable_ = (decltype(glDisable_))glfwGetProcAddress("glDisable");
+        glDeleteProgram_ = (decltype(glDeleteProgram_))glfwGetProcAddress("glDeleteProgram");
+        glDeleteVertexArrays_ = (decltype(glDeleteVertexArrays_))glfwGetProcAddress("glDeleteVertexArrays");
+
+        if (!glCreateShader_ || !glShaderSource_ || !glCompileShader_ || !glCreateProgram_ || !glGenVAOs_) return;
+
+        static const char* vsSrc = R"(#version 330 core
+void main() {
+    vec2 verts[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    gl_Position = vec4(verts[gl_VertexID], 0.0, 1.0);
+})";
+        static const char* fsSrc = R"(#version 330 core
+out vec4 o_Color;
+uniform vec2 u_Resolution;
+float Hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+void main() {
+    vec2 uv = gl_FragCoord.xy / max(u_Resolution, vec2(1.0));
+    vec2 p = vec2(uv.x, 1.0 - uv.y);
+    // Classic neutral obsidian-to-charcoal monochrome base.
+    vec3 col = mix(vec3(0.048, 0.048, 0.052), vec3(0.022, 0.022, 0.025), p.y);
+    // Soft monochrome architectural light pools behind frosted smoked glass.
+    float d1 = length((p - vec2(0.16, 0.14)) * vec2(1.0, 1.15));
+    float d2 = length((p - vec2(0.86, 0.22)) * vec2(1.0, 1.25));
+    float d3 = length((p - vec2(0.50, 0.90)) * vec2(0.80, 1.35));
+    col += vec3(0.24, 0.24, 0.25) * exp(-d1 * d1 * 5.0) * 0.50;
+    col += vec3(0.19, 0.19, 0.20) * exp(-d2 * d2 * 5.8) * 0.42;
+    col += vec3(0.16, 0.16, 0.17) * exp(-d3 * d3 * 5.2) * 0.40;
+    float dither = (Hash(gl_FragCoord.xy) - 0.5) / 255.0;
+    o_Color = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
+})";
+        unsigned int vs = glCreateShader_(0x8B31);
+        unsigned int fs = glCreateShader_(0x8B30);
+        glShaderSource_(vs, 1, &vsSrc, nullptr);
+        glShaderSource_(fs, 1, &fsSrc, nullptr);
+        glCompileShader_(vs);
+        glCompileShader_(fs);
+        program = glCreateProgram_();
+        glAttachShader_(program, vs);
+        glAttachShader_(program, fs);
+        glLinkProgram_(program);
+        glDeleteShader_(vs);
+        glDeleteShader_(fs);
+        if (glGetUniformLoc_) locRes = glGetUniformLoc_(program, "u_Resolution");
+        glGenVAOs_(1, &vao);
+    }
+
+    void Draw(int fbW, int fbH) const {
+        if (!program || !vao || !glUseProgram_ || !glBindVertexArray_ || !glDrawArrays_) return;
+        if (glDisable_) {
+            glDisable_(0x0B71); // GL_DEPTH_TEST
+            glDisable_(0x0BE2); // GL_BLEND
+        }
+        glUseProgram_(program);
+        if (glUniform2f_ && locRes != -1) glUniform2f_(locRes, static_cast<float>(fbW), static_cast<float>(fbH));
+        glBindVertexArray_(vao);
+        glDrawArrays_(0x0004, 0, 3); // GL_TRIANGLES
+        glBindVertexArray_(0);
+        glUseProgram_(0);
+    }
+
+    void Shutdown() {
+        if (program && glDeleteProgram_) { glDeleteProgram_(program); program = 0; }
+        if (vao && glDeleteVertexArrays_) { glDeleteVertexArrays_(1, &vao); vao = 0; }
+    }
+};
+
 int main(int argc, char** argv) {
     bool autoScreenshot = false;
     for (int i = 1; i < argc; ++i) {
@@ -215,6 +325,9 @@ int main(int argc, char** argv) {
     g_Context.GetFont().SetAtlasTextureHandle(fontAtlas);
     g_Backend.SetTextMode(forge::kDefaultFontIsMSDF ? 1 : 0, forge::kDefaultFontPxRange);
 
+    AmbientBackdrop backdrop;
+    backdrop.Init();
+
     float winX = 40.0f;
     float winY = 40.0f;
     float winW = 540.0f;
@@ -246,7 +359,7 @@ int main(int argc, char** argv) {
     int32_t presetIndex = 2;
     bool presetDropdownOpen = false;
 
-    forge::ForgeColor themeAccent(0.133f, 0.827f, 0.933f, 1.0f);
+    forge::ForgeColor themeAccent(0.961f, 0.961f, 0.969f, 1.0f);
     bool advancedColorOpen = false;
 
     auto lastTime = std::chrono::high_resolution_clock::now();
@@ -292,7 +405,7 @@ int main(int argc, char** argv) {
             prevH = windowH;
         }
 
-        const float contentW = winW - 24.0f;
+        const float contentW = winW - 32.0f;
 
         g_Context.SetRootDimensions(static_cast<float>(windowW), static_cast<float>(windowH));
         g_Context.BeginFrame();
@@ -301,14 +414,15 @@ int main(int argc, char** argv) {
         g_Backend.SetDisplayScale(dpiScaleX, dpiScaleY);
         g_Backend.BeginFrame(static_cast<uint32_t>(fbW), static_cast<uint32_t>(fbH));
 
-        glClearColor(0.035f, 0.047f, 0.071f, 1.0f);
+        glClearColor(0.031f, 0.031f, 0.035f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        backdrop.Draw(fbW, fbH);
 
         if (forge::BeginWindow("Engine Configuration & Parameters", &winX, &winY, &winW, &winH)) {
             forge::TabBar("MainSettingsTabs", tabs, 4, &activeTab);
 
             if (activeTab == 0) {
-                forge::Label("Live 3D Viewport Controls", 14.0f, forge::ForgeColor(0.25f, 0.72f, 1.0f, 1.0f));
+                forge::Label("Live 3D Viewport Controls", 13.0f, forge::ForgeColor(0.91f, 0.91f, 0.93f, 1.0f));
                 forge::TextInput("Profile Identity", profileName, sizeof(profileName), forge::ForgeDimension::Px(contentW));
 
                 forge::SliderFloat("Field of View (Zoom)", &fov, 60.0f, 120.0f, forge::ForgeDimension::Px(contentW));
@@ -323,36 +437,36 @@ int main(int argc, char** argv) {
                     forge::ColorPicker("Accent Color", &themeAccent, forge::ForgeDimension::Px(contentW));
                 }
 
-                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(32.0f))) {
+                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     s_RequestScreenshot = true;
                 }
             } else if (activeTab == 1) {
-                forge::Label("Reactive Audio Equalizer", 14.0f, forge::ForgeColor(0.25f, 0.85f, 0.65f, 1.0f));
+                forge::Label("Reactive Audio Equalizer", 13.0f, forge::ForgeColor(0.91f, 0.91f, 0.93f, 1.0f));
                 forge::Checkbox("Mute Equalizer Output", &muteAll);
                 forge::SliderFloat("Master Wave Amplitude", &masterVol, 0.0f, 1.0f, forge::ForgeDimension::Px(contentW));
 
-                forge::Label("Live Audio Buffer Output:", 13.0f, forge::ForgeColor(0.85f, 0.88f, 0.92f, 1.0f));
+                forge::Label("Live Audio Buffer Output", 12.5f, forge::ForgeColor(0.78f, 0.78f, 0.82f, 1.0f));
                 float audioLoad = muteAll ? 0.0f : masterVol;
-                forge::ProgressBar(audioLoad, forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(16.0f), themeAccent);
+                forge::ProgressBar(audioLoad, forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(14.0f), themeAccent);
 
-                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(32.0f))) {
+                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     s_RequestScreenshot = true;
                 }
             } else if (activeTab == 2) {
-                forge::Label("Simulation Dynamics", 14.0f, forge::ForgeColor(1.0f, 0.70f, 0.25f, 1.0f));
+                forge::Label("Simulation Dynamics", 13.0f, forge::ForgeColor(0.91f, 0.91f, 0.93f, 1.0f));
                 forge::SliderFloat("Cube Rotation Speed", &rotSpeed, 0.0f, 5.0f, forge::ForgeDimension::Px(contentW));
                 forge::SliderFloat("Audio Wave Frequency", &waveFreq, 1.0f, 10.0f, forge::ForgeDimension::Px(contentW));
 
-                if (forge::Button("Reset Rotation Speed to Normal", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(30.0f))) {
+                if (forge::Button("Reset Rotation Speed to Normal", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     rotSpeed = 1.25f;
                     waveFreq = 4.0f;
                 }
 
-                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(32.0f))) {
+                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     s_RequestScreenshot = true;
                 }
             } else {
-                forge::Label("Graphics Quality Presets", 14.0f, forge::ForgeColor(0.85f, 0.55f, 0.95f, 1.0f));
+                forge::Label("Graphics Quality Presets", 13.0f, forge::ForgeColor(0.91f, 0.91f, 0.93f, 1.0f));
                 if (forge::Dropdown("Active Profile", &presetIndex, qualityPresets, 3, &presetDropdownOpen, forge::ForgeDimension::Px(contentW))) {
                     if (presetIndex == 0) {
                         fov = 75.0f; renderScale = 0.75f; brightness = 0.7f; rayTracing = false; wireframeMode = true;
@@ -363,7 +477,7 @@ int main(int argc, char** argv) {
                     }
                 }
 
-                if (forge::Button("Reset All Parameters to Default", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(32.0f))) {
+                if (forge::Button("Reset All Parameters to Default", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     fov = 90.0f;
                     brightness = 1.0f;
                     renderScale = 1.0f;
@@ -374,10 +488,10 @@ int main(int argc, char** argv) {
                     rayTracing = true;
                     wireframeMode = false;
                     showTelemetry = true;
-                    themeAccent = forge::ForgeColor(0.133f, 0.827f, 0.933f, 1.0f);
+                    themeAccent = forge::ForgeColor(0.961f, 0.961f, 0.969f, 1.0f);
                 }
 
-                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(32.0f))) {
+                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     s_RequestScreenshot = true;
                 }
             }
@@ -385,22 +499,21 @@ int main(int argc, char** argv) {
         forge::EndWindow();
 
         if (forge::BeginWindow("Live 3D Viewport & Audio Equalizer", &vpX, &vpY, &vpW, &vpH)) {
-            forge::Label("Real-Time Reactive Simulation Canvas:", 14.0f, themeAccent);
+            forge::Label("Real-Time Reactive Simulation Canvas", 13.0f, forge::ForgeColor(0.91f, 0.91f, 0.93f, 1.0f));
 
             auto& drawList = g_Context.GetDrawList();
-            float canvasX = vpX + 12.0f;
-            float canvasY = vpY + 66.0f;
-            float canvasW = vpW - 24.0f;
-            float canvasH = 216.0f;
+            float canvasX = vpX + 16.0f;
+            float canvasY = vpY + 80.0f;
+            float canvasW = vpW - 32.0f;
+            float canvasH = 224.0f;
 
-            uint32_t canvasBg = forge::ForgeColor(0.04f, 0.06f, 0.09f, 1.0f).ToRGBA8();
-            uint32_t canvasBorder = forge::ForgeColor(0.18f, 0.24f, 0.32f, 1.0f).ToRGBA8();
-            drawList.AddRoundedRect(forge::ForgeVec2(canvasX, canvasY), forge::ForgeVec2(canvasX + canvasW, canvasY + canvasH), 6.0f, canvasBg);
+            uint32_t canvasBg = forge::ForgeColor(0.024f, 0.024f, 0.028f, 0.62f).ToRGBA8();
+            drawList.AddRoundedRect(forge::ForgeVec2(canvasX, canvasY), forge::ForgeVec2(canvasX + canvasW, canvasY + canvasH), 8.0f, canvasBg);
 
             // Clip grid, crosshair, and rotating quad inside the canvas bounds
             drawList.PushClipRect(forge::ForgeVec4(canvasX + 1.0f, canvasY + 1.0f, canvasX + canvasW - 1.0f, canvasY + canvasH - 1.0f));
 
-            uint32_t gridCol = forge::ForgeColor(0.09f, 0.12f, 0.18f, 1.0f).ToRGBA8();
+            uint32_t gridCol = forge::ForgeColor(1.0f, 1.0f, 1.0f, 0.042f).ToRGBA8();
             for (float gx = canvasX + 30.0f; gx < canvasX + canvasW; gx += 30.0f) {
                 drawList.AddRect(forge::ForgeVec2(gx, canvasY + 1.0f), forge::ForgeVec2(gx + 1.0f, canvasY + canvasH - 1.0f), gridCol);
             }
@@ -411,7 +524,7 @@ int main(int argc, char** argv) {
             float centerX = canvasX + canvasW * 0.5f;
             float centerY = canvasY + canvasH * 0.5f;
 
-            uint32_t crosshairCol = forge::ForgeColor(0.22f, 0.30f, 0.42f, 0.85f).ToRGBA8();
+            uint32_t crosshairCol = forge::ForgeColor(1.0f, 1.0f, 1.0f, 0.16f).ToRGBA8();
             drawList.AddRect(forge::ForgeVec2(centerX - 12.0f, centerY), forge::ForgeVec2(centerX + 12.0f, centerY + 1.0f), crosshairCol);
             drawList.AddRect(forge::ForgeVec2(centerX, centerY - 12.0f), forge::ForgeVec2(centerX + 1.0f, centerY + 12.0f), crosshairCol);
 
@@ -420,7 +533,7 @@ int main(int argc, char** argv) {
             float cosR = std::cos(rot);
             float sinR = std::sin(rot);
 
-            float boxSize = 44.0f * fovScale;
+            float boxSize = 46.0f * fovScale;
             float hx = boxSize * 0.707f;
             float hy = boxSize * 0.707f;
 
@@ -430,68 +543,68 @@ int main(int argc, char** argv) {
             forge::ForgeVec2 p3(centerX + (-hx * cosR -  hy * sinR), centerY + (-hx * sinR +  hy * cosR));
 
             if (!wireframeMode) {
-                uint32_t solidFill = forge::ForgeColor(themeAccent.r * 0.28f, themeAccent.g * 0.42f, themeAccent.b * 0.62f, 0.72f).ToRGBA8();
+                uint32_t solidFill = forge::ForgeColor(themeAccent.r, themeAccent.g, themeAccent.b, 0.14f).ToRGBA8();
                 drawList.AddQuadFilled(p0, p1, p2, p3, solidFill);
             }
-            uint32_t geomBorder = rayTracing ? forge::ForgeColor(0.25f, 0.85f, 1.0f, 1.0f).ToRGBA8() : forge::ForgeColor::FromHex(0xE2E8F0FF).ToRGBA8();
+            uint32_t geomBorder = rayTracing ? forge::ForgeColor(1.0f, 1.0f, 1.0f, 0.92f).ToRGBA8() : forge::ForgeColor(0.75f, 0.75f, 0.78f, 0.85f).ToRGBA8();
             drawList.AddLine(p0, p1, 2.0f, geomBorder);
             drawList.AddLine(p1, p2, 2.0f, geomBorder);
             drawList.AddLine(p2, p3, 2.0f, geomBorder);
             drawList.AddLine(p3, p0, 2.0f, geomBorder);
 
-            uint32_t specCol = rayTracing ? forge::ForgeColor::FromHex(0x00FFFFFF).ToRGBA8() : forge::ForgeColor::FromHex(0xE2E8F0FF).ToRGBA8();
-            drawList.AddCircle(p0, 3.5f, specCol);
-            drawList.AddCircle(p1, 3.5f, specCol);
-            drawList.AddCircle(p2, 3.5f, specCol);
-            drawList.AddCircle(p3, 3.5f, specCol);
+            uint32_t specCol = forge::ForgeColor(1.0f, 1.0f, 1.0f, 1.0f).ToRGBA8();
+            drawList.AddCircle(p0, 3.2f, specCol);
+            drawList.AddCircle(p1, 3.2f, specCol);
+            drawList.AddCircle(p2, 3.2f, specCol);
+            drawList.AddCircle(p3, 3.2f, specCol);
 
             drawList.PopClipRect();
-            drawList.AddBorder(forge::ForgeVec2(canvasX, canvasY), forge::ForgeVec2(canvasX + canvasW, canvasY + canvasH), 6.0f, 1.0f, canvasBorder);
+            drawList.AddBorderGradient(forge::ForgeVec2(canvasX, canvasY), forge::ForgeVec2(canvasX + canvasW, canvasY + canvasH), 8.0f, 1.0f,
+                                       forge::ForgeColor(1.0f, 1.0f, 1.0f, 0.16f).ToRGBA8(), forge::ForgeColor(1.0f, 1.0f, 1.0f, 0.06f).ToRGBA8());
 
-            float telY = canvasY + canvasH + 16.0f;
+            float telY = canvasY + canvasH + 18.0f;
             if (showTelemetry) {
                 const auto& stats = g_Backend.GetBackendStats();
                 char buf1[128], buf2[128], buf3[128], buf4[128];
-                snprintf(buf1, sizeof(buf1), "FPS: %.1f | Frame: %.2f ms | Layout: %.1f us", fps, (fps > 0.0 ? 1000.0 / fps : 16.6), layoutUs);
-                snprintf(buf2, sizeof(buf2), "Draw Calls: %u | Vertices: %u | Indices: %u", stats.drawCallCount, stats.vertexCount, stats.indexCount);
-                snprintf(buf3, sizeof(buf3), "VBO: %.1f KB | IBO: %.1f KB | DPI: %.2fx | FB: %dx%d",
+                snprintf(buf1, sizeof(buf1), "FPS: %.1f   |   Frame: %.2f ms   |   Layout: %.1f us", fps, (fps > 0.0 ? 1000.0 / fps : 16.6), layoutUs);
+                snprintf(buf2, sizeof(buf2), "Draw Calls: %u   |   Vertices: %u   |   Indices: %u", stats.drawCallCount, stats.vertexCount, stats.indexCount);
+                snprintf(buf3, sizeof(buf3), "VBO: %.1f KB   |   IBO: %.1f KB   |   DPI: %.2fx   |   %dx%d",
                          (float)stats.vboBytes / 1024.0f, (float)stats.iboBytes / 1024.0f, dpiScaleX, fbW, fbH);
-                snprintf(buf4, sizeof(buf4), "Glow Specular: %s | Shading: %s | Speed: %.2fx", rayTracing ? "ENABLED" : "OFF", wireframeMode ? "WIREFRAME" : "SOLID", rotSpeed);
+                snprintf(buf4, sizeof(buf4), "Specular: %s   |   Shading: %s   |   Speed: %.2fx", rayTracing ? "ON" : "OFF", wireframeMode ? "WIREFRAME" : "SOLID", rotSpeed);
 
                 auto& font = g_Context.GetFont();
-                font.AppendTextToDrawList(&drawList, buf1, forge::ForgeVec2(canvasX, telY), 13.0f, forge::ForgeColor(0.25f, 0.90f, 0.55f, 1.0f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, buf2, forge::ForgeVec2(canvasX, telY + 19.0f), 13.0f, forge::ForgeColor(0.25f, 0.75f, 1.0f, 1.0f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, buf3, forge::ForgeVec2(canvasX, telY + 38.0f), 13.0f, forge::ForgeColor(0.85f, 0.88f, 0.92f, 1.0f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, buf4, forge::ForgeVec2(canvasX, telY + 57.0f), 13.0f, forge::ForgeColor(0.95f, 0.75f, 0.25f, 1.0f).ToRGBA8());
+                font.AppendTextToDrawList(&drawList, buf1, forge::ForgeVec2(canvasX, telY), 12.5f, forge::ForgeColor(0.961f, 0.961f, 0.969f, 1.0f).ToRGBA8());
+                font.AppendTextToDrawList(&drawList, buf2, forge::ForgeVec2(canvasX, telY + 20.0f), 12.5f, forge::ForgeColor(0.831f, 0.831f, 0.847f, 1.0f).ToRGBA8());
+                font.AppendTextToDrawList(&drawList, buf3, forge::ForgeVec2(canvasX, telY + 40.0f), 12.5f, forge::ForgeColor(0.682f, 0.682f, 0.710f, 1.0f).ToRGBA8());
+                font.AppendTextToDrawList(&drawList, buf4, forge::ForgeVec2(canvasX, telY + 60.0f), 12.5f, forge::ForgeColor(0.545f, 0.545f, 0.576f, 1.0f).ToRGBA8());
             }
 
-            float eqY = telY + (showTelemetry ? 84.0f : 16.0f);
+            float eqY = telY + (showTelemetry ? 92.0f : 18.0f);
             auto& font = g_Context.GetFont();
-            font.AppendTextToDrawList(&drawList, "Reactive Audio Frequency Equalizer (18 Bands):", forge::ForgeVec2(canvasX, eqY), 13.0f, forge::ForgeColor(0.88f, 0.91f, 0.96f, 1.0f).ToRGBA8());
+            font.AppendTextToDrawList(&drawList, "Reactive Audio Frequency Equalizer (18 Bands)", forge::ForgeVec2(canvasX, eqY), 12.5f, forge::ForgeColor(0.84f, 0.84f, 0.86f, 1.0f).ToRGBA8());
 
             const int numBands = 18;
-            float bandW = (canvasW - (numBands - 1) * 4.0f) / numBands;
+            float bandW = (canvasW - (numBands - 1) * 5.0f) / numBands;
             float effVol = muteAll ? 0.0f : masterVol;
-            float eqBarsY = eqY + 22.0f;
-            float maxBarH = 60.0f;
+            float eqBarsY = eqY + 24.0f;
+            float maxBarH = 66.0f;
 
-            uint32_t slotBg = forge::ForgeColor(0.10f, 0.13f, 0.18f, 1.0f).ToRGBA8();
+            uint32_t slotBg = forge::ForgeColor(1.0f, 1.0f, 1.0f, 0.045f).ToRGBA8();
 
             for (int b = 0; b < numBands; ++b) {
                 float freqAmp = std::abs(std::sin(simTime * waveFreq + b * 0.45f)) * 0.7f + std::abs(std::cos(simTime * 2.0f + b * 0.28f)) * 0.3f;
-                float bandH = std::max(4.0f, freqAmp * maxBarH * effVol);
-                float bx = canvasX + b * (bandW + 4.0f);
+                float bandH = std::max(6.0f, freqAmp * maxBarH * effVol);
+                float bx = canvasX + b * (bandW + 5.0f);
                 float by = eqBarsY + (maxBarH - bandH);
 
-                drawList.AddRoundedRect(forge::ForgeVec2(bx, eqBarsY), forge::ForgeVec2(bx + bandW, eqBarsY + maxBarH), 2.0f, slotBg);
+                drawList.AddRoundedRect(forge::ForgeVec2(bx, eqBarsY), forge::ForgeVec2(bx + bandW, eqBarsY + maxBarH), 4.0f, slotBg);
 
-                float t = static_cast<float>(b) / static_cast<float>(numBands - 1);
-                float barR = 0.06f + t * 0.60f;
-                float barG = 0.75f - t * 0.38f;
-                float barB = 0.96f;
-                forge::ForgeColor barCol(barR, barG, barB, 1.0f);
+                float ampN = bandH / maxBarH;
+                float lumTop = 0.78f + ampN * 0.20f;
+                forge::ForgeColor barTop(lumTop, lumTop, lumTop, 0.92f);
+                forge::ForgeColor barBot(0.55f, 0.55f, 0.58f, 0.34f);
 
-                drawList.AddRoundedRect(forge::ForgeVec2(bx, by), forge::ForgeVec2(bx + bandW, eqBarsY + maxBarH), 2.0f, barCol.ToRGBA8());
+                drawList.AddRoundedRectGradient(forge::ForgeVec2(bx, by), forge::ForgeVec2(bx + bandW, eqBarsY + maxBarH), 4.0f, barTop.ToRGBA8(), barBot.ToRGBA8());
             }
         }
         forge::EndWindow();
@@ -520,6 +633,7 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
     }
 
+    backdrop.Shutdown();
     g_Backend.Shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
