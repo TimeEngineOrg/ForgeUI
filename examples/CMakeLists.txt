@@ -35,6 +35,8 @@ if(FORGE_BUILD_WINDOWED_DEMO)
     target_link_libraries(ForgeWindowedDemo PRIVATE ForgeUI glfw)
     if(WIN32)
         target_link_libraries(ForgeWindowedDemo PRIVATE opengl32)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(ForgeWindowedDemo PRIVATE GL)
     endif()
 endif()
 
@@ -61,6 +63,8 @@ if(FORGE_BUILD_BENCHMARK)
     target_link_libraries(ForgeBenchmark PRIVATE ForgeUI glfw)
     if(WIN32)
         target_link_libraries(ForgeBenchmark PRIVATE opengl32 psapi)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(ForgeBenchmark PRIVATE GL)
     endif()
     target_include_directories(ForgeBenchmark PRIVATE
         ${imgui_SOURCE_DIR}
