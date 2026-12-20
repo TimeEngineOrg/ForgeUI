@@ -508,7 +508,7 @@ bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& sty
     drawList.AddBorderGradient(boxMin, boxMax, style.cornerRadius, style.borderWidth, borderTop, borderBot);
 
     if (*value) {
-        DrawCheckmark(drawList, boxMin, style.boxSize, 1.95f, HexRGBA(0x09090BFF));
+        DrawCheckmark(drawList, boxMin, style.boxSize, 1.95f, HexRGBA(0x14100DFF));
     }
 
     float textY = CapCenterY(font, bounds.y, totalH, style.fontSize);
@@ -578,11 +578,11 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
     }
 
     bool focused = (input.focusedId == id);
-    uint32_t bg = focused ? HexRGBA(0x0A0A0CBC) : HexRGBA(0x05050778);
-    uint32_t borderTop = focused ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xFFFFFF22);
-    uint32_t borderBot = focused ? HexRGBA(0xFFFFFFAA) : HexRGBA(0xFFFFFF0E);
+    uint32_t bg = focused ? HexRGBA(0x110E0CBC) : HexRGBA(0x08070678);
+    uint32_t borderTop = focused ? HexRGBA(0xE89434FF) : HexRGBA(0xFFF8EE22);
+    uint32_t borderBot = focused ? HexRGBA(0xE89434AA) : HexRGBA(0xFFF8EE0E);
     if (focused) {
-        drawList.AddBorder(bounds.Position() - ForgeVec2(1.0f, 1.0f), bounds.Position() + bounds.Size() + ForgeVec2(1.0f, 1.0f), 7.0f, 2.0f, HexRGBA(0xFFFFFF2E));
+        drawList.AddBorder(bounds.Position() - ForgeVec2(1.0f, 1.0f), bounds.Position() + bounds.Size() + ForgeVec2(1.0f, 1.0f), 7.0f, 2.0f, HexRGBA(0xE894343D));
     }
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
     drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, borderTop, borderBot);
@@ -590,18 +590,18 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
     ForgeVec2 txtSize = font.MeasureText(buffer, 13.0f);
     ForgeVec2 textPos(bounds.x + 10.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f));
     drawList.PushClipRect(ForgeVec4(bounds.x + 4.0f, bounds.y, bounds.x + bounds.w - 4.0f, bounds.y + bounds.h));
-    font.AppendTextToDrawList(&drawList, buffer, textPos, 13.0f, HexRGBA(0xF5F5F7FF));
+    font.AppendTextToDrawList(&drawList, buffer, textPos, 13.0f, HexRGBA(0xF7F5F2FF));
     if (focused) {
         ForgeVec2 curMin(textPos.x + txtSize.x + 1.0f, bounds.y + 6.0f);
         ForgeVec2 curMax(curMin.x + 1.5f, bounds.y + bounds.h - 6.0f);
-        drawList.AddRect(curMin, curMax, HexRGBA(0xFFFFFFFF));
+        drawList.AddRect(curMin, curMax, HexRGBA(0xE89434FF));
     }
     drawList.PopClipRect();
 
     if (drawLabel) {
         float ly = CapCenterY(font, labelPos.y, (placement == ForgeLabelPlacement::Above) ? labelSize.y : bounds.h, 12.5f);
         if (placement != ForgeLabelPlacement::Above) ly = CapCenterY(font, bounds.y, bounds.h, 12.5f);
-        font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(labelPos.x, ly), 12.5f, HexRGBA(0xC4C4CCFF));
+        font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(labelPos.x, ly), 12.5f, HexRGBA(0xC9C2B8FF));
     }
 
     return modified;
@@ -642,8 +642,8 @@ static void FlushPendingPopup(ForgeContext* c) {
     ForgeVec2 mMax = mMin + fullMenuRect.Size();
 
     drawList.AddShadow(mMin + ForgeVec2(0.0f, 8.0f), mMax + ForgeVec2(0.0f, 8.0f), 8.0f, 18.0f, HexRGBA(0x000000C8));
-    drawList.AddRoundedRectGradient(mMin, mMax, 8.0f, HexRGBA(0x161618FC), HexRGBA(0x0D0D0FFE));
-    drawList.AddBorderGradient(mMin, mMax, 8.0f, 1.0f, HexRGBA(0xFFFFFF32), HexRGBA(0xFFFFFF12));
+    drawList.AddRoundedRectGradient(mMin, mMax, 8.0f, HexRGBA(0x191614FC), HexRGBA(0x100E0CFE));
+    drawList.AddBorderGradient(mMin, mMax, 8.0f, 1.0f, HexRGBA(0xFFF8EE30), HexRGBA(0xFFF8EE12));
 
     for (size_t i = 0; i < g_PendingPopup.itemCount; ++i) {
         ForgeRect itemRect(g_PendingPopup.bounds.x + pad, startY + pad + static_cast<float>(i) * itemH, w - pad * 2.0f, itemH);
@@ -651,17 +651,17 @@ static void FlushPendingPopup(ForgeContext* c) {
         bool isSelected = g_PendingPopup.selectedIndex && (*g_PendingPopup.selectedIndex == static_cast<int32_t>(i));
 
         if (itemHover) {
-            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 5.0f, HexRGBA(0xFFFFFF18));
+            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 5.0f, HexRGBA(0xFFF8EE16));
         } else if (isSelected) {
-            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 5.0f, HexRGBA(0xFFFFFF24));
+            drawList.AddRoundedRect(itemRect.Position(), itemRect.Position() + itemRect.Size(), 5.0f, HexRGBA(0xE8943436));
         }
 
         float textY = CapCenterY(font, itemRect.y, itemRect.h, 13.0f);
-        uint32_t txtCol = (isSelected || itemHover) ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xD4D4D8FF);
+        uint32_t txtCol = (isSelected || itemHover) ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xDDD7CFFF);
         font.AppendTextToDrawList(&drawList, g_PendingPopup.items[i].text, ForgeVec2(itemRect.x + 10.0f, textY), 13.0f, txtCol);
         if (isSelected) {
             ForgeVec2 ckMin(itemRect.x + itemRect.w - 22.0f, itemRect.y + (itemRect.h - 14.0f) * 0.5f);
-            DrawCheckmark(drawList, ckMin, 14.0f, 1.65f, HexRGBA(0xFFFFFFFF));
+            DrawCheckmark(drawList, ckMin, 14.0f, 1.75f, HexRGBA(0xF5B05AFF));
         }
 
         if (itemHover && input.mousePressed[0]) {
@@ -735,20 +735,20 @@ bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const*
         *isOpen = false;
     }
 
-    uint32_t bg = (hovered || *isOpen) ? HexRGBA(0xFFFFFF1C) : HexRGBA(0xFFFFFF10);
-    uint32_t borderTop = *isOpen ? HexRGBA(0xFFFFFFFF) : HexRGBA(0xFFFFFF28);
-    uint32_t borderBot = *isOpen ? HexRGBA(0xFFFFFF88) : HexRGBA(0xFFFFFF0E);
+    uint32_t bg = (hovered || *isOpen) ? HexRGBA(0xFFF8EE1C) : HexRGBA(0xFFF8EE10);
+    uint32_t borderTop = *isOpen ? HexRGBA(0xE89434FF) : HexRGBA(0xFFF8EE26);
+    uint32_t borderBot = *isOpen ? HexRGBA(0xE8943499) : HexRGBA(0xFFF8EE0E);
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
     drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, borderTop, borderBot);
 
     const char* current = (*selectedIndex >= 0 && static_cast<size_t>(*selectedIndex) < itemCount) ? items[*selectedIndex] : "Select...";
-    font.AppendTextToDrawList(&drawList, current, ForgeVec2(bounds.x + 10.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f, HexRGBA(0xF5F5F7FF));
+    font.AppendTextToDrawList(&drawList, current, ForgeVec2(bounds.x + 10.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f, HexRGBA(0xF7F5F2FF));
 
-    DrawChevron(drawList, ForgeVec2(bounds.x + bounds.w - 14.0f, bounds.y + bounds.h * 0.5f), 7.0f, *isOpen ? 2 : 1, HexRGBA(0xA1A1AAFF));
+    DrawChevron(drawList, ForgeVec2(bounds.x + bounds.w - 14.0f, bounds.y + bounds.h * 0.5f), 7.0f, *isOpen ? 2 : 1, HexRGBA(0xADA59BFF));
 
     if (drawLabel) {
         float ly = (placement == ForgeLabelPlacement::Above) ? labelPos.y : CapCenterY(font, bounds.y, bounds.h, 12.5f);
-        font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(labelPos.x, ly), 12.5f, HexRGBA(0xC4C4CCFF));
+        font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(labelPos.x, ly), 12.5f, HexRGBA(0xC9C2B8FF));
     }
 
     if (*isOpen) {

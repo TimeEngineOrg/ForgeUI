@@ -5,20 +5,20 @@
 namespace forge {
 
 struct ForgeTheme {
-    ForgeColor background{0.031f, 0.031f, 0.035f, 1.0f};
-    ForgeColor panelBg{0.102f, 0.102f, 0.118f, 0.66f};
-    ForgeColor panelHeader{1.0f, 1.0f, 1.0f, 0.035f};
-    ForgeColor widgetBase{1.0f, 1.0f, 1.0f, 0.06f};
-    ForgeColor widgetHover{1.0f, 1.0f, 1.0f, 0.12f};
-    ForgeColor widgetActive{1.0f, 1.0f, 1.0f, 0.24f};
-    ForgeColor accent{0.961f, 0.961f, 0.969f, 1.0f};
-    ForgeColor accentHover{1.0f, 1.0f, 1.0f, 1.0f};
-    ForgeColor textPrimary{0.961f, 0.961f, 0.969f, 1.0f};
-    ForgeColor textMuted{0.631f, 0.631f, 0.667f, 1.0f};
-    ForgeColor border{1.0f, 1.0f, 1.0f, 0.14f};
-    ForgeColor success{0.894f, 0.894f, 0.906f, 1.0f};
-    ForgeColor warning{0.831f, 0.831f, 0.847f, 1.0f};
-    ForgeColor error{0.710f, 0.710f, 0.741f, 1.0f};
+    ForgeColor background{0.043f, 0.039f, 0.035f, 1.0f};
+    ForgeColor panelBg{0.102f, 0.094f, 0.090f, 0.66f};
+    ForgeColor panelHeader{1.0f, 0.973f, 0.933f, 0.036f};
+    ForgeColor widgetBase{1.0f, 0.973f, 0.933f, 0.060f};
+    ForgeColor widgetHover{1.0f, 0.973f, 0.933f, 0.115f};
+    ForgeColor widgetActive{0.910f, 0.580f, 0.204f, 0.34f};
+    ForgeColor accent{0.910f, 0.580f, 0.204f, 1.0f};
+    ForgeColor accentHover{0.965f, 0.675f, 0.310f, 1.0f};
+    ForgeColor textPrimary{0.969f, 0.961f, 0.949f, 1.0f};
+    ForgeColor textMuted{0.675f, 0.647f, 0.612f, 1.0f};
+    ForgeColor border{1.0f, 0.973f, 0.933f, 0.13f};
+    ForgeColor success{0.431f, 0.906f, 0.718f, 1.0f};
+    ForgeColor warning{0.957f, 0.722f, 0.376f, 1.0f};
+    ForgeColor error{0.910f, 0.420f, 0.350f, 1.0f};
 
     float windowRounding{12.0f};
     float widgetRounding{6.0f};
