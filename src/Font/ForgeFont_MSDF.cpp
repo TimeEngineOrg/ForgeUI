@@ -1,5 +1,6 @@
 #include "ForgeUI/Font/ForgeFont_MSDF.h"
 #include "ForgeUI/Font/ForgeDefaultFontData.h"
+#include <cmath>
 #include <cstring>
 
 namespace forge {
@@ -19,7 +20,7 @@ void ForgeAtlasAllocator::Initialize(ForgeArena* arena, uint32_t width, uint32_t
     m_Width = width;
     m_Height = height;
     m_MaxNodes = maxNodes;
-    m_Nodes = static_cast<ForgeAtlasNode*>(m_Arena->Allocate(sizeof(ForgeAtlasNode) * m_MaxNodes, 16));
+    m_Nodes = m_Arena ? static_cast<ForgeAtlasNode*>(m_Arena->Allocate(sizeof(ForgeAtlasNode) * m_MaxNodes, 16)) : nullptr;
     Reset();
 }
 
@@ -33,6 +34,8 @@ void ForgeAtlasAllocator::Reset() {
 }
 
 bool ForgeAtlasAllocator::Allocate(uint32_t width, uint32_t height, uint32_t* outX, uint32_t* outY) {
+    if (!m_Nodes || !outX || !outY) return false;
+
     int bestHeight = static_cast<int>(m_Height);
     int bestIndex = -1;
     int bestWidth = static_cast<int>(m_Width);
@@ -100,9 +103,9 @@ bool ForgeAtlasAllocator::Allocate(uint32_t width, uint32_t height, uint32_t* ou
 ForgeFont_MSDF::ForgeFont_MSDF()
     : m_Arena(nullptr)
     , m_AtlasTextureHandle(0)
-    , m_LineHeight(18.0f)
-    , m_Ascent(12.0f)
-    , m_Descent(4.0f) {
+    , m_LineHeight(kDefaultFontLineHeight)
+    , m_Ascent(kDefaultFontAscent)
+    , m_Descent(kDefaultFontDescent) {
     for (int i = 0; i < 128; ++i) {
         m_StaticGlyphLoaded[i] = false;
     }
@@ -113,16 +116,29 @@ ForgeFont_MSDF::~ForgeFont_MSDF() {}
 void ForgeFont_MSDF::Initialize(ForgeArena* arena, uint64_t atlasTextureHandle) {
     m_Arena = arena;
     m_AtlasTextureHandle = atlasTextureHandle;
-    m_LineHeight = 18.0f;
-    m_Ascent = 12.0f;
-    m_Descent = 4.0f;
+    m_LineHeight = kDefaultFontLineHeight;
+    m_Ascent = kDefaultFontAscent;
+    m_Descent = kDefaultFontDescent;
 
-    m_AtlasAllocator.Initialize(m_Arena, 512, 512, 512);
+    m_AtlasAllocator.Initialize(m_Arena, kDefaultFontAtlasSize, kDefaultFontAtlasSize, 512);
 
     for (int c = 0; c < 128; ++c) {
         m_StaticGlyphs[c] = s_DefaultFontMetrics[c];
         m_StaticGlyphLoaded[c] = (c >= 32 && c < 127);
     }
+}
+
+void ForgeFont_MSDF::LoadCustomAtlasMetrics(const ForgeGlyphMetrics* glyphs128, const bool* loaded128,
+                                            float lineHeight, float ascent, float descent, uint64_t atlasTextureHandle) {
+    if (!glyphs128 || !loaded128) return;
+    for (int c = 0; c < 128; ++c) {
+        m_StaticGlyphs[c] = glyphs128[c];
+        m_StaticGlyphLoaded[c] = loaded128[c];
+    }
+    m_LineHeight = lineHeight;
+    m_Ascent = ascent;
+    m_Descent = descent;
+    m_AtlasTextureHandle = atlasTextureHandle;
 }
 
 bool ForgeFont_MSDF::GetGlyphMetrics(uint32_t codepoint, ForgeGlyphMetrics* outMetrics) {
@@ -138,10 +154,11 @@ ForgeVec2 ForgeFont_MSDF::MeasureText(const char* text, float fontSize) const {
         return ForgeVec2(0.0f, 0.0f);
     }
 
-    float scale = fontSize / 14.0f;
+    const float scale = fontSize / kDefaultFontBaseEm;
+    const float lineStep = m_LineHeight * scale;
     float currentLineWidth = 0.0f;
     float maxLineWidth = 0.0f;
-    float totalHeight = m_LineHeight * scale;
+    float totalHeight = lineStep;
 
     const char* ptr = text;
     while (*ptr) {
@@ -150,7 +167,7 @@ ForgeVec2 ForgeFont_MSDF::MeasureText(const char* text, float fontSize) const {
                 maxLineWidth = currentLineWidth;
             }
             currentLineWidth = 0.0f;
-            totalHeight += m_LineHeight * scale;
+            totalHeight += lineStep;
             ptr++;
             continue;
         }
@@ -159,7 +176,7 @@ ForgeVec2 ForgeFont_MSDF::MeasureText(const char* text, float fontSize) const {
         if (cp < 128 && m_StaticGlyphLoaded[cp]) {
             currentLineWidth += m_StaticGlyphs[cp].advanceX * scale;
         } else {
-            currentLineWidth += 8.0f * scale;
+            currentLineWidth += 7.0f * scale;
         }
         ptr++;
     }
@@ -176,15 +193,17 @@ void ForgeFont_MSDF::AppendTextToDrawList(ForgeDrawList* drawList, const char* t
         return;
     }
 
-    float scale = fontSize / 14.0f;
-    float curX = pos.x;
-    float curY = pos.y;
+    const float scale = fontSize / kDefaultFontBaseEm;
+    const float lineStep = m_LineHeight * scale;
+    const float baseOriginX = std::round(pos.x);
+    float curX = baseOriginX;
+    float curY = std::round(pos.y);
 
     const char* ptr = text;
     while (*ptr) {
         if (*ptr == '\n') {
-            curX = pos.x;
-            curY += m_LineHeight * scale;
+            curX = baseOriginX;
+            curY = std::round(curY + lineStep);
             ptr++;
             continue;
         }
@@ -201,10 +220,10 @@ void ForgeFont_MSDF::AppendTextToDrawList(ForgeDrawList* drawList, const char* t
             }
             curX += m.advanceX * scale;
         } else {
-            curX += 8.0f * scale;
+            curX += 7.0f * scale;
         }
         ptr++;
     }
 }
 
-} // namespace forge
+}

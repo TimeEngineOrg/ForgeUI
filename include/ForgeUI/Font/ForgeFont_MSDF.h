@@ -52,6 +52,13 @@ public:
     void SetAtlasTextureHandle(uint64_t handle) { m_AtlasTextureHandle = handle; }
     uint64_t GetAtlasTextureHandle() const { return m_AtlasTextureHandle; }
 
+    // Replace active ASCII glyph metrics and line metrics (used by opt-in runtime TTF loaders like ForgeFont_STB).
+    void LoadCustomAtlasMetrics(const ForgeGlyphMetrics* glyphs128, const bool* loaded128,
+                                float lineHeight, float ascent, float descent, uint64_t atlasTextureHandle);
+    void SetIsMSDF(bool isMSDF, float pxRange = 4.0f) { m_IsMSDF = isMSDF; m_PxRange = pxRange; }
+    bool IsMSDF() const { return m_IsMSDF; }
+    float GetPxRange() const { return m_PxRange; }
+
     ForgeAtlasAllocator* GetDynamicAtlasAllocator() { return &m_AtlasAllocator; }
 
 private:
@@ -60,6 +67,8 @@ private:
     float m_LineHeight;
     float m_Ascent;
     float m_Descent;
+    bool m_IsMSDF = true;
+    float m_PxRange = 4.0f;
 
     ForgeGlyphMetrics m_StaticGlyphs[128];
     bool m_StaticGlyphLoaded[128];
