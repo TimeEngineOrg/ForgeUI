@@ -14,9 +14,11 @@ namespace forge {
 #define GL_VERTEX_SHADER                  0x8B31
 #define GL_COMPILE_STATUS                 0x8B81
 #define GL_LINK_STATUS                    0x8B82
-#define GL_INFO_LOG_LENGTH                0x8B84
 #define GL_ARRAY_BUFFER                   0x8892
 #define GL_ELEMENT_ARRAY_BUFFER           0x8893
+#define GL_UNIFORM_BUFFER                 0x8A11
+#define GL_UNIFORM_BUFFER_BINDING         0x8A28
+#define GL_STREAM_DRAW                    0x88E0
 #define GL_DYNAMIC_DRAW                   0x88E8
 #define GL_TEXTURE0                       0x84C0
 #define GL_CLAMP_TO_EDGE                  0x812F
@@ -29,6 +31,7 @@ namespace forge {
 #define GL_TRIANGLES                      0x0004
 #define GL_FLOAT                          0x1406
 #define GL_UNSIGNED_BYTE                  0x1401
+#define GL_UNSIGNED_SHORT                 0x1403
 #define GL_UNSIGNED_INT                   0x1405
 #define GL_FALSE                          0
 #define GL_TRUE                           1
@@ -40,6 +43,7 @@ namespace forge {
 #define GL_LINEAR                         0x2601
 #define GL_RGBA                           0x1908
 #define GL_RGB                            0x1907
+#define GL_UNPACK_ALIGNMENT               0x0CF5
 
 #define GL_ACTIVE_TEXTURE                 0x84E0
 #define GL_CURRENT_PROGRAM                0x8B8D
@@ -55,6 +59,8 @@ namespace forge {
 #define GL_BLEND_DST_ALPHA                0x80CA
 #define GL_BLEND_EQUATION_RGB             0x8009
 #define GL_BLEND_EQUATION_ALPHA           0x883D
+#define GL_COLOR_BUFFER_BIT               0x00004000
+#define GL_INVALID_INDEX                  0xFFFFFFFFu
 
 typedef unsigned int GLenum;
 typedef unsigned int GLuint;
@@ -78,6 +84,7 @@ typedef void (GL_APIENTRY *PFNGLBINDVERTEXARRAYPROC)(GLuint array);
 typedef void (GL_APIENTRY *PFNGLDELETEVERTEXARRAYSPROC)(GLsizei n, const GLuint *arrays);
 typedef void (GL_APIENTRY *PFNGLGENBUFFERSPROC)(GLsizei n, GLuint *buffers);
 typedef void (GL_APIENTRY *PFNGLBINDBUFFERPROC)(GLenum target, GLuint buffer);
+typedef void (GL_APIENTRY *PFNGLBINDBUFFERBASEPROC)(GLenum target, GLuint index, GLuint buffer);
 typedef void (GL_APIENTRY *PFNGLBUFFERDATAPROC)(GLenum target, GLsizeiptr size, const void *data, GLenum usage);
 typedef void (GL_APIENTRY *PFNGLBUFFERSUBDATAPROC)(GLenum target, GLintptr offset, GLsizeiptr size, const void *data);
 typedef void (GL_APIENTRY *PFNGLDELETEBUFFERSPROC)(GLsizei n, const GLuint *buffers);
@@ -95,86 +102,92 @@ typedef void (GL_APIENTRY *PFNGLGETPROGRAMINFOLOGPROC)(GLuint program, GLsizei b
 typedef void (GL_APIENTRY *PFNGLUSEPROGRAMPROC)(GLuint program);
 typedef void (GL_APIENTRY *PFNGLDELETEPROGRAMPROC)(GLuint program);
 typedef GLint (GL_APIENTRY *PFNGLGETUNIFORMLOCATIONPROC)(GLuint program, const GLchar *name);
+typedef GLuint (GL_APIENTRY *PFNGLGETUNIFORMBLOCKINDEXPROC)(GLuint program, const GLchar *uniformBlockName);
+typedef void (GL_APIENTRY *PFNGLUNIFORMBLOCKBINDINGPROC)(GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding);
 typedef void (GL_APIENTRY *PFNGLUNIFORMMATRIX4FVPROC)(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
 typedef void (GL_APIENTRY *PFNGLUNIFORM1IPROC)(GLint location, GLint v0);
+typedef void (GL_APIENTRY *PFNGLUNIFORM1FPROC)(GLint location, GLfloat v0);
+typedef void (GL_APIENTRY *PFNGLUNIFORM2FPROC)(GLint location, GLfloat v0, GLfloat v1);
 typedef void (GL_APIENTRY *PFNGLENABLEVERTEXATTRIBARRAYPROC)(GLuint index);
 typedef void (GL_APIENTRY *PFNGLVERTEXATTRIBPOINTERPROC)(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void *pointer);
 typedef void (GL_APIENTRY *PFNGLVERTEXATTRIBIPOINTERPROC)(GLuint index, GLint size, GLenum type, GLsizei stride, const void *pointer);
 typedef void (GL_APIENTRY *PFNGLACTIVETEXTUREPROC)(GLenum texture);
-
+typedef void (GL_APIENTRY *PFNGLCLEARPROC)(GLbitfield mask);
+typedef void (GL_APIENTRY *PFNGLCLEARCOLORPROC)(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
+typedef void (GL_APIENTRY *PFNGLVIEWPORTPROC)(GLint x, GLint y, GLsizei width, GLsizei height);
 typedef void (GL_APIENTRY *PFNGLENABLEPROC)(GLenum cap);
 typedef void (GL_APIENTRY *PFNGLDISABLEPROC)(GLenum cap);
 typedef void (GL_APIENTRY *PFNGLBLENDFUNCPROC)(GLenum sfactor, GLenum dfactor);
 typedef void (GL_APIENTRY *PFNGLSCISSORPROC)(GLint x, GLint y, GLsizei width, GLsizei height);
 typedef void (GL_APIENTRY *PFNGLDRAWELEMENTSPROC)(GLenum mode, GLsizei count, GLenum type, const void *indices);
+typedef void (GL_APIENTRY *PFNGLDRAWELEMENTSBASEVERTEXPROC)(GLenum mode, GLsizei count, GLenum type, const void *indices, GLint basevertex);
 typedef void (GL_APIENTRY *PFNGLGENTEXTURESPROC)(GLsizei n, GLuint *textures);
 typedef void (GL_APIENTRY *PFNGLBINDTEXTUREPROC)(GLenum target, GLuint texture);
 typedef void (GL_APIENTRY *PFNGLDELETETEXTURESPROC)(GLsizei n, const GLuint *textures);
 typedef void (GL_APIENTRY *PFNGLTEXPARAMETERIPROC)(GLenum target, GLenum pname, GLint param);
 typedef void (GL_APIENTRY *PFNGLTEXIMAGE2DPROC)(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels);
 typedef void (GL_APIENTRY *PFNGLTEXSUBIMAGE2DPROC)(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
-
+typedef void (GL_APIENTRY *PFNGLPIXELSTOREIPROC)(GLenum pname, GLint param);
 typedef void (GL_APIENTRY *PFNGLGETINTEGERVPROC)(GLenum pname, GLint *data);
 typedef GLboolean (GL_APIENTRY *PFNGLISENABLEDPROC)(GLenum cap);
 typedef void (GL_APIENTRY *PFNGLBLENDFUNCSEPARATEPROC)(GLenum sfactorRGB, GLenum dfactorRGB, GLenum sfactorAlpha, GLenum dfactorAlpha);
 typedef void (GL_APIENTRY *PFNGLBLENDEQUATIONPROC)(GLenum mode);
 typedef void (GL_APIENTRY *PFNGLBLENDEQUATIONSEPARATEPROC)(GLenum modeRGB, GLenum modeAlpha);
 
-static PFNGLGENVERTEXARRAYSPROC        glGenVertexArrays_ = nullptr;
-static PFNGLBINDVERTEXARRAYPROC        glBindVertexArray_ = nullptr;
-static PFNGLDELETEVERTEXARRAYSPROC     glDeleteVertexArrays_ = nullptr;
-static PFNGLGENBUFFERSPROC             glGenBuffers_ = nullptr;
-static PFNGLBINDBUFFERPROC             glBindBuffer_ = nullptr;
-static PFNGLBUFFERDATAPROC             glBufferData_ = nullptr;
-static PFNGLBUFFERSUBDATAPROC          glBufferSubData_ = nullptr;
-static PFNGLDELETEBUFFERSPROC          glDeleteBuffers_ = nullptr;
-static PFNGLCREATESHADERPROC           glCreateShader_ = nullptr;
-static PFNGLSHADERSOURCEPROC          glShaderSource_ = nullptr;
-static PFNGLCOMPILESHADERPROC          glCompileShader_ = nullptr;
-static PFNGLGETSHADERIVPROC            glGetShaderiv_ = nullptr;
-static PFNGLGETSHADERINFOLOGPROC       glGetShaderInfoLog_ = nullptr;
-static PFNGLDELETESHADERPROC           glDeleteShader_ = nullptr;
-static PFNGLCREATEPROGRAMPROC          glCreateProgram_ = nullptr;
-static PFNGLATTACHSHADERPROC           glAttachShader_ = nullptr;
-static PFNGLLINKPROGRAMPROC            glLinkProgram_ = nullptr;
-static PFNGLGETPROGRAMIVPROC           glGetProgramiv_ = nullptr;
-static PFNGLGETPROGRAMINFOLOGPROC      glGetProgramInfoLog_ = nullptr;
-static PFNGLUSEPROGRAMPROC             glUseProgram_ = nullptr;
-static PFNGLDELETEPROGRAMPROC          glDeleteProgram_ = nullptr;
-static PFNGLGETUNIFORMLOCATIONPROC     glGetUniformLocation_ = nullptr;
-static PFNGLUNIFORMMATRIX4FVPROC       glUniformMatrix4fv_ = nullptr;
-static PFNGLUNIFORM1IPROC              glUniform1i_ = nullptr;
-static PFNGLENABLEVERTEXATTRIBARRAYPROC glEnableVertexAttribArray_ = nullptr;
-static PFNGLVERTEXATTRIBPOINTERPROC    glVertexAttribPointer_ = nullptr;
-static PFNGLVERTEXATTRIBIPOINTERPROC   glVertexAttribIPointer_ = nullptr;
-static PFNGLACTIVETEXTUREPROC          glActiveTexture_ = nullptr;
-
-#define GL_COLOR_BUFFER_BIT               0x00004000
-
-typedef void (GL_APIENTRY *PFNGLCLEARPROC)(GLbitfield mask);
-typedef void (GL_APIENTRY *PFNGLCLEARCOLORPROC)(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
-typedef void (GL_APIENTRY *PFNGLVIEWPORTPROC)(GLint x, GLint y, GLsizei width, GLsizei height);
-
-static PFNGLCLEARPROC                  glClear_ = nullptr;
-static PFNGLCLEARCOLORPROC             glClearColor_ = nullptr;
-static PFNGLVIEWPORTPROC               glViewport_ = nullptr;
-static PFNGLENABLEPROC                 glEnable_ = nullptr;
-static PFNGLDISABLEPROC                glDisable_ = nullptr;
-static PFNGLBLENDFUNCPROC              glBlendFunc_ = nullptr;
-static PFNGLSCISSORPROC                glScissor_ = nullptr;
-static PFNGLDRAWELEMENTSPROC           glDrawElements_ = nullptr;
-static PFNGLGENTEXTURESPROC            glGenTextures_ = nullptr;
-static PFNGLBINDTEXTUREPROC            glBindTexture_ = nullptr;
-static PFNGLDELETETEXTURESPROC         glDeleteTextures_ = nullptr;
-static PFNGLTEXPARAMETERIPROC          glTexParameteri_ = nullptr;
-static PFNGLTEXIMAGE2DPROC             glTexImage2D_ = nullptr;
-static PFNGLTEXSUBIMAGE2DPROC          glTexSubImage2D_ = nullptr;
-
-static PFNGLGETINTEGERVPROC            glGetIntegerv_ = nullptr;
-static PFNGLISENABLEDPROC              glIsEnabled_ = nullptr;
-static PFNGLBLENDFUNCSEPARATEPROC      glBlendFuncSeparate_ = nullptr;
-static PFNGLBLENDEQUATIONPROC          glBlendEquation_ = nullptr;
-static PFNGLBLENDEQUATIONSEPARATEPROC  glBlendEquationSeparate_ = nullptr;
+static PFNGLGENVERTEXARRAYSPROC          glGenVertexArrays_ = nullptr;
+static PFNGLBINDVERTEXARRAYPROC          glBindVertexArray_ = nullptr;
+static PFNGLDELETEVERTEXARRAYSPROC       glDeleteVertexArrays_ = nullptr;
+static PFNGLGENBUFFERSPROC               glGenBuffers_ = nullptr;
+static PFNGLBINDBUFFERPROC               glBindBuffer_ = nullptr;
+static PFNGLBINDBUFFERBASEPROC           glBindBufferBase_ = nullptr;
+static PFNGLBUFFERDATAPROC               glBufferData_ = nullptr;
+static PFNGLBUFFERSUBDATAPROC            glBufferSubData_ = nullptr;
+static PFNGLDELETEBUFFERSPROC            glDeleteBuffers_ = nullptr;
+static PFNGLCREATESHADERPROC             glCreateShader_ = nullptr;
+static PFNGLSHADERSOURCEPROC             glShaderSource_ = nullptr;
+static PFNGLCOMPILESHADERPROC            glCompileShader_ = nullptr;
+static PFNGLGETSHADERIVPROC              glGetShaderiv_ = nullptr;
+static PFNGLGETSHADERINFOLOGPROC         glGetShaderInfoLog_ = nullptr;
+static PFNGLDELETESHADERPROC             glDeleteShader_ = nullptr;
+static PFNGLCREATEPROGRAMPROC            glCreateProgram_ = nullptr;
+static PFNGLATTACHSHADERPROC             glAttachShader_ = nullptr;
+static PFNGLLINKPROGRAMPROC              glLinkProgram_ = nullptr;
+static PFNGLGETPROGRAMIVPROC             glGetProgramiv_ = nullptr;
+static PFNGLGETPROGRAMINFOLOGPROC        glGetProgramInfoLog_ = nullptr;
+static PFNGLUSEPROGRAMPROC               glUseProgram_ = nullptr;
+static PFNGLDELETEPROGRAMPROC            glDeleteProgram_ = nullptr;
+static PFNGLGETUNIFORMLOCATIONPROC       glGetUniformLocation_ = nullptr;
+static PFNGLGETUNIFORMBLOCKINDEXPROC     glGetUniformBlockIndex_ = nullptr;
+static PFNGLUNIFORMBLOCKBINDINGPROC      glUniformBlockBinding_ = nullptr;
+static PFNGLUNIFORMMATRIX4FVPROC         glUniformMatrix4fv_ = nullptr;
+static PFNGLUNIFORM1IPROC                glUniform1i_ = nullptr;
+static PFNGLUNIFORM1FPROC                glUniform1f_ = nullptr;
+static PFNGLUNIFORM2FPROC                glUniform2f_ = nullptr;
+static PFNGLENABLEVERTEXATTRIBARRAYPROC  glEnableVertexAttribArray_ = nullptr;
+static PFNGLVERTEXATTRIBPOINTERPROC      glVertexAttribPointer_ = nullptr;
+static PFNGLVERTEXATTRIBIPOINTERPROC     glVertexAttribIPointer_ = nullptr;
+static PFNGLACTIVETEXTUREPROC            glActiveTexture_ = nullptr;
+static PFNGLCLEARPROC                    glClear_ = nullptr;
+static PFNGLCLEARCOLORPROC               glClearColor_ = nullptr;
+static PFNGLVIEWPORTPROC                 glViewport_ = nullptr;
+static PFNGLENABLEPROC                   glEnable_ = nullptr;
+static PFNGLDISABLEPROC                  glDisable_ = nullptr;
+static PFNGLBLENDFUNCPROC                glBlendFunc_ = nullptr;
+static PFNGLSCISSORPROC                  glScissor_ = nullptr;
+static PFNGLDRAWELEMENTSPROC             glDrawElements_ = nullptr;
+static PFNGLDRAWELEMENTSBASEVERTEXPROC   glDrawElementsBaseVertex_ = nullptr;
+static PFNGLGENTEXTURESPROC              glGenTextures_ = nullptr;
+static PFNGLBINDTEXTUREPROC              glBindTexture_ = nullptr;
+static PFNGLDELETETEXTURESPROC           glDeleteTextures_ = nullptr;
+static PFNGLTEXPARAMETERIPROC            glTexParameteri_ = nullptr;
+static PFNGLTEXIMAGE2DPROC               glTexImage2D_ = nullptr;
+static PFNGLTEXSUBIMAGE2DPROC            glTexSubImage2D_ = nullptr;
+static PFNGLPIXELSTOREIPROC              glPixelStorei_ = nullptr;
+static PFNGLGETINTEGERVPROC              glGetIntegerv_ = nullptr;
+static PFNGLISENABLEDPROC                glIsEnabled_ = nullptr;
+static PFNGLBLENDFUNCSEPARATEPROC        glBlendFuncSeparate_ = nullptr;
+static PFNGLBLENDEQUATIONPROC            glBlendEquation_ = nullptr;
+static PFNGLBLENDEQUATIONSEPARATEPROC    glBlendEquationSeparate_ = nullptr;
 
 static ForgeGLLoaderFunc s_ActiveCustomLoader = nullptr;
 
@@ -205,12 +218,16 @@ ForgeBackend_OpenGL::ForgeBackend_OpenGL()
     , m_DisplayHeight(1080)
     , m_ScaleX(1.0f)
     , m_ScaleY(1.0f)
+    , m_TextMode(0)
+    , m_PxRange(4.0f)
+    , m_AtlasInvSize(1.0f / 256.0f)
     , m_AutoClear(false)
     , m_ClearColor(0.05f, 0.05f, 0.07f, 1.0f)
     , m_CustomLoader(nullptr)
     , m_VAO(0)
     , m_VBO(0)
     , m_IBO(0)
+    , m_ClipUBO(0)
     , m_VBOSize(0)
     , m_IBOSize(0)
     , m_GLLoaded(false) {
@@ -218,6 +235,9 @@ ForgeBackend_OpenGL::ForgeBackend_OpenGL()
         m_Programs[i] = 0;
         m_LocProj[i] = -1;
         m_LocTexture[i] = -1;
+        m_LocTextMode[i] = -1;
+        m_LocPxRange[i] = -1;
+        m_LocAtlasInvSize[i] = -1;
     }
     m_Stats = {};
     m_StateBackup = {};
@@ -243,6 +263,12 @@ void ForgeBackend_OpenGL::SetDisplayScale(float scaleX, float scaleY) {
     m_ScaleY = (scaleY > 0.0f) ? scaleY : 1.0f;
 }
 
+void ForgeBackend_OpenGL::SetTextMode(int32_t mode, float pxRange, float atlasSize) {
+    m_TextMode = mode;
+    m_PxRange = (pxRange > 0.0f) ? pxRange : 4.0f;
+    m_AtlasInvSize = (atlasSize > 0.0f) ? (1.0f / atlasSize) : (1.0f / 256.0f);
+}
+
 bool ForgeBackend_OpenGL::LoadGLFunctions() {
     if (m_GLLoaded) return true;
 
@@ -253,6 +279,7 @@ bool ForgeBackend_OpenGL::LoadGLFunctions() {
     glDeleteVertexArrays_ = (PFNGLDELETEVERTEXARRAYSPROC)GetGLProc("glDeleteVertexArrays");
     glGenBuffers_ = (PFNGLGENBUFFERSPROC)GetGLProc("glGenBuffers");
     glBindBuffer_ = (PFNGLBINDBUFFERPROC)GetGLProc("glBindBuffer");
+    glBindBufferBase_ = (PFNGLBINDBUFFERBASEPROC)GetGLProc("glBindBufferBase");
     glBufferData_ = (PFNGLBUFFERDATAPROC)GetGLProc("glBufferData");
     glBufferSubData_ = (PFNGLBUFFERSUBDATAPROC)GetGLProc("glBufferSubData");
     glDeleteBuffers_ = (PFNGLDELETEBUFFERSPROC)GetGLProc("glDeleteBuffers");
@@ -270,8 +297,12 @@ bool ForgeBackend_OpenGL::LoadGLFunctions() {
     glUseProgram_ = (PFNGLUSEPROGRAMPROC)GetGLProc("glUseProgram");
     glDeleteProgram_ = (PFNGLDELETEPROGRAMPROC)GetGLProc("glDeleteProgram");
     glGetUniformLocation_ = (PFNGLGETUNIFORMLOCATIONPROC)GetGLProc("glGetUniformLocation");
+    glGetUniformBlockIndex_ = (PFNGLGETUNIFORMBLOCKINDEXPROC)GetGLProc("glGetUniformBlockIndex");
+    glUniformBlockBinding_ = (PFNGLUNIFORMBLOCKBINDINGPROC)GetGLProc("glUniformBlockBinding");
     glUniformMatrix4fv_ = (PFNGLUNIFORMMATRIX4FVPROC)GetGLProc("glUniformMatrix4fv");
     glUniform1i_ = (PFNGLUNIFORM1IPROC)GetGLProc("glUniform1i");
+    glUniform1f_ = (PFNGLUNIFORM1FPROC)GetGLProc("glUniform1f");
+    glUniform2f_ = (PFNGLUNIFORM2FPROC)GetGLProc("glUniform2f");
     glEnableVertexAttribArray_ = (PFNGLENABLEVERTEXATTRIBARRAYPROC)GetGLProc("glEnableVertexAttribArray");
     glVertexAttribPointer_ = (PFNGLVERTEXATTRIBPOINTERPROC)GetGLProc("glVertexAttribPointer");
     glVertexAttribIPointer_ = (PFNGLVERTEXATTRIBIPOINTERPROC)GetGLProc("glVertexAttribIPointer");
@@ -285,12 +316,14 @@ bool ForgeBackend_OpenGL::LoadGLFunctions() {
     glBlendFunc_ = (PFNGLBLENDFUNCPROC)GetGLProc("glBlendFunc");
     glScissor_ = (PFNGLSCISSORPROC)GetGLProc("glScissor");
     glDrawElements_ = (PFNGLDRAWELEMENTSPROC)GetGLProc("glDrawElements");
+    glDrawElementsBaseVertex_ = (PFNGLDRAWELEMENTSBASEVERTEXPROC)GetGLProc("glDrawElementsBaseVertex");
     glGenTextures_ = (PFNGLGENTEXTURESPROC)GetGLProc("glGenTextures");
     glBindTexture_ = (PFNGLBINDTEXTUREPROC)GetGLProc("glBindTexture");
     glDeleteTextures_ = (PFNGLDELETETEXTURESPROC)GetGLProc("glDeleteTextures");
     glTexParameteri_ = (PFNGLTEXPARAMETERIPROC)GetGLProc("glTexParameteri");
     glTexImage2D_ = (PFNGLTEXIMAGE2DPROC)GetGLProc("glTexImage2D");
     glTexSubImage2D_ = (PFNGLTEXSUBIMAGE2DPROC)GetGLProc("glTexSubImage2D");
+    glPixelStorei_ = (PFNGLPIXELSTOREIPROC)GetGLProc("glPixelStorei");
 
     glGetIntegerv_ = (PFNGLGETINTEGERVPROC)GetGLProc("glGetIntegerv");
     glIsEnabled_ = (PFNGLISENABLEDPROC)GetGLProc("glIsEnabled");
@@ -319,6 +352,7 @@ void ForgeBackend_OpenGL::BackupGLState() {
         glGetIntegerv_(GL_VERTEX_ARRAY_BINDING, &m_StateBackup.vertexArray);
         glGetIntegerv_(GL_ARRAY_BUFFER_BINDING, &m_StateBackup.arrayBuffer);
         glGetIntegerv_(GL_ELEMENT_ARRAY_BUFFER_BINDING, &m_StateBackup.elementArrayBuffer);
+        glGetIntegerv_(GL_UNIFORM_BUFFER_BINDING, &m_StateBackup.uniformBuffer);
         glGetIntegerv_(GL_VIEWPORT, m_StateBackup.viewport);
         glGetIntegerv_(GL_SCISSOR_BOX, m_StateBackup.scissorBox);
         glGetIntegerv_(GL_BLEND_SRC_RGB, &m_StateBackup.blendSrcRgb);
@@ -345,6 +379,7 @@ void ForgeBackend_OpenGL::RestoreGLState() {
     if (glBindBuffer_) {
         glBindBuffer_(GL_ARRAY_BUFFER, m_StateBackup.arrayBuffer);
         glBindBuffer_(GL_ELEMENT_ARRAY_BUFFER, m_StateBackup.elementArrayBuffer);
+        glBindBuffer_(GL_UNIFORM_BUFFER, m_StateBackup.uniformBuffer);
     }
     if (glActiveTexture_) glActiveTexture_(m_StateBackup.activeTexture);
     if (glBindTexture_) glBindTexture_(GL_TEXTURE_2D, m_StateBackup.texture2D);
@@ -386,7 +421,7 @@ uint32_t ForgeBackend_OpenGL::CompileShader(uint32_t type, const char* source) {
     GLint success = 0;
     glGetShaderiv_(shader, GL_COMPILE_STATUS, &success);
     if (!success) {
-        char infoLog[512];
+        char infoLog[1024];
         glGetShaderInfoLog_(shader, sizeof(infoLog), nullptr, infoLog);
         printf("[ForgeUI OpenGL Error] Shader compilation failed:\n%s\n", infoLog);
         glDeleteShader_(shader);
@@ -405,7 +440,7 @@ uint32_t ForgeBackend_OpenGL::LinkProgram(uint32_t vs, uint32_t fs) {
     GLint success = 0;
     glGetProgramiv_(program, GL_LINK_STATUS, &success);
     if (!success) {
-        char infoLog[512];
+        char infoLog[1024];
         glGetProgramInfoLog_(program, sizeof(infoLog), nullptr, infoLog);
         printf("[ForgeUI OpenGL Error] Program link failed:\n%s\n", infoLog);
         glDeleteProgram_(program);
@@ -441,34 +476,50 @@ bool ForgeBackend_OpenGL::CreatePipelineShaders() {
         m_Programs[i] = program;
         m_LocProj[i] = glGetUniformLocation_(program, "u_Proj");
         m_LocTexture[i] = glGetUniformLocation_(program, "u_Texture");
+        m_LocTextMode[i] = glGetUniformLocation_(program, "u_TextMode");
+        m_LocPxRange[i] = glGetUniformLocation_(program, "u_PxRange");
+        m_LocAtlasInvSize[i] = glGetUniformLocation_(program, "u_AtlasInvSize");
+
+        if (glGetUniformBlockIndex_ && glUniformBlockBinding_) {
+            GLuint blockIdx = glGetUniformBlockIndex_(program, "ClipBlock");
+            if (blockIdx != GL_INVALID_INDEX) {
+                glUniformBlockBinding_(program, blockIdx, 0);
+            }
+        }
     }
 
     glGenVertexArrays_(1, &m_VAO);
     glGenBuffers_(1, &m_VBO);
     glGenBuffers_(1, &m_IBO);
+    glGenBuffers_(1, &m_ClipUBO);
+
+    glBindBuffer_(GL_UNIFORM_BUFFER, m_ClipUBO);
+    glBufferData_(GL_UNIFORM_BUFFER, FORGE_MAX_CLIP_RECTS_PER_BATCH * sizeof(ForgeVec4), nullptr, GL_STREAM_DRAW);
+    glBindBuffer_(GL_UNIFORM_BUFFER, 0);
 
     glBindVertexArray_(m_VAO);
     glBindBuffer_(GL_ARRAY_BUFFER, m_VBO);
     glBindBuffer_(GL_ELEMENT_ARRAY_BUFFER, m_IBO);
 
+    const GLsizei stride = static_cast<GLsizei>(sizeof(ForgeDrawVertex));
+
     glEnableVertexAttribArray_(0);
-    glVertexAttribPointer_(0, 2, GL_FLOAT, GL_FALSE, sizeof(ForgeDrawVertex), (void*)offsetof(ForgeDrawVertex, pos));
+    glVertexAttribPointer_(0, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ForgeDrawVertex, pos));
 
     glEnableVertexAttribArray_(1);
-    glVertexAttribPointer_(1, 2, GL_FLOAT, GL_FALSE, sizeof(ForgeDrawVertex), (void*)offsetof(ForgeDrawVertex, uv));
+    glVertexAttribPointer_(1, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ForgeDrawVertex, uv));
 
     glEnableVertexAttribArray_(2);
-    if (glVertexAttribIPointer_) {
-        glVertexAttribIPointer_(2, 1, GL_UNSIGNED_INT, sizeof(ForgeDrawVertex), (void*)offsetof(ForgeDrawVertex, color));
-    } else {
-        glVertexAttribPointer_(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ForgeDrawVertex), (void*)offsetof(ForgeDrawVertex, color));
-    }
+    glVertexAttribIPointer_(2, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, color));
 
     glEnableVertexAttribArray_(3);
-    glVertexAttribPointer_(3, 4, GL_FLOAT, GL_FALSE, sizeof(ForgeDrawVertex), (void*)offsetof(ForgeDrawVertex, clipRect));
+    glVertexAttribIPointer_(3, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, halfSizeQ));
 
     glEnableVertexAttribArray_(4);
-    glVertexAttribPointer_(4, 4, GL_FLOAT, GL_FALSE, sizeof(ForgeDrawVertex), (void*)offsetof(ForgeDrawVertex, params));
+    glVertexAttribIPointer_(4, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, shapePacked));
+
+    glEnableVertexAttribArray_(5);
+    glVertexAttribIPointer_(5, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, clipIndex));
 
     glBindVertexArray_(0);
     glBindBuffer_(GL_ARRAY_BUFFER, 0);
@@ -490,6 +541,9 @@ void ForgeBackend_OpenGL::DestroyPipelineShaders() {
     if (m_VAO) { glDeleteVertexArrays_(1, &m_VAO); m_VAO = 0; }
     if (m_VBO) { glDeleteBuffers_(1, &m_VBO); m_VBO = 0; }
     if (m_IBO) { glDeleteBuffers_(1, &m_IBO); m_IBO = 0; }
+    if (m_ClipUBO) { glDeleteBuffers_(1, &m_ClipUBO); m_ClipUBO = 0; }
+    m_VBOSize = 0;
+    m_IBOSize = 0;
 }
 
 bool ForgeBackend_OpenGL::Initialize() {
@@ -514,31 +568,37 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
     uint32_t indexCount = drawList->GetIndexCount();
     if (vertexCount == 0 || indexCount == 0) return;
 
-    // Reset live draw stats
     m_Stats.drawCallCount = 0;
     m_Stats.vertexCount = vertexCount;
     m_Stats.indexCount = indexCount;
 
-    // Isolate OpenGL state
     BackupGLState();
 
+    size_t vboBytes = static_cast<size_t>(vertexCount) * sizeof(ForgeDrawVertex);
+    size_t iboBytes = static_cast<size_t>(indexCount) * sizeof(uint16_t);
+
     glBindVertexArray_(m_VAO);
+
+    // Stream-draw buffer orphaning avoids implicit driver synchronization stalls on back-to-back frames.
     glBindBuffer_(GL_ARRAY_BUFFER, m_VBO);
-    size_t vboBytes = vertexCount * sizeof(ForgeDrawVertex);
     if (vboBytes > m_VBOSize) {
-        m_VBOSize = (uint32_t)vboBytes + 65536;
-        glBufferData_(GL_ARRAY_BUFFER, m_VBOSize, nullptr, GL_DYNAMIC_DRAW);
+        uint32_t newCap = static_cast<uint32_t>(vboBytes + 32768);
+        m_VBOSize = newCap;
     }
-    glBufferSubData_(GL_ARRAY_BUFFER, 0, vboBytes, drawList->GetVertices());
-    m_Stats.vboBytes = m_VBOSize;
+    glBufferData_(GL_ARRAY_BUFFER, m_VBOSize, nullptr, GL_STREAM_DRAW);
+    glBufferSubData_(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(vboBytes), drawList->GetVertices());
+    m_Stats.vboBytes = static_cast<uint32_t>(vboBytes);
+    m_Stats.vboCapacity = m_VBOSize;
 
     glBindBuffer_(GL_ELEMENT_ARRAY_BUFFER, m_IBO);
-    size_t iboBytes = indexCount * sizeof(uint32_t);
     if (iboBytes > m_IBOSize) {
-        m_IBOSize = (uint32_t)iboBytes + 65536;
-        glBufferData_(GL_ELEMENT_ARRAY_BUFFER, m_IBOSize, nullptr, GL_DYNAMIC_DRAW);
+        uint32_t newCap = static_cast<uint32_t>(iboBytes + 16384);
+        m_IBOSize = newCap;
     }
-    glBufferSubData_(GL_ELEMENT_ARRAY_BUFFER, 0, iboBytes, drawList->GetIndices());
+    glBufferData_(GL_ELEMENT_ARRAY_BUFFER, m_IBOSize, nullptr, GL_STREAM_DRAW);
+    glBufferSubData_(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(iboBytes), drawList->GetIndices());
+    m_Stats.iboBytes = static_cast<uint32_t>(iboBytes);
+    m_Stats.iboCapacity = m_IBOSize;
 
     float scaleX = (m_ScaleX > 0.0f) ? m_ScaleX : 1.0f;
     float scaleY = (m_ScaleY > 0.0f) ? m_ScaleY : 1.0f;
@@ -567,13 +627,25 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
     glBlendFunc_(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable_(GL_CULL_FACE);
     glDisable_(GL_DEPTH_TEST);
-    glEnable_(GL_SCISSOR_TEST);
+    glDisable_(GL_SCISSOR_TEST);
+
+    if (glBindBufferBase_ && m_ClipUBO) {
+        glBindBufferBase_(GL_UNIFORM_BUFFER, 0, m_ClipUBO);
+    }
+
+    const ForgeVec4* clipRects = drawList->GetClipRects();
+    const uint32_t totalClips = drawList->GetClipRectCount();
+    uint32_t uploadedClipBase = 0xFFFFFFFFu;
+    uint32_t uploadedClipCount = 0;
 
     uint32_t currentProgram = 0;
-    uint64_t currentTexture = (uint64_t)-1;
+    uint64_t currentTexture = static_cast<uint64_t>(-1);
 
-    for (uint32_t i = 0; i < drawList->GetCommandCount(); ++i) {
-        const ForgeDrawCmd& cmd = drawList->GetCommands()[i];
+    const uint32_t cmdCount = drawList->GetCommandCount();
+    const ForgeDrawCmd* cmds = drawList->GetCommands();
+
+    for (uint32_t i = 0; i < cmdCount; ++i) {
+        const ForgeDrawCmd& cmd = cmds[i];
         if (cmd.elemCount == 0) continue;
 
         uint32_t pipeIdx = static_cast<uint32_t>(cmd.pipeline);
@@ -589,41 +661,49 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
             if (m_LocTexture[pipeIdx] != -1) {
                 glUniform1i_(m_LocTexture[pipeIdx], 0);
             }
+            if (m_LocTextMode[pipeIdx] != -1) {
+                glUniform1i_(m_LocTextMode[pipeIdx], m_TextMode);
+            }
+            if (m_LocPxRange[pipeIdx] != -1) {
+                glUniform1f_(m_LocPxRange[pipeIdx], m_PxRange);
+            }
+            if (m_LocAtlasInvSize[pipeIdx] != -1 && glUniform2f_) {
+                glUniform2f_(m_LocAtlasInvSize[pipeIdx], m_AtlasInvSize, m_AtlasInvSize);
+            }
         }
 
-        if (cmd.textureHandle != currentTexture) {
+        if (cmd.pipeline == ForgePipelineType::Unified && m_ClipUBO && clipRects && cmd.clipCount > 0) {
+            if (cmd.clipBase != uploadedClipBase || cmd.clipCount != uploadedClipCount) {
+                uint32_t count = cmd.clipCount;
+                if (count > FORGE_MAX_CLIP_RECTS_PER_BATCH) count = FORGE_MAX_CLIP_RECTS_PER_BATCH;
+                if (cmd.clipBase + count <= totalClips) {
+                    glBindBuffer_(GL_UNIFORM_BUFFER, m_ClipUBO);
+                    glBufferData_(GL_UNIFORM_BUFFER, FORGE_MAX_CLIP_RECTS_PER_BATCH * sizeof(ForgeVec4), nullptr, GL_STREAM_DRAW);
+                    glBufferSubData_(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(ForgeVec4)), clipRects + cmd.clipBase);
+                    uploadedClipBase = cmd.clipBase;
+                    uploadedClipCount = count;
+                }
+            }
+        }
+
+        if (cmd.textureHandle != 0 && cmd.textureHandle != currentTexture) {
             if (glActiveTexture_) glActiveTexture_(GL_TEXTURE0);
             if (glBindTexture_) glBindTexture_(GL_TEXTURE_2D, static_cast<GLuint>(cmd.textureHandle));
             currentTexture = cmd.textureHandle;
         }
 
-        float clipMinX = cmd.clipRect.x * scaleX;
-        float clipMinY = cmd.clipRect.y * scaleY;
-        float clipMaxX = cmd.clipRect.z * scaleX;
-        float clipMaxY = cmd.clipRect.w * scaleY;
-
-        if (clipMinX < 0.0f) clipMinX = 0.0f;
-        if (clipMinY < 0.0f) clipMinY = 0.0f;
-        if (clipMaxX > static_cast<float>(m_DisplayWidth)) clipMaxX = static_cast<float>(m_DisplayWidth);
-        if (clipMaxY > static_cast<float>(m_DisplayHeight)) clipMaxY = static_cast<float>(m_DisplayHeight);
-
-        if (clipMaxX > clipMinX && clipMaxY > clipMinY) {
-            GLint sx = static_cast<GLint>(clipMinX);
-            GLint sy = static_cast<GLint>(static_cast<float>(m_DisplayHeight) - clipMaxY);
-            GLsizei sw = static_cast<GLsizei>(clipMaxX - clipMinX);
-            GLsizei sh = static_cast<GLsizei>(clipMaxY - clipMinY);
-            glScissor_(sx, sy, sw, sh);
+        const void* indexOffsetPtr = reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd.elemOffset) * sizeof(uint16_t));
+        if (glDrawElementsBaseVertex_) {
+            glDrawElementsBaseVertex_(GL_TRIANGLES, static_cast<GLsizei>(cmd.elemCount), GL_UNSIGNED_SHORT, indexOffsetPtr, static_cast<GLint>(cmd.baseVertex));
+        } else {
+            glDrawElements_(GL_TRIANGLES, static_cast<GLsizei>(cmd.elemCount), GL_UNSIGNED_SHORT, indexOffsetPtr);
         }
-
-        glDrawElements_(GL_TRIANGLES, static_cast<GLsizei>(cmd.elemCount), GL_UNSIGNED_INT, (void*)(static_cast<uintptr_t>(cmd.elemOffset) * sizeof(uint32_t)));
         m_Stats.drawCallCount++;
     }
 
-    glDisable_(GL_SCISSOR_TEST);
     glBindVertexArray_(0);
     glUseProgram_(0);
 
-    // Restore host OpenGL state
     RestoreGLState();
 }
 
@@ -635,6 +715,8 @@ uint64_t ForgeBackend_OpenGL::CreateTexture(uint32_t width, uint32_t height, con
     GLuint tex = 0;
     glGenTextures_(1, &tex);
     glBindTexture_(GL_TEXTURE_2D, tex);
+
+    if (glPixelStorei_) glPixelStorei_(GL_UNPACK_ALIGNMENT, 1);
 
     glTexParameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri_(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -651,6 +733,7 @@ uint64_t ForgeBackend_OpenGL::CreateTexture(uint32_t width, uint32_t height, con
 void ForgeBackend_OpenGL::UpdateTexture(uint64_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t* pixels) {
     if (!handle || !pixels || !glBindTexture_ || !glTexSubImage2D_) return;
     glBindTexture_(GL_TEXTURE_2D, static_cast<GLuint>(handle));
+    if (glPixelStorei_) glPixelStorei_(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D_(GL_TEXTURE_2D, 0, x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     glBindTexture_(GL_TEXTURE_2D, 0);
 }

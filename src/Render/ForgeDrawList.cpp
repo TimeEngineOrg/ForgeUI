@@ -1,47 +1,283 @@
 #include "ForgeUI/Render/ForgeDrawList.h"
 #include <cstring>
+#include <cmath>
+#include <cstdlib>
+#if defined(_WIN32) || defined(_MSC_VER)
+#include <malloc.h>
+#endif
 
 namespace forge {
 
+static const ForgeVec4 kUnclippedRect(-100000.0f, -100000.0f, 100000.0f, 100000.0f);
+
+static inline void* DLAlignedAlloc(size_t bytes) noexcept {
+    if (bytes == 0) return nullptr;
+#if defined(_WIN32) || defined(_MSC_VER)
+    return _aligned_malloc(bytes, FORGE_CACHE_LINE);
+#else
+    void* ptr = nullptr;
+    if (posix_memalign(&ptr, FORGE_CACHE_LINE, bytes) == 0) return ptr;
+    return nullptr;
+#endif
+}
+
+static inline void DLAlignedFree(void* ptr) noexcept {
+    if (!ptr) return;
+#if defined(_WIN32) || defined(_MSC_VER)
+    _aligned_free(ptr);
+#else
+    free(ptr);
+#endif
+}
+
+static inline bool ClipEquals(const ForgeVec4& a, const ForgeVec4& b) noexcept {
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+}
+
 ForgeDrawList::ForgeDrawList()
     : m_Arena(nullptr)
+    , m_OwnsMemory(false)
     , m_Vertices(nullptr)
     , m_Indices(nullptr)
     , m_Commands(nullptr)
+    , m_ClipRects(nullptr)
     , m_VertexCount(0)
     , m_IndexCount(0)
     , m_CommandCount(0)
+    , m_ClipCount(0)
     , m_MaxVertices(0)
     , m_MaxIndices(0)
     , m_MaxCommands(0)
+    , m_MaxClips(0)
     , m_ClipStackDepth(0) {
-    m_ClipStack[0] = ForgeVec4(-100000.0f, -100000.0f, 100000.0f, 100000.0f);
+    m_ClipStack[0] = kUnclippedRect;
 }
 
-ForgeDrawList::~ForgeDrawList() {}
+ForgeDrawList::~ForgeDrawList() {
+    FreeOwned();
+}
+
+ForgeDrawList::ForgeDrawList(ForgeDrawList&& other) noexcept
+    : m_Arena(other.m_Arena)
+    , m_OwnsMemory(other.m_OwnsMemory)
+    , m_Vertices(other.m_Vertices)
+    , m_Indices(other.m_Indices)
+    , m_Commands(other.m_Commands)
+    , m_ClipRects(other.m_ClipRects)
+    , m_VertexCount(other.m_VertexCount)
+    , m_IndexCount(other.m_IndexCount)
+    , m_CommandCount(other.m_CommandCount)
+    , m_ClipCount(other.m_ClipCount)
+    , m_MaxVertices(other.m_MaxVertices)
+    , m_MaxIndices(other.m_MaxIndices)
+    , m_MaxCommands(other.m_MaxCommands)
+    , m_MaxClips(other.m_MaxClips)
+    , m_ClipStackDepth(other.m_ClipStackDepth)
+    , m_GrowthCb(other.m_GrowthCb)
+    , m_GrowthUser(other.m_GrowthUser) {
+    std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
+    other.m_Arena = nullptr;
+    other.m_OwnsMemory = false;
+    other.m_Vertices = nullptr;
+    other.m_Indices = nullptr;
+    other.m_Commands = nullptr;
+    other.m_ClipRects = nullptr;
+    other.m_VertexCount = 0;
+    other.m_IndexCount = 0;
+    other.m_CommandCount = 0;
+    other.m_ClipCount = 0;
+    other.m_MaxVertices = 0;
+    other.m_MaxIndices = 0;
+    other.m_MaxCommands = 0;
+    other.m_MaxClips = 0;
+    other.m_ClipStackDepth = 0;
+}
+
+ForgeDrawList& ForgeDrawList::operator=(ForgeDrawList&& other) noexcept {
+    if (this != &other) {
+        FreeOwned();
+        m_Arena = other.m_Arena;
+        m_OwnsMemory = other.m_OwnsMemory;
+        m_Vertices = other.m_Vertices;
+        m_Indices = other.m_Indices;
+        m_Commands = other.m_Commands;
+        m_ClipRects = other.m_ClipRects;
+        m_VertexCount = other.m_VertexCount;
+        m_IndexCount = other.m_IndexCount;
+        m_CommandCount = other.m_CommandCount;
+        m_ClipCount = other.m_ClipCount;
+        m_MaxVertices = other.m_MaxVertices;
+        m_MaxIndices = other.m_MaxIndices;
+        m_MaxCommands = other.m_MaxCommands;
+        m_MaxClips = other.m_MaxClips;
+        m_ClipStackDepth = other.m_ClipStackDepth;
+        m_GrowthCb = other.m_GrowthCb;
+        m_GrowthUser = other.m_GrowthUser;
+        std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
+
+        other.m_Arena = nullptr;
+        other.m_OwnsMemory = false;
+        other.m_Vertices = nullptr;
+        other.m_Indices = nullptr;
+        other.m_Commands = nullptr;
+        other.m_ClipRects = nullptr;
+        other.m_VertexCount = 0;
+        other.m_IndexCount = 0;
+        other.m_CommandCount = 0;
+        other.m_ClipCount = 0;
+        other.m_MaxVertices = 0;
+        other.m_MaxIndices = 0;
+        other.m_MaxCommands = 0;
+        other.m_MaxClips = 0;
+        other.m_ClipStackDepth = 0;
+    }
+    return *this;
+}
+
+void ForgeDrawList::FreeOwned() {
+    if (m_OwnsMemory) {
+        DLAlignedFree(m_Vertices);
+        DLAlignedFree(m_Indices);
+        DLAlignedFree(m_Commands);
+        DLAlignedFree(m_ClipRects);
+    }
+    m_Vertices = nullptr;
+    m_Indices = nullptr;
+    m_Commands = nullptr;
+    m_ClipRects = nullptr;
+    m_OwnsMemory = false;
+    m_MaxVertices = 0;
+    m_MaxIndices = 0;
+    m_MaxCommands = 0;
+    m_MaxClips = 0;
+}
+
+size_t ForgeDrawList::GetAllocatedBytes() const noexcept {
+    if (!m_OwnsMemory) return 0;
+    return static_cast<size_t>(m_MaxVertices) * sizeof(ForgeDrawVertex)
+         + static_cast<size_t>(m_MaxIndices) * sizeof(uint16_t)
+         + static_cast<size_t>(m_MaxCommands) * sizeof(ForgeDrawCmd)
+         + static_cast<size_t>(m_MaxClips) * sizeof(ForgeVec4);
+}
 
 void ForgeDrawList::Initialize(ForgeArena* arena, uint32_t maxVertices, uint32_t maxIndices, uint32_t maxCommands) {
+    FreeOwned();
     m_Arena = arena;
+    m_OwnsMemory = false;
     m_MaxVertices = maxVertices;
     m_MaxIndices = maxIndices;
     m_MaxCommands = maxCommands;
+    m_MaxClips = 256;
 
     if (m_Arena) {
         m_Vertices = static_cast<ForgeDrawVertex*>(m_Arena->Allocate(sizeof(ForgeDrawVertex) * m_MaxVertices, 16));
-        m_Indices = static_cast<uint32_t*>(m_Arena->Allocate(sizeof(uint32_t) * m_MaxIndices, 16));
+        m_Indices = static_cast<uint16_t*>(m_Arena->Allocate(sizeof(uint16_t) * m_MaxIndices, 16));
         m_Commands = static_cast<ForgeDrawCmd*>(m_Arena->Allocate(sizeof(ForgeDrawCmd) * m_MaxCommands, 16));
+        m_ClipRects = static_cast<ForgeVec4*>(m_Arena->Allocate(sizeof(ForgeVec4) * m_MaxClips, 16));
     }
 
-    if (!m_Vertices || !m_Indices || !m_Commands) {
+    if (!m_Vertices || !m_Indices || !m_Commands || !m_ClipRects) {
         m_MaxVertices = 0;
         m_MaxIndices = 0;
         m_MaxCommands = 0;
+        m_MaxClips = 0;
         m_Vertices = nullptr;
         m_Indices = nullptr;
         m_Commands = nullptr;
+        m_ClipRects = nullptr;
     }
 
     Reset();
+}
+
+void ForgeDrawList::InitializeOwned(uint32_t initialVertices, uint32_t initialIndices, uint32_t initialCommands, uint32_t initialClips) {
+    FreeOwned();
+    m_Arena = nullptr;
+    m_OwnsMemory = true;
+    Reserve(initialVertices, initialIndices, initialCommands, initialClips);
+    Reset();
+}
+
+bool ForgeDrawList::Reserve(uint32_t maxVertices, uint32_t maxIndices, uint32_t maxCommands, uint32_t maxClips) {
+    if (!m_OwnsMemory) {
+        return maxVertices <= m_MaxVertices && maxIndices <= m_MaxIndices && maxCommands <= m_MaxCommands && maxClips <= m_MaxClips;
+    }
+
+    bool grew = false;
+    if (maxVertices > m_MaxVertices) {
+        auto* buf = static_cast<ForgeDrawVertex*>(DLAlignedAlloc(static_cast<size_t>(maxVertices) * sizeof(ForgeDrawVertex)));
+        if (!buf) return false;
+        if (m_Vertices && m_VertexCount > 0) {
+            std::memcpy(buf, m_Vertices, static_cast<size_t>(m_VertexCount) * sizeof(ForgeDrawVertex));
+        }
+        DLAlignedFree(m_Vertices);
+        m_Vertices = buf;
+        m_MaxVertices = maxVertices;
+        grew = true;
+    }
+
+    if (maxIndices > m_MaxIndices) {
+        auto* buf = static_cast<uint16_t*>(DLAlignedAlloc(static_cast<size_t>(maxIndices) * sizeof(uint16_t)));
+        if (!buf) return false;
+        if (m_Indices && m_IndexCount > 0) {
+            std::memcpy(buf, m_Indices, static_cast<size_t>(m_IndexCount) * sizeof(uint16_t));
+        }
+        DLAlignedFree(m_Indices);
+        m_Indices = buf;
+        m_MaxIndices = maxIndices;
+        grew = true;
+    }
+
+    if (maxCommands > m_MaxCommands) {
+        auto* buf = static_cast<ForgeDrawCmd*>(DLAlignedAlloc(static_cast<size_t>(maxCommands) * sizeof(ForgeDrawCmd)));
+        if (!buf) return false;
+        if (m_Commands && m_CommandCount > 0) {
+            std::memcpy(buf, m_Commands, static_cast<size_t>(m_CommandCount) * sizeof(ForgeDrawCmd));
+        }
+        DLAlignedFree(m_Commands);
+        m_Commands = buf;
+        m_MaxCommands = maxCommands;
+        grew = true;
+    }
+
+    if (maxClips > m_MaxClips) {
+        auto* buf = static_cast<ForgeVec4*>(DLAlignedAlloc(static_cast<size_t>(maxClips) * sizeof(ForgeVec4)));
+        if (!buf) return false;
+        if (m_ClipRects && m_ClipCount > 0) {
+            std::memcpy(buf, m_ClipRects, static_cast<size_t>(m_ClipCount) * sizeof(ForgeVec4));
+        }
+        DLAlignedFree(m_ClipRects);
+        m_ClipRects = buf;
+        m_MaxClips = maxClips;
+        grew = true;
+    }
+
+    if (grew && m_GrowthCb) m_GrowthCb(m_GrowthUser);
+    return true;
+}
+
+bool ForgeDrawList::EnsureSpace(uint32_t addVerts, uint32_t addIndices, uint32_t addCmds, uint32_t addClips) {
+    uint32_t needV = m_VertexCount + addVerts;
+    uint32_t needI = m_IndexCount + addIndices;
+    uint32_t needC = m_CommandCount + addCmds;
+    uint32_t needCl = m_ClipCount + addClips;
+
+    if (needV <= m_MaxVertices && needI <= m_MaxIndices && needC <= m_MaxCommands && needCl <= m_MaxClips) {
+        return true;
+    }
+    if (!m_OwnsMemory) return false;
+
+    uint32_t nextV = m_MaxVertices;
+    uint32_t nextI = m_MaxIndices;
+    uint32_t nextC = m_MaxCommands;
+    uint32_t nextCl = m_MaxClips;
+
+    if (needV > nextV) { nextV = nextV ? nextV : 4096; while (nextV < needV) nextV *= 2; }
+    if (needI > nextI) { nextI = nextI ? nextI : 6144; while (nextI < needI) nextI *= 2; }
+    if (needC > nextC) { nextC = nextC ? nextC : 64;   while (nextC < needC) nextC *= 2; }
+    if (needCl > nextCl) { nextCl = nextCl ? nextCl : 128; while (nextCl < needCl) nextCl *= 2; }
+
+    return Reserve(nextV, nextI, nextC, nextCl);
 }
 
 void ForgeDrawList::Reset() {
@@ -49,7 +285,12 @@ void ForgeDrawList::Reset() {
     m_IndexCount = 0;
     m_CommandCount = 0;
     m_ClipStackDepth = 0;
-    m_ClipStack[0] = ForgeVec4(-100000.0f, -100000.0f, 100000.0f, 100000.0f);
+    m_ClipStack[0] = kUnclippedRect;
+    m_ClipCount = 0;
+    if (m_ClipRects && m_MaxClips > 0) {
+        m_ClipRects[0] = kUnclippedRect;
+        m_ClipCount = 1;
+    }
 }
 
 void ForgeDrawList::PushClipRect(const ForgeVec4& clipRect) {
@@ -74,79 +315,124 @@ ForgeVec4 ForgeDrawList::CurrentClipRect() const {
     return m_ClipStack[m_ClipStackDepth];
 }
 
-ForgeDrawCmd* ForgeDrawList::GetOrAddCommand(ForgePipelineType pipeline, uint8_t shapeType, uint64_t textureHandle, const ForgeVec4& clipRect) {
-    if (m_CommandCount > 0) {
-        ForgeDrawCmd* lastCmd = &m_Commands[m_CommandCount - 1];
-        if (lastCmd->pipeline == pipeline &&
-            lastCmd->shapeType == shapeType &&
-            lastCmd->textureHandle == textureHandle &&
-            lastCmd->clipRect.x == clipRect.x &&
-            lastCmd->clipRect.y == clipRect.y &&
-            lastCmd->clipRect.z == clipRect.z &&
-            lastCmd->clipRect.w == clipRect.w) {
-            return lastCmd;
+const ForgeVec4& ForgeDrawList::GetClipRect(uint32_t index) const {
+    if (m_ClipRects && index < m_ClipCount) {
+        return m_ClipRects[index];
+    }
+    return kUnclippedRect;
+}
+
+uint32_t ForgeDrawList::GetOrAddClipIndex(ForgeDrawCmd* cmd, const ForgeVec4& clipRect, bool* outNeedsSplit) {
+    *outNeedsSplit = false;
+    if (!cmd || !m_ClipRects) return 0;
+
+    uint32_t base = cmd->clipBase;
+    uint32_t count = cmd->clipCount;
+    for (uint32_t i = count; i > 0; --i) {
+        if (ClipEquals(m_ClipRects[base + i - 1], clipRect)) {
+            return i - 1;
         }
     }
 
-    if (m_CommandCount < m_MaxCommands) {
-        ForgeDrawCmd* cmd = &m_Commands[m_CommandCount++];
-        cmd->pipeline = pipeline;
-        cmd->shapeType = shapeType;
-        cmd->reserved = 0;
-        cmd->textureHandle = textureHandle;
-        cmd->elemOffset = m_IndexCount;
-        cmd->elemCount = 0;
-        cmd->clipRect = clipRect;
-        return cmd;
+    if (count >= FORGE_MAX_CLIP_RECTS_PER_BATCH) {
+        *outNeedsSplit = true;
+        return 0;
     }
 
-    return nullptr;
+    if (!EnsureSpace(0, 0, 0, 1)) {
+        *outNeedsSplit = true;
+        return 0;
+    }
+
+    uint32_t relIdx = count;
+    m_ClipRects[base + relIdx] = clipRect;
+    if (base + relIdx + 1 > m_ClipCount) {
+        m_ClipCount = base + relIdx + 1;
+    }
+    cmd->clipCount = relIdx + 1;
+    return relIdx;
 }
 
-void ForgeDrawList::AddQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax, uint32_t color, ForgePipelineType pipeline, uint8_t shapeType, uint64_t textureHandle, const ForgeVec4& params) {
-    if (m_VertexCount + 4 > m_MaxVertices || m_IndexCount + 6 > m_MaxIndices) {
-        return;
+ForgeDrawCmd* ForgeDrawList::GetOrAddCommand(uint64_t textureHandle, ForgeShapeType shapeType, const ForgeVec4& clipRect, uint32_t addVerts, uint32_t* outRelClipIdx) {
+    // Both SDF shapes (textureHandle == 0) and font atlas text (shapeType == TextGlyph)
+    // share ForgePipelineType::Unified on texture unit 0, consolidating into 1 draw call.
+    const bool isCustomTexture = (shapeType == ForgeShapeType::TexturedQuad && textureHandle != 0);
+    const ForgePipelineType pipe = isCustomTexture ? ForgePipelineType::Textured_Quad : ForgePipelineType::Unified;
+
+    if (m_CommandCount > 0) {
+        ForgeDrawCmd* last = &m_Commands[m_CommandCount - 1];
+        const bool samePipe = (last->pipeline == pipe);
+        const bool sameCustomTex = !isCustomTexture || (last->textureHandle == textureHandle);
+        const bool fitsBatchVerts = (m_VertexCount - last->baseVertex + addVerts) <= FORGE_MAX_BATCH_VERTICES;
+        const bool compatFontTex = isCustomTexture || textureHandle == 0 || last->textureHandle == 0 || last->textureHandle == textureHandle;
+
+        if (samePipe && sameCustomTex && compatFontTex && fitsBatchVerts) {
+            bool needsSplit = false;
+            uint32_t relClip = GetOrAddClipIndex(last, clipRect, &needsSplit);
+            if (!needsSplit) {
+                if (last->textureHandle == 0 && textureHandle != 0) {
+                    last->textureHandle = textureHandle;
+                }
+                *outRelClipIdx = relClip;
+                return last;
+            }
+        }
     }
+
+    if (!EnsureSpace(0, 0, 1, 2)) {
+        return nullptr;
+    }
+
+    ForgeDrawCmd* cmd = &m_Commands[m_CommandCount++];
+    cmd->pipeline = pipe;
+    cmd->shapeType = static_cast<uint8_t>(shapeType);
+    cmd->reserved = 0;
+    cmd->textureHandle = textureHandle;
+    cmd->elemOffset = m_IndexCount;
+    cmd->elemCount = 0;
+    cmd->baseVertex = m_VertexCount;
+    cmd->clipBase = m_ClipCount;
+    cmd->clipRect = clipRect;
+
+    // Slot 0 of each new batch is always the unclipped rect.
+    if (m_ClipRects) {
+        m_ClipRects[cmd->clipBase] = kUnclippedRect;
+        m_ClipCount = cmd->clipBase + 1;
+        cmd->clipCount = 1;
+    } else {
+        cmd->clipCount = 0;
+    }
+
+    bool dummySplit = false;
+    *outRelClipIdx = GetOrAddClipIndex(cmd, clipRect, &dummySplit);
+    return cmd;
+}
+
+void ForgeDrawList::AddSDFQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
+                               uint32_t color, uint32_t halfSizeQ, uint32_t shapePacked, ForgeShapeType shapeType, uint64_t textureHandle) {
+    if (!EnsureSpace(4, 6, 1, 2)) return;
 
     ForgeVec4 currentClip = CurrentClipRect();
-    ForgeDrawCmd* cmd = GetOrAddCommand(pipeline, shapeType, textureHandle, currentClip);
-    if (!cmd) {
-        return;
-    }
+    uint32_t relClipIdx = 0;
+    ForgeDrawCmd* cmd = GetOrAddCommand(textureHandle, shapeType, currentClip, 4, &relClipIdx);
+    if (!cmd) return;
 
     uint32_t vIdx = m_VertexCount;
+    uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
 
-    m_Vertices[vIdx + 0].pos = ForgeVec2(min.x, min.y);
-    m_Vertices[vIdx + 0].uv = ForgeVec2(uvMin.x, uvMin.y);
-    m_Vertices[vIdx + 0].color = color;
-    m_Vertices[vIdx + 0].clipRect = currentClip;
-    m_Vertices[vIdx + 0].params = params;
+    ForgeDrawVertex* v = &m_Vertices[vIdx];
+    v[0] = { ForgeVec2(min.x, min.y), ForgeVec2(uvMin.x, uvMin.y), color, halfSizeQ, shapePacked, relClipIdx };
+    v[1] = { ForgeVec2(max.x, min.y), ForgeVec2(uvMax.x, uvMin.y), color, halfSizeQ, shapePacked, relClipIdx };
+    v[2] = { ForgeVec2(max.x, max.y), ForgeVec2(uvMax.x, uvMax.y), color, halfSizeQ, shapePacked, relClipIdx };
+    v[3] = { ForgeVec2(min.x, max.y), ForgeVec2(uvMin.x, uvMax.y), color, halfSizeQ, shapePacked, relClipIdx };
 
-    m_Vertices[vIdx + 1].pos = ForgeVec2(max.x, min.y);
-    m_Vertices[vIdx + 1].uv = ForgeVec2(uvMax.x, uvMin.y);
-    m_Vertices[vIdx + 1].color = color;
-    m_Vertices[vIdx + 1].clipRect = currentClip;
-    m_Vertices[vIdx + 1].params = params;
-
-    m_Vertices[vIdx + 2].pos = ForgeVec2(max.x, max.y);
-    m_Vertices[vIdx + 2].uv = ForgeVec2(uvMax.x, uvMax.y);
-    m_Vertices[vIdx + 2].color = color;
-    m_Vertices[vIdx + 2].clipRect = currentClip;
-    m_Vertices[vIdx + 2].params = params;
-
-    m_Vertices[vIdx + 3].pos = ForgeVec2(min.x, max.y);
-    m_Vertices[vIdx + 3].uv = ForgeVec2(uvMin.x, uvMax.y);
-    m_Vertices[vIdx + 3].color = color;
-    m_Vertices[vIdx + 3].clipRect = currentClip;
-    m_Vertices[vIdx + 3].params = params;
-
-    uint32_t iIdx = m_IndexCount;
-    m_Indices[iIdx + 0] = vIdx + 0;
-    m_Indices[iIdx + 1] = vIdx + 1;
-    m_Indices[iIdx + 2] = vIdx + 2;
-    m_Indices[iIdx + 3] = vIdx + 0;
-    m_Indices[iIdx + 4] = vIdx + 2;
-    m_Indices[iIdx + 5] = vIdx + 3;
+    uint16_t* idx = &m_Indices[m_IndexCount];
+    idx[0] = static_cast<uint16_t>(localBase + 0);
+    idx[1] = static_cast<uint16_t>(localBase + 1);
+    idx[2] = static_cast<uint16_t>(localBase + 2);
+    idx[3] = static_cast<uint16_t>(localBase + 0);
+    idx[4] = static_cast<uint16_t>(localBase + 2);
+    idx[5] = static_cast<uint16_t>(localBase + 3);
 
     m_VertexCount += 4;
     m_IndexCount += 6;
@@ -154,33 +440,254 @@ void ForgeDrawList::AddQuad(const ForgeVec2& min, const ForgeVec2& max, const Fo
 }
 
 void ForgeDrawList::AddRect(const ForgeVec2& min, const ForgeVec2& max, uint32_t color) {
-    AddQuad(min, max, ForgeVec2(0, 0), ForgeVec2(1, 1), color, ForgePipelineType::SDF_Shapes, 0, 0, ForgeVec4(0, 0, 0, 0));
+    float hw = (max.x - min.x) * 0.5f;
+    float hh = (max.y - min.y) * 0.5f;
+    AddSDFQuad(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh), color,
+               ForgePackHalfSize(hw, hh),
+               ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE),
+               ForgeShapeType::Rectangle, 0);
 }
 
 void ForgeDrawList::AddRoundedRect(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t color) {
-    AddQuad(min, max, ForgeVec2(0, 0), ForgeVec2(1, 1), color, ForgePipelineType::SDF_Shapes, 0, 0, ForgeVec4(cornerRadius, 0, 0, 0));
+    AddRoundedRectEx(min, max, cornerRadius, FORGE_CORNER_ALL, color);
 }
 
-void ForgeDrawList::AddBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t borderColor) {
-    AddQuad(min, max, ForgeVec2(0, 0), ForgeVec2(1, 1), borderColor, ForgePipelineType::SDF_Shapes, 1, 0, ForgeVec4(cornerRadius, borderWidth, 0, 0));
+void ForgeDrawList::AddRoundedRectEx(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint8_t cornerMask, uint32_t color) {
+    float hw = (max.x - min.x) * 0.5f;
+    float hh = (max.y - min.y) * 0.5f;
+    if (cornerRadius <= 0.0f || cornerMask == FORGE_CORNER_NONE) {
+        AddRect(min, max, color);
+        return;
+    }
+    // Split large rounded rects so the flat interior runs the zero-math solid Rectangle path.
+    float band = cornerRadius + 1.5f;
+    if (hw > 40.0f && hh > 40.0f && hh > band * 3.0f) {
+        if (cornerMask & FORGE_CORNER_TOP) {
+            AddSDFQuad(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band),
+                       ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + band), color,
+                       ForgePackHalfSize(hw, hh),
+                       ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, static_cast<uint8_t>(cornerMask & FORGE_CORNER_TOP)),
+                       ForgeShapeType::RoundedRect, 0);
+        } else {
+            AddRect(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band), color);
+        }
+        AddRect(ForgeVec2(min.x, min.y + band), ForgeVec2(max.x, max.y - band), color);
+        if (cornerMask & FORGE_CORNER_BOTTOM) {
+            AddSDFQuad(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y),
+                       ForgeVec2(-hw, hh - band), ForgeVec2(hw, hh), color,
+                       ForgePackHalfSize(hw, hh),
+                       ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, static_cast<uint8_t>(cornerMask & FORGE_CORNER_BOTTOM)),
+                       ForgeShapeType::RoundedRect, 0);
+        } else {
+            AddRect(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y), color);
+        }
+        return;
+    }
+
+    AddSDFQuad(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh), color,
+               ForgePackHalfSize(hw, hh),
+               ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, cornerMask),
+               ForgeShapeType::RoundedRect, 0);
+}
+
+void ForgeDrawList::AddBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t borderColor, uint8_t cornerMask) {
+    if (borderWidth <= 0.0f) return;
+    float hw = (max.x - min.x) * 0.5f;
+    float hh = (max.y - min.y) * 0.5f;
+    uint32_t hsQ = ForgePackHalfSize(hw, hh);
+    uint32_t sp = ForgePackShape(cornerRadius, borderWidth, ForgeShapeType::BorderOnly, cornerMask);
+
+    // Emit 4 perimeter strips for large rects (> 64px) to eliminate empty interior fragment overdraw.
+    float strip = std::max(cornerRadius, borderWidth) + 2.0f;
+    if (hw > strip * 4.0f && hh > strip * 4.0f) {
+        // Top strip (full width)
+        AddSDFQuad(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + strip),
+                   ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + strip),
+                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        // Bottom strip (full width)
+        AddSDFQuad(ForgeVec2(min.x, max.y - strip), ForgeVec2(max.x, max.y),
+                   ForgeVec2(-hw, hh - strip), ForgeVec2(hw, hh),
+                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        // Left strip (between top & bottom)
+        AddSDFQuad(ForgeVec2(min.x, min.y + strip), ForgeVec2(min.x + strip, max.y - strip),
+                   ForgeVec2(-hw, -hh + strip), ForgeVec2(-hw + strip, hh - strip),
+                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        // Right strip (between top & bottom)
+        AddSDFQuad(ForgeVec2(max.x - strip, min.y + strip), ForgeVec2(max.x, max.y - strip),
+                   ForgeVec2(hw - strip, -hh + strip), ForgeVec2(hw, hh - strip),
+                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        return;
+    }
+
+    AddSDFQuad(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh), borderColor,
+               hsQ, sp, ForgeShapeType::BorderOnly, 0);
 }
 
 void ForgeDrawList::AddCircle(const ForgeVec2& center, float radius, uint32_t color) {
-    AddQuad(ForgeVec2(center.x - radius, center.y - radius), ForgeVec2(center.x + radius, center.y + radius), ForgeVec2(0, 0), ForgeVec2(1, 1), color, ForgePipelineType::SDF_Shapes, 2, 0, ForgeVec4(radius, 0, 0, 0));
+    if (radius <= 0.0f) return;
+    float pad = 1.0f;
+    float ext = radius + pad;
+    AddSDFQuad(ForgeVec2(center.x - ext, center.y - ext), ForgeVec2(center.x + ext, center.y + ext),
+               ForgeVec2(-ext, -ext), ForgeVec2(ext, ext), color,
+               ForgePackHalfSize(radius, radius),
+               ForgePackShape(radius, 0.0f, ForgeShapeType::Circle, FORGE_CORNER_ALL),
+               ForgeShapeType::Circle, 0);
 }
 
 void ForgeDrawList::AddShadow(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float shadowBlur, uint32_t shadowColor) {
-    ForgeVec2 pMin(min.x - shadowBlur, min.y - shadowBlur);
-    ForgeVec2 pMax(max.x + shadowBlur, max.y + shadowBlur);
-    AddQuad(pMin, pMax, ForgeVec2(0, 0), ForgeVec2(1, 1), shadowColor, ForgePipelineType::SDF_Shapes, 3, 0, ForgeVec4(cornerRadius, shadowBlur, 0, 0));
+    float hw = (max.x - min.x) * 0.5f;
+    float hh = (max.y - min.y) * 0.5f;
+    float pad = shadowBlur > 1.0f ? shadowBlur : 1.0f;
+    ForgeVec2 pMin(min.x - pad, min.y - pad);
+    ForgeVec2 pMax(max.x + pad, max.y + pad);
+    uint32_t hsQ = ForgePackHalfSize(hw, hh);
+    uint32_t sp = ForgePackShape(cornerRadius, shadowBlur, ForgeShapeType::DropShadow, FORGE_CORNER_ALL);
+
+    // Emit 4 outer halo strips for large casters (> 64px) to skip shading occluded interior pixels.
+    float inner = std::max(cornerRadius, pad * 0.3f) + 2.0f;
+    float band = pad + inner;
+    if (hw > inner * 4.0f && hh > inner * 4.0f) {
+        AddSDFQuad(ForgeVec2(pMin.x, pMin.y), ForgeVec2(pMax.x, pMin.y + band),
+                   ForgeVec2(-hw - pad, -hh - pad), ForgeVec2(hw + pad, -hh + inner),
+                   shadowColor, hsQ, sp, ForgeShapeType::DropShadow, 0);
+        AddSDFQuad(ForgeVec2(pMin.x, pMax.y - band), ForgeVec2(pMax.x, pMax.y),
+                   ForgeVec2(-hw - pad, hh - inner), ForgeVec2(hw + pad, hh + pad),
+                   shadowColor, hsQ, sp, ForgeShapeType::DropShadow, 0);
+        AddSDFQuad(ForgeVec2(pMin.x, pMin.y + band), ForgeVec2(pMin.x + band, pMax.y - band),
+                   ForgeVec2(-hw - pad, -hh + inner), ForgeVec2(-hw + inner, hh - inner),
+                   shadowColor, hsQ, sp, ForgeShapeType::DropShadow, 0);
+        AddSDFQuad(ForgeVec2(pMax.x - band, pMin.y + band), ForgeVec2(pMax.x, pMax.y - band),
+                   ForgeVec2(hw - inner, -hh + inner), ForgeVec2(hw + pad, hh - inner),
+                   shadowColor, hsQ, sp, ForgeShapeType::DropShadow, 0);
+        return;
+    }
+
+    AddSDFQuad(pMin, pMax, ForgeVec2(-hw - pad, -hh - pad), ForgeVec2(hw + pad, hh + pad), shadowColor,
+               hsQ, sp, ForgeShapeType::DropShadow, 0);
+}
+
+void ForgeDrawList::AddQuadFilled(const ForgeVec2& p0, const ForgeVec2& p1, const ForgeVec2& p2, const ForgeVec2& p3, uint32_t color) {
+    if (!EnsureSpace(4, 6, 1, 2)) return;
+
+    ForgeVec4 currentClip = CurrentClipRect();
+    uint32_t relClipIdx = 0;
+    ForgeDrawCmd* cmd = GetOrAddCommand(0, ForgeShapeType::Rectangle, currentClip, 4, &relClipIdx);
+    if (!cmd) return;
+
+    uint32_t vIdx = m_VertexCount;
+    uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
+    uint32_t shapePacked = ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE);
+
+    ForgeDrawVertex* v = &m_Vertices[vIdx];
+    v[0] = { p0, ForgeVec2(0.0f, 0.0f), color, 0, shapePacked, relClipIdx };
+    v[1] = { p1, ForgeVec2(0.0f, 0.0f), color, 0, shapePacked, relClipIdx };
+    v[2] = { p2, ForgeVec2(0.0f, 0.0f), color, 0, shapePacked, relClipIdx };
+    v[3] = { p3, ForgeVec2(0.0f, 0.0f), color, 0, shapePacked, relClipIdx };
+
+    uint16_t* idx = &m_Indices[m_IndexCount];
+    idx[0] = static_cast<uint16_t>(localBase + 0);
+    idx[1] = static_cast<uint16_t>(localBase + 1);
+    idx[2] = static_cast<uint16_t>(localBase + 2);
+    idx[3] = static_cast<uint16_t>(localBase + 0);
+    idx[4] = static_cast<uint16_t>(localBase + 2);
+    idx[5] = static_cast<uint16_t>(localBase + 3);
+
+    m_VertexCount += 4;
+    m_IndexCount += 6;
+    cmd->elemCount += 6;
+}
+
+void ForgeDrawList::AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickness, uint32_t color) {
+    float dx = b.x - a.x;
+    float dy = b.y - a.y;
+    float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 0.001f || thickness <= 0.0f) return;
+    if (!EnsureSpace(4, 6, 1, 2)) return;
+
+    float ux = dx / len;
+    float uy = dy / len;
+    float nx = -uy;
+    float ny = ux;
+
+    float halfLen = len * 0.5f;
+    float halfThick = thickness * 0.5f;
+    float pad = 1.0f;
+    float ex = halfLen + halfThick + pad;
+    float ey = halfThick + pad;
+    float cx = (a.x + b.x) * 0.5f;
+    float cy = (a.y + b.y) * 0.5f;
+
+    ForgeVec2 p0(cx - ux * ex - nx * ey, cy - uy * ex - ny * ey);
+    ForgeVec2 p1(cx + ux * ex - nx * ey, cy + uy * ex - ny * ey);
+    ForgeVec2 p2(cx + ux * ex + nx * ey, cy + uy * ex + ny * ey);
+    ForgeVec2 p3(cx - ux * ex + nx * ey, cy - uy * ex + ny * ey);
+
+    ForgeVec4 currentClip = CurrentClipRect();
+    uint32_t relClipIdx = 0;
+    ForgeDrawCmd* cmd = GetOrAddCommand(0, ForgeShapeType::RoundedRect, currentClip, 4, &relClipIdx);
+    if (!cmd) return;
+
+    uint32_t vIdx = m_VertexCount;
+    uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
+    uint32_t halfSizeQ = ForgePackHalfSize(halfLen + halfThick, halfThick);
+    uint32_t shapePacked = ForgePackShape(halfThick, 0.0f, ForgeShapeType::RoundedRect, FORGE_CORNER_ALL);
+
+    ForgeDrawVertex* v = &m_Vertices[vIdx];
+    v[0] = { p0, ForgeVec2(-ex, -ey), color, halfSizeQ, shapePacked, relClipIdx };
+    v[1] = { p1, ForgeVec2( ex, -ey), color, halfSizeQ, shapePacked, relClipIdx };
+    v[2] = { p2, ForgeVec2( ex,  ey), color, halfSizeQ, shapePacked, relClipIdx };
+    v[3] = { p3, ForgeVec2(-ex,  ey), color, halfSizeQ, shapePacked, relClipIdx };
+
+    uint16_t* idx = &m_Indices[m_IndexCount];
+    idx[0] = static_cast<uint16_t>(localBase + 0);
+    idx[1] = static_cast<uint16_t>(localBase + 1);
+    idx[2] = static_cast<uint16_t>(localBase + 2);
+    idx[3] = static_cast<uint16_t>(localBase + 0);
+    idx[4] = static_cast<uint16_t>(localBase + 2);
+    idx[5] = static_cast<uint16_t>(localBase + 3);
+
+    m_VertexCount += 4;
+    m_IndexCount += 6;
+    cmd->elemCount += 6;
 }
 
 void ForgeDrawList::AddTexturedQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax, uint64_t textureHandle, uint32_t tintColor) {
-    AddQuad(min, max, uvMin, uvMax, tintColor, ForgePipelineType::Textured_Quad, 0, textureHandle, ForgeVec4(0, 0, 0, 0));
+    AddSDFQuad(min, max, uvMin, uvMax, tintColor, 0,
+               ForgePackShape(0.0f, 0.0f, ForgeShapeType::TexturedQuad, FORGE_CORNER_NONE),
+               ForgeShapeType::TexturedQuad, textureHandle);
 }
 
 void ForgeDrawList::AddTextGlyph(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax, uint64_t fontAtlasHandle, uint32_t color) {
-    AddQuad(min, max, uvMin, uvMax, color, ForgePipelineType::MSDF_Text, 0, fontAtlasHandle, ForgeVec4(0, 0, 0, 0));
+    AddSDFQuad(min, max, uvMin, uvMax, color, 0,
+               ForgePackShape(0.0f, 0.0f, ForgeShapeType::TextGlyph, FORGE_CORNER_NONE),
+               ForgeShapeType::TextGlyph, fontAtlasHandle);
+}
+
+ForgeDrawSlice ForgeDrawList::ReserveSlice(uint32_t vertexCount, uint32_t indexCount, uint64_t textureHandle) {
+    ForgeDrawSlice slice{};
+    if (vertexCount == 0 || indexCount == 0 || vertexCount > FORGE_MAX_BATCH_VERTICES) {
+        return slice;
+    }
+    if (!EnsureSpace(vertexCount, indexCount, 1, 2)) {
+        return slice;
+    }
+
+    ForgeVec4 currentClip = CurrentClipRect();
+    uint32_t relClipIdx = 0;
+    ForgeDrawCmd* cmd = GetOrAddCommand(textureHandle, ForgeShapeType::Rectangle, currentClip, vertexCount, &relClipIdx);
+    if (!cmd) return slice;
+
+    slice.vertices = m_Vertices + m_VertexCount;
+    slice.indices = m_Indices + m_IndexCount;
+    slice.baseVertex = cmd->baseVertex;
+    slice.localStart = m_VertexCount - cmd->baseVertex;
+    slice.vertexCount = vertexCount;
+    slice.indexCount = indexCount;
+
+    m_VertexCount += vertexCount;
+    m_IndexCount += indexCount;
+    cmd->elemCount += indexCount;
+    return slice;
 }
 
 }

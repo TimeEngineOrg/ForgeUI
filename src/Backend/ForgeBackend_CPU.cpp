@@ -51,17 +51,17 @@ void ForgeBackend_CPU::RenderDrawList(const ForgeDrawList* drawList) {
     if (!drawList || !m_Framebuffer) return;
 
     const ForgeDrawVertex* vertices = drawList->GetVertices();
-    const uint32_t* indices = drawList->GetIndices();
+    const uint16_t* indices = drawList->GetIndices();
     const ForgeDrawCmd* commands = drawList->GetCommands();
     uint32_t cmdCount = drawList->GetCommandCount();
 
     for (uint32_t c = 0; c < cmdCount; ++c) {
         const ForgeDrawCmd& cmd = commands[c];
         for (uint32_t i = 0; i < cmd.elemCount; i += 6) {
-            uint32_t i0 = indices[cmd.elemOffset + i + 0];
-            uint32_t i1 = indices[cmd.elemOffset + i + 1];
-            uint32_t i2 = indices[cmd.elemOffset + i + 2];
-            uint32_t i5 = indices[cmd.elemOffset + i + 5];
+            uint32_t i0 = cmd.baseVertex + indices[cmd.elemOffset + i + 0];
+            uint32_t i1 = cmd.baseVertex + indices[cmd.elemOffset + i + 1];
+            uint32_t i2 = cmd.baseVertex + indices[cmd.elemOffset + i + 2];
+            uint32_t i5 = cmd.baseVertex + indices[cmd.elemOffset + i + 5];
 
             const ForgeDrawVertex& v0 = vertices[i0];
             const ForgeDrawVertex& v1 = vertices[i1];
@@ -78,10 +78,11 @@ void ForgeBackend_CPU::RenderDrawList(const ForgeDrawList* drawList) {
             int maxX = std::min(static_cast<int>(m_Width), static_cast<int>(vxMax));
             int maxY = std::min(static_cast<int>(m_Height), static_cast<int>(vyMax));
 
-            float cx0 = v0.clipRect.x;
-            float cy0 = v0.clipRect.y;
-            float cx1 = v0.clipRect.z;
-            float cy1 = v0.clipRect.w;
+            const ForgeVec4 clip = drawList->GetClipRect(cmd.clipBase + v0.clipIndex);
+            float cx0 = clip.x;
+            float cy0 = clip.y;
+            float cx1 = clip.z;
+            float cy1 = clip.w;
 
             int clipMinX = cx0 > 0.0f ? static_cast<int>(cx0) : 0;
             int clipMinY = cy0 > 0.0f ? static_cast<int>(cy0) : 0;

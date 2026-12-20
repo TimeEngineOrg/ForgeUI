@@ -24,6 +24,7 @@ set(FORGE_SOURCES
     src/Render/ForgeDrawList.cpp
     src/Render/ForgePipelines.cpp
     src/Font/ForgeFont_MSDF.cpp
+    src/Font/ForgeDefaultFontData.cpp
     src/Widgets/ForgeWidgets.cpp
     src/Backend/ForgeBackend_CPU.cpp
     src/Backend/ForgeBackend_OpenGL.cpp

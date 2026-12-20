@@ -13,6 +13,9 @@ struct ForgeBackendStats {
     uint32_t vertexCount = 0;
     uint32_t indexCount = 0;
     uint32_t vboBytes = 0;
+    uint32_t iboBytes = 0;
+    uint32_t vboCapacity = 0;
+    uint32_t iboCapacity = 0;
 };
 
 struct ForgeGLStateBackup {
@@ -22,6 +25,7 @@ struct ForgeGLStateBackup {
     int32_t vertexArray = 0;
     int32_t arrayBuffer = 0;
     int32_t elementArrayBuffer = 0;
+    int32_t uniformBuffer = 0;
     int32_t viewport[4] = {0, 0, 0, 0};
     int32_t scissorBox[4] = {0, 0, 0, 0};
     int32_t blendSrcRgb = 0;
@@ -41,23 +45,21 @@ public:
     ForgeBackend_OpenGL();
     virtual ~ForgeBackend_OpenGL();
 
-    // Loader configuration (call before Initialize or to override; falls back to platform default)
     void SetCustomLoader(ForgeGLLoaderFunc loader);
     ForgeGLLoaderFunc GetCustomLoader() const { return m_CustomLoader; }
 
-    // Framebuffer auto-clear configuration (default: false to preserve host scene buffers)
     void SetAutoClear(bool enable, const ForgeColor& clearColor = ForgeColor(0.05f, 0.05f, 0.07f, 1.0f));
     bool GetAutoClear() const { return m_AutoClear; }
     const ForgeColor& GetClearColor() const { return m_ClearColor; }
 
-    // Display DPI scaling for high-DPI viewports & scissor rectangles
     void SetDisplayScale(float scaleX, float scaleY);
     void GetDisplayScale(float& outScaleX, float& outScaleY) const { outScaleX = m_ScaleX; outScaleY = m_ScaleY; }
 
-    // Backend telemetry and live draw statistics
+    // Configure font atlas decoding mode: 0 = smooth alpha, 1 = RGB MSDF with pxRange.
+    void SetTextMode(int32_t mode, float pxRange = 4.0f, float atlasSize = 256.0f);
+
     const ForgeBackendStats& GetBackendStats() const { return m_Stats; }
 
-    // State management helpers
     void BackupGLState();
     void RestoreGLState();
 
@@ -84,6 +86,10 @@ private:
     float m_ScaleX;
     float m_ScaleY;
 
+    int32_t m_TextMode;
+    float m_PxRange;
+    float m_AtlasInvSize;
+
     bool m_AutoClear;
     ForgeColor m_ClearColor;
     ForgeGLLoaderFunc m_CustomLoader;
@@ -93,10 +99,14 @@ private:
     uint32_t m_Programs[(size_t)ForgePipelineType::Count];
     int32_t m_LocProj[(size_t)ForgePipelineType::Count];
     int32_t m_LocTexture[(size_t)ForgePipelineType::Count];
+    int32_t m_LocTextMode[(size_t)ForgePipelineType::Count];
+    int32_t m_LocPxRange[(size_t)ForgePipelineType::Count];
+    int32_t m_LocAtlasInvSize[(size_t)ForgePipelineType::Count];
 
     uint32_t m_VAO;
     uint32_t m_VBO;
     uint32_t m_IBO;
+    uint32_t m_ClipUBO;
 
     uint32_t m_VBOSize;
     uint32_t m_IBOSize;
