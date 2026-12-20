@@ -754,7 +754,7 @@ bool TabBar(std::string_view id, const char* const* tabNames, size_t tabCount, i
     float curX = startPos.x;
 
     // Baseline divider strip underneath tabs
-    drawList.AddRect(ForgeVec2(startPos.x, startPos.y + 27.0f), ForgeVec2(startPos.x + totalW, startPos.y + 28.0f), HexRGBA(0x2D333FFF));
+    drawList.AddRect(ForgeVec2(startPos.x, startPos.y + 27.0f), ForgeVec2(startPos.x + totalW, startPos.y + 28.0f), HexRGBA(0x242E40FF));
 
     for (size_t i = 0; i < tabCount; ++i) {
         ForgeRect tabRect(curX, startPos.y, tabW, 28.0f);
@@ -762,9 +762,9 @@ bool TabBar(std::string_view id, const char* const* tabNames, size_t tabCount, i
         bool active = (*selectedTab == static_cast<int32_t>(i));
         bool hover = IsHovered(tabRect, input.mousePos);
 
-        ForgeColor activeCol(0.18f, 0.42f, 0.78f, 1.0f);
-        ForgeColor hoverCol(0.22f, 0.25f, 0.30f, 1.0f);
-        ForgeColor normalCol(0.14f, 0.16f, 0.20f, 1.0f);
+        ForgeColor activeCol(0.055f, 0.580f, 0.855f, 1.0f);
+        ForgeColor hoverCol(0.129f, 0.173f, 0.247f, 1.0f);
+        ForgeColor normalCol(0.082f, 0.110f, 0.157f, 1.0f);
         ForgeColor col = active ? activeCol : (hover ? hoverCol : normalCol);
 
         drawList.AddRoundedRectEx(tabRect.Position(), tabRect.Position() + tabRect.Size(), 4.0f, FORGE_CORNER_TOP, col.ToRGBA8());

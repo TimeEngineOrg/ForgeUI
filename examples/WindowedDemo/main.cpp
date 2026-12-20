@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
     int32_t presetIndex = 2;
     bool presetDropdownOpen = false;
 
-    forge::ForgeColor themeAccent(0.12f, 0.62f, 0.98f, 1.0f);
+    forge::ForgeColor themeAccent(0.133f, 0.827f, 0.933f, 1.0f);
     bool advancedColorOpen = false;
 
     auto lastTime = std::chrono::high_resolution_clock::now();
@@ -301,7 +301,7 @@ int main(int argc, char** argv) {
         g_Backend.SetDisplayScale(dpiScaleX, dpiScaleY);
         g_Backend.BeginFrame(static_cast<uint32_t>(fbW), static_cast<uint32_t>(fbH));
 
-        glClearColor(0.07f, 0.08f, 0.11f, 1.0f);
+        glClearColor(0.035f, 0.047f, 0.071f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         if (forge::BeginWindow("Engine Configuration & Parameters", &winX, &winY, &winW, &winH)) {
@@ -374,7 +374,7 @@ int main(int argc, char** argv) {
                     rayTracing = true;
                     wireframeMode = false;
                     showTelemetry = true;
-                    themeAccent = forge::ForgeColor(0.12f, 0.62f, 0.98f, 1.0f);
+                    themeAccent = forge::ForgeColor(0.133f, 0.827f, 0.933f, 1.0f);
                 }
 
                 if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(32.0f))) {
