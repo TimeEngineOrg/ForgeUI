@@ -31,7 +31,7 @@ jobs:
           - name: "macOS (AppleClang)"
             os: macos-latest
             build_type: Release
-            cmake_flags: "-DFORGE_BUILD_TESTS=ON"
+            cmake_flags: "-DFORGE_BUILD_TESTS=ON -DFORGE_BUILD_WINDOWED_DEMO=OFF"
 
     steps:
       - name: Checkout Repository

@@ -12,11 +12,13 @@ target_link_libraries(ForgeStressTest PRIVATE ForgeUI)
 
 # Shared GLFW dependency for windowed demo and hardware GL benchmark
 if(FORGE_BUILD_WINDOWED_DEMO OR FORGE_BUILD_BENCHMARK)
+    enable_language(C)
     include(FetchContent)
     set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
     set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
     FetchContent_Declare(
         glfw
