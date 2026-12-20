@@ -13,6 +13,14 @@
 
 ![ForgeUI Hardware OpenGL Demo](docs/images/forge_showcase.png)
 
+| Reactive Audio Tab | Preset Profiles & Dropdown |
+| :---: | :---: |
+| ![ForgeUI Reactive Audio Tab](docs/images/forge_tab_audio.png) | ![ForgeUI Dropdown Tab](docs/images/forge_tab_dropdown.png) |
+
+### Visual Comparison (ForgeUI vs Dear ImGui v1.91.8)
+
+![ForgeUI vs Dear ImGui v1.91.8](docs/images/comparison_forgeui_vs_imgui.png)
+
 ---
 
 ## ⚡ Key Highlights
@@ -26,7 +34,10 @@ ForgeUI bridges the ergonomic simplicity of **Immediate-Mode APIs** with the cac
   * **Custom Loader Agility:** Full compatibility with any proc loader (`glfwGetProcAddress`, `gladLoadGLLoader`, SDL, or direct `wglGetProcAddress`).
   * **High-DPI / Retina Synchronization:** Automatic framebuffer-to-window scaling for crisp pixel-perfect rendering across multi-monitor setups.
   * **Non-Destructive Viewport Clearing:** Configurable `SetAutoClear(false)` allows seamless overlay rendering on top of complex 3D engine scenes.
-* **Dual-Tier Font Architecture:** Pre-baked static MSDF base atlas for crisp vector UI with rapid glyph metric resolution and low texture bandwidth.
+* **Single-Draw-Call Unified Uber-Shader:** GLSL 330 core pipeline with per-batch clip-rect UBO, pixel-space anti-aliased SDF rounded rects, analytical drop shadows, inner borders, and median-of-3 RGB MSDF text — rendering the full showcase UI in **1 draw call**.
+* **Compact Geometry & Memory Layout:** 32-byte aligned vertices (`ForgeDrawVertex`), `uint16_t` indices with `baseVertex` chunking, growable SoA storage (`ForgeStorage`), and **1.19 MiB** startup context footprint.
+* **Dual-Tier Font Architecture:** Ships zero-dependency with an embedded **Inter Regular (SIL OFL-1.1)** `256×256` RGB MSDF atlas (sharp at every DPI), plus an opt-in header-only `ForgeFont_STB.h` runtime TTF/OTF loader.
+* **Configurable Label Placement:** User-defined `ForgeLabelPlacement` (`Right`, `Above`, `Left`, `None`) per widget or via `Push/PopLabelPlacement`.
 * **Work-Stealing Multithreading:** Lock-free `ForgeJobSystem` with `ParallelFor` and parallel prefix sums for high-throughput vertex and index batching.
 * **Modular Multi-Backend Architecture:** Pluggable backend abstractions for OpenGL 3.3+, Vulkan 1.2+, DirectX 11, Metal, and pure CPU software rasterization.
 
@@ -114,17 +125,25 @@ while (!glfwWindowShouldClose(window)) {
 
 ---
 
-### Performance Benchmark (50,000 Elements / Frame)
+### Hardware OpenGL 3.3 Core Benchmark
 
-*Workload: 50,000 interactive button elements per frame measured over 30 frames.*
+*Measured on `1280×720`, Intel UHD Graphics 770, Release build, 60 frames (20 warmup), GPU `GL_TIME_ELAPSED` queries, 0 dropped items.*
 
-| Metric | **Dear ImGui (v1.91.8)** | **ForgeUI** |
-| :--- | :--- | :--- |
-| **Frame Time** | 1.82 ms | **3.33 ms** |
-| **Element Throughput** | 27.36 M elem/s | **15.01 M elem/s** |
-| **Layout Complexity** | 1-Pass Cursor Advancement | **2-Pass Flexbox Hierarchy (Measure + Arrange)** |
-| **Hot-Path Heap Allocations** | Dynamic (`ImVector` growth) | **0 bytes (Contiguous Bump Arena)** |
-| **Vertex & Index Generation** | Single-threaded | **Scalable via `ForgeJobSystem`** |
+| Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
+| :--- | :--- | :--- | :--- |
+| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / 0.106 ms / 0.452 ms / **65.9 KiB** | 6 DC / 0.097 ms / 0.269 ms / 67.3 KiB |
+| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **2 DC** / **0.596 ms** / **1.188 ms** / **2,734.4 KiB** | 7 DC / 4.379 ms / 3.844 ms / 10,742.2 KiB |
+| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / 2.973 ms / **0.146 ms** / 20.5 KiB | 2 DC / 2.298 ms / 0.182 ms / 12.9 KiB |
+| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.884 ms** / **1.187 ms** / **6,835.9 KiB** | 7 DC / 4.330 ms / 4.391 ms / 10,742.2 KiB |
+
+### 100,000-Element Stress Test (`ForgeStressTest`, Release)
+
+| Metric | Result |
+| :--- | :--- |
+| **Initial `ForgeContext` RAM** | `1.19 MiB` |
+| **Single-Core Layout (100,001 elements)** | `2.775 ms` (`36.04 M elem/sec`) |
+| **Steady-State Allocations** | `0` |
+| **Parallel Vertex Generation** | `2.285 ms` (`400,004` verts / `600,006` idx / `8` chunked cmds) |
 
 ---
 
@@ -161,4 +180,4 @@ Community interactions are governed by our [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## 📄 License
 
-ForgeUI is licensed under the [MIT License](LICENSE).
+ForgeUI is licensed under the [MIT License](LICENSE). The embedded default font atlas uses [Inter](https://github.com/rsms/inter) (free & open-source under the SIL Open Font License 1.1).
