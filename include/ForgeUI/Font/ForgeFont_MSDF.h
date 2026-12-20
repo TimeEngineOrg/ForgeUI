@@ -47,6 +47,7 @@ public:
     virtual float GetDescent() const override { return m_Descent; }
 
     ForgeVec2 MeasureText(const char* text, float fontSize) const;
+    float GetCapCenterOffset(float fontSize) const noexcept;
     void AppendTextToDrawList(ForgeDrawList* drawList, const char* text, const ForgeVec2& pos, float fontSize, uint32_t color) const;
 
     void SetAtlasTextureHandle(uint64_t handle) { m_AtlasTextureHandle = handle; }

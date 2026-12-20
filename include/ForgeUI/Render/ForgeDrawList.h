@@ -124,7 +124,9 @@ public:
     void AddRect(const ForgeVec2& min, const ForgeVec2& max, uint32_t color);
     void AddRoundedRect(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t color);
     void AddRoundedRectEx(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint8_t cornerMask, uint32_t color);
+    void AddRoundedRectGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t colTop, uint32_t colBottom, uint8_t cornerMask = FORGE_CORNER_ALL);
     void AddBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t borderColor, uint8_t cornerMask = FORGE_CORNER_ALL);
+    void AddBorderGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t colTop, uint32_t colBottom, uint8_t cornerMask = FORGE_CORNER_ALL);
     void AddCircle(const ForgeVec2& center, float radius, uint32_t color);
     void AddShadow(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float shadowBlur, uint32_t shadowColor);
     void AddQuadFilled(const ForgeVec2& p0, const ForgeVec2& p1, const ForgeVec2& p2, const ForgeVec2& p3, uint32_t color);
@@ -157,6 +159,9 @@ private:
     ForgeDrawCmd* GetOrAddCommand(uint64_t textureHandle, ForgeShapeType shapeType, const ForgeVec4& clipRect, uint32_t addVerts, uint32_t* outRelClipIdx);
     void AddSDFQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
                     uint32_t color, uint32_t halfSizeQ, uint32_t shapePacked, ForgeShapeType shapeType, uint64_t textureHandle);
+    void AddSDFQuadGradient(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
+                            uint32_t colTL, uint32_t colTR, uint32_t colBR, uint32_t colBL,
+                            uint32_t halfSizeQ, uint32_t shapePacked, ForgeShapeType shapeType, uint64_t textureHandle);
 
     ForgeArena* m_Arena;
     bool m_OwnsMemory;

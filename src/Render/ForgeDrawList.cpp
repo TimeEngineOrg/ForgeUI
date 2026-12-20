@@ -408,8 +408,26 @@ ForgeDrawCmd* ForgeDrawList::GetOrAddCommand(uint64_t textureHandle, ForgeShapeT
     return cmd;
 }
 
+static inline uint32_t LerpRGBA8(uint32_t c0, uint32_t c1, float t) noexcept {
+    if (t <= 0.0f) return c0;
+    if (t >= 1.0f) return c1;
+    uint32_t r0 = (c0 >>  0) & 0xFFu, g0 = (c0 >>  8) & 0xFFu, b0 = (c0 >> 16) & 0xFFu, a0 = (c0 >> 24) & 0xFFu;
+    uint32_t r1 = (c1 >>  0) & 0xFFu, g1 = (c1 >>  8) & 0xFFu, b1 = (c1 >> 16) & 0xFFu, a1 = (c1 >> 24) & 0xFFu;
+    uint32_t r = static_cast<uint32_t>(static_cast<float>(r0) + (static_cast<float>(r1) - static_cast<float>(r0)) * t + 0.5f);
+    uint32_t g = static_cast<uint32_t>(static_cast<float>(g0) + (static_cast<float>(g1) - static_cast<float>(g0)) * t + 0.5f);
+    uint32_t b = static_cast<uint32_t>(static_cast<float>(b0) + (static_cast<float>(b1) - static_cast<float>(b0)) * t + 0.5f);
+    uint32_t a = static_cast<uint32_t>(static_cast<float>(a0) + (static_cast<float>(a1) - static_cast<float>(a0)) * t + 0.5f);
+    return (r << 0) | (g << 8) | (b << 16) | (a << 24);
+}
+
 void ForgeDrawList::AddSDFQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
                                uint32_t color, uint32_t halfSizeQ, uint32_t shapePacked, ForgeShapeType shapeType, uint64_t textureHandle) {
+    AddSDFQuadGradient(min, max, uvMin, uvMax, color, color, color, color, halfSizeQ, shapePacked, shapeType, textureHandle);
+}
+
+void ForgeDrawList::AddSDFQuadGradient(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
+                                       uint32_t colTL, uint32_t colTR, uint32_t colBR, uint32_t colBL,
+                                       uint32_t halfSizeQ, uint32_t shapePacked, ForgeShapeType shapeType, uint64_t textureHandle) {
     if (!EnsureSpace(4, 6, 1, 2)) return;
 
     ForgeVec4 currentClip = CurrentClipRect();
@@ -421,10 +439,10 @@ void ForgeDrawList::AddSDFQuad(const ForgeVec2& min, const ForgeVec2& max, const
     uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
 
     ForgeDrawVertex* v = &m_Vertices[vIdx];
-    v[0] = { ForgeVec2(min.x, min.y), ForgeVec2(uvMin.x, uvMin.y), color, halfSizeQ, shapePacked, relClipIdx };
-    v[1] = { ForgeVec2(max.x, min.y), ForgeVec2(uvMax.x, uvMin.y), color, halfSizeQ, shapePacked, relClipIdx };
-    v[2] = { ForgeVec2(max.x, max.y), ForgeVec2(uvMax.x, uvMax.y), color, halfSizeQ, shapePacked, relClipIdx };
-    v[3] = { ForgeVec2(min.x, max.y), ForgeVec2(uvMin.x, uvMax.y), color, halfSizeQ, shapePacked, relClipIdx };
+    v[0] = { ForgeVec2(min.x, min.y), ForgeVec2(uvMin.x, uvMin.y), colTL, halfSizeQ, shapePacked, relClipIdx };
+    v[1] = { ForgeVec2(max.x, min.y), ForgeVec2(uvMax.x, uvMin.y), colTR, halfSizeQ, shapePacked, relClipIdx };
+    v[2] = { ForgeVec2(max.x, max.y), ForgeVec2(uvMax.x, uvMax.y), colBR, halfSizeQ, shapePacked, relClipIdx };
+    v[3] = { ForgeVec2(min.x, max.y), ForgeVec2(uvMin.x, uvMax.y), colBL, halfSizeQ, shapePacked, relClipIdx };
 
     uint16_t* idx = &m_Indices[m_IndexCount];
     idx[0] = static_cast<uint16_t>(localBase + 0);
@@ -453,74 +471,108 @@ void ForgeDrawList::AddRoundedRect(const ForgeVec2& min, const ForgeVec2& max, f
 }
 
 void ForgeDrawList::AddRoundedRectEx(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint8_t cornerMask, uint32_t color) {
-    float hw = (max.x - min.x) * 0.5f;
-    float hh = (max.y - min.y) * 0.5f;
+    AddRoundedRectGradient(min, max, cornerRadius, color, color, cornerMask);
+}
+
+void ForgeDrawList::AddRoundedRectGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t colTop, uint32_t colBottom, uint8_t cornerMask) {
+    float w = max.x - min.x;
+    float h = max.y - min.y;
+    float hw = w * 0.5f;
+    float hh = h * 0.5f;
     if (cornerRadius <= 0.0f || cornerMask == FORGE_CORNER_NONE) {
-        AddRect(min, max, color);
+        AddSDFQuadGradient(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh),
+                           colTop, colTop, colBottom, colBottom,
+                           ForgePackHalfSize(hw, hh),
+                           ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE),
+                           ForgeShapeType::Rectangle, 0);
         return;
     }
     // Split large rounded rects so the flat interior runs the zero-math solid Rectangle path.
     float band = cornerRadius + 1.5f;
-    if (hw > 40.0f && hh > 40.0f && hh > band * 3.0f) {
+    if (hw > 40.0f && hh > 40.0f && hh > band * 3.0f && h > 0.001f) {
+        uint32_t c1 = LerpRGBA8(colTop, colBottom, band / h);
+        uint32_t c2 = LerpRGBA8(colTop, colBottom, (h - band) / h);
+        uint32_t hsQ = ForgePackHalfSize(hw, hh);
         if (cornerMask & FORGE_CORNER_TOP) {
-            AddSDFQuad(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band),
-                       ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + band), color,
-                       ForgePackHalfSize(hw, hh),
-                       ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, static_cast<uint8_t>(cornerMask & FORGE_CORNER_TOP)),
-                       ForgeShapeType::RoundedRect, 0);
+            AddSDFQuadGradient(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band),
+                               ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + band),
+                               colTop, colTop, c1, c1, hsQ,
+                               ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, static_cast<uint8_t>(cornerMask & FORGE_CORNER_TOP)),
+                               ForgeShapeType::RoundedRect, 0);
         } else {
-            AddRect(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band), color);
+            AddSDFQuadGradient(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band),
+                               ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + band),
+                               colTop, colTop, c1, c1, hsQ,
+                               ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE),
+                               ForgeShapeType::Rectangle, 0);
         }
-        AddRect(ForgeVec2(min.x, min.y + band), ForgeVec2(max.x, max.y - band), color);
+        AddSDFQuadGradient(ForgeVec2(min.x, min.y + band), ForgeVec2(max.x, max.y - band),
+                           ForgeVec2(-hw, -hh + band), ForgeVec2(hw, hh - band),
+                           c1, c1, c2, c2, hsQ,
+                           ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE),
+                           ForgeShapeType::Rectangle, 0);
         if (cornerMask & FORGE_CORNER_BOTTOM) {
-            AddSDFQuad(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y),
-                       ForgeVec2(-hw, hh - band), ForgeVec2(hw, hh), color,
-                       ForgePackHalfSize(hw, hh),
-                       ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, static_cast<uint8_t>(cornerMask & FORGE_CORNER_BOTTOM)),
-                       ForgeShapeType::RoundedRect, 0);
+            AddSDFQuadGradient(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y),
+                               ForgeVec2(-hw, hh - band), ForgeVec2(hw, hh),
+                               c2, c2, colBottom, colBottom, hsQ,
+                               ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, static_cast<uint8_t>(cornerMask & FORGE_CORNER_BOTTOM)),
+                               ForgeShapeType::RoundedRect, 0);
         } else {
-            AddRect(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y), color);
+            AddSDFQuadGradient(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y),
+                               ForgeVec2(-hw, hh - band), ForgeVec2(hw, hh),
+                               c2, c2, colBottom, colBottom, hsQ,
+                               ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE),
+                               ForgeShapeType::Rectangle, 0);
         }
         return;
     }
 
-    AddSDFQuad(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh), color,
-               ForgePackHalfSize(hw, hh),
-               ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, cornerMask),
-               ForgeShapeType::RoundedRect, 0);
+    AddSDFQuadGradient(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh),
+                       colTop, colTop, colBottom, colBottom,
+                       ForgePackHalfSize(hw, hh),
+                       ForgePackShape(cornerRadius, 0.0f, ForgeShapeType::RoundedRect, cornerMask),
+                       ForgeShapeType::RoundedRect, 0);
 }
 
 void ForgeDrawList::AddBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t borderColor, uint8_t cornerMask) {
+    AddBorderGradient(min, max, cornerRadius, borderWidth, borderColor, borderColor, cornerMask);
+}
+
+void ForgeDrawList::AddBorderGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t colTop, uint32_t colBottom, uint8_t cornerMask) {
     if (borderWidth <= 0.0f) return;
+    float h = max.y - min.y;
     float hw = (max.x - min.x) * 0.5f;
-    float hh = (max.y - min.y) * 0.5f;
+    float hh = h * 0.5f;
     uint32_t hsQ = ForgePackHalfSize(hw, hh);
     uint32_t sp = ForgePackShape(cornerRadius, borderWidth, ForgeShapeType::BorderOnly, cornerMask);
 
     // Emit 4 perimeter strips for large rects (> 64px) to eliminate empty interior fragment overdraw.
     float strip = std::max(cornerRadius, borderWidth) + 2.0f;
-    if (hw > strip * 4.0f && hh > strip * 4.0f) {
+    if (hw > strip * 4.0f && hh > strip * 4.0f && h > 0.001f) {
+        uint32_t c1 = LerpRGBA8(colTop, colBottom, strip / h);
+        uint32_t c2 = LerpRGBA8(colTop, colBottom, (h - strip) / h);
         // Top strip (full width)
-        AddSDFQuad(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + strip),
-                   ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + strip),
-                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        AddSDFQuadGradient(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + strip),
+                           ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + strip),
+                           colTop, colTop, c1, c1, hsQ, sp, ForgeShapeType::BorderOnly, 0);
         // Bottom strip (full width)
-        AddSDFQuad(ForgeVec2(min.x, max.y - strip), ForgeVec2(max.x, max.y),
-                   ForgeVec2(-hw, hh - strip), ForgeVec2(hw, hh),
-                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        AddSDFQuadGradient(ForgeVec2(min.x, max.y - strip), ForgeVec2(max.x, max.y),
+                           ForgeVec2(-hw, hh - strip), ForgeVec2(hw, hh),
+                           c2, c2, colBottom, colBottom, hsQ, sp, ForgeShapeType::BorderOnly, 0);
         // Left strip (between top & bottom)
-        AddSDFQuad(ForgeVec2(min.x, min.y + strip), ForgeVec2(min.x + strip, max.y - strip),
-                   ForgeVec2(-hw, -hh + strip), ForgeVec2(-hw + strip, hh - strip),
-                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        AddSDFQuadGradient(ForgeVec2(min.x, min.y + strip), ForgeVec2(min.x + strip, max.y - strip),
+                           ForgeVec2(-hw, -hh + strip), ForgeVec2(-hw + strip, hh - strip),
+                           c1, c1, c2, c2, hsQ, sp, ForgeShapeType::BorderOnly, 0);
         // Right strip (between top & bottom)
-        AddSDFQuad(ForgeVec2(max.x - strip, min.y + strip), ForgeVec2(max.x, max.y - strip),
-                   ForgeVec2(hw - strip, -hh + strip), ForgeVec2(hw, hh - strip),
-                   borderColor, hsQ, sp, ForgeShapeType::BorderOnly, 0);
+        AddSDFQuadGradient(ForgeVec2(max.x - strip, min.y + strip), ForgeVec2(max.x, max.y - strip),
+                           ForgeVec2(hw - strip, -hh + strip), ForgeVec2(hw, hh - strip),
+                           c1, c1, c2, c2, hsQ, sp, ForgeShapeType::BorderOnly, 0);
         return;
     }
 
-    AddSDFQuad(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh), borderColor,
-               hsQ, sp, ForgeShapeType::BorderOnly, 0);
+    AddSDFQuadGradient(min, max, ForgeVec2(-hw, -hh), ForgeVec2(hw, hh),
+                       colTop, colTop, colBottom, colBottom,
+                       hsQ, sp, ForgeShapeType::BorderOnly, 0);
 }
 
 void ForgeDrawList::AddCircle(const ForgeVec2& center, float radius, uint32_t color) {

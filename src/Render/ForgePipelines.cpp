@@ -140,7 +140,7 @@ void main() {
             vec2 unitRange = vec2(u_PxRange) * u_AtlasInvSize;
             vec2 screenTexSize = vec2(1.0) / max(uvDeriv, vec2(1e-6));
             float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-            alpha = clamp(screenPxRange * (sd - 0.48) + 0.5, 0.0, 1.0);
+            alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
         } else {
             alpha = s.a;
         }
@@ -243,7 +243,7 @@ void main() {
         vec2 unitRange = vec2(u_PxRange) / vec2(textureSize(u_Texture, 0));
         vec2 screenTexSize = vec2(1.0) / max(fwidth(v_UV), vec2(1e-6));
         float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-        alpha = clamp(screenPxRange * (sd - 0.48) + 0.5, 0.0, 1.0);
+        alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
     } else {
         alpha = s.a;
     }

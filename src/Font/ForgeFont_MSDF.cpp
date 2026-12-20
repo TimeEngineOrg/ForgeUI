@@ -188,6 +188,20 @@ ForgeVec2 ForgeFont_MSDF::MeasureText(const char* text, float fontSize) const {
     return ForgeVec2(maxLineWidth, totalHeight);
 }
 
+float ForgeFont_MSDF::GetCapCenterOffset(float fontSize) const noexcept {
+    const float scale = fontSize / kDefaultFontBaseEm;
+    // Visually center on uppercase cap height rather than full lineHeight (which skews upward from descender space).
+    float capH = m_Ascent * 0.74f;
+    if (m_StaticGlyphLoaded['H'] && m_StaticGlyphs['H'].bearingY > 0.0f) {
+        const float sdfPad = m_IsMSDF ? (m_PxRange * (kDefaultFontBaseEm / 32.0f) * 0.5f) : 0.0f;
+        const float inkedTop = m_StaticGlyphs['H'].bearingY - sdfPad;
+        if (inkedTop > 0.0f && inkedTop <= m_Ascent) {
+            capH = inkedTop;
+        }
+    }
+    return (m_Ascent - capH * 0.5f) * scale;
+}
+
 void ForgeFont_MSDF::AppendTextToDrawList(ForgeDrawList* drawList, const char* text, const ForgeVec2& pos, float fontSize, uint32_t color) const {
     if (!drawList || !text) {
         return;
