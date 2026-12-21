@@ -23,6 +23,7 @@ uniform mat4 u_Proj;
 out vec2 v_Pos;
 out vec2 v_UV;
 out vec4 v_Color;
+out vec4 v_BorderColor;
 flat out vec2 v_HalfSize;
 flat out vec2 v_Params; // x: radius px, y: border/blur px
 flat out uint v_ShapeType;
@@ -38,6 +39,13 @@ void main() {
         float((a_Color >>  8u) & 0xFFu) / 255.0,
         float((a_Color >> 16u) & 0xFFu) / 255.0,
         float((a_Color >> 24u) & 0xFFu) / 255.0
+    );
+
+    v_BorderColor = vec4(
+        float((a_ClipIndex >>  7u) & 0xFFu) / 255.0,
+        float((a_ClipIndex >> 15u) & 0xFFu) / 255.0,
+        float((a_ClipIndex >> 23u) & 0xFFu) / 255.0,
+        float((a_ShapePacked >> 24u) & 0xFFu) / 255.0
     );
 
     float hw = float(a_HalfSizeQ & 0xFFFFu) * 0.25;
@@ -69,6 +77,7 @@ uniform vec2 u_AtlasInvSize;
 in vec2 v_Pos;
 in vec2 v_UV;
 in vec4 v_Color;
+in vec4 v_BorderColor;
 flat in vec2 v_HalfSize;
 flat in vec2 v_Params;
 flat in uint v_ShapeType;
@@ -148,6 +157,19 @@ void main() {
         } else {
             alpha = s.a;
         }
+    } else if (v_ShapeType == 7u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+        float w = max(v_Params.y, 0.5);
+        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
+        float bA = v_BorderColor.a * (1.0 - innerAlpha);
+        float fA = v_Color.a * innerAlpha;
+        float outA = bA + fA * (1.0 - bA);
+        vec3 outRGB = (outA > 1e-5) ? (v_BorderColor.rgb * bA + v_Color.rgb * fA * (1.0 - bA)) / outA : v_Color.rgb;
+        o_Color = vec4(outRGB, outA * outerAlpha * clipMask);
+        return;
     } else {
         vec4 tex = texture(u_Texture, v_UV);
         o_Color = vec4(tex.rgb * v_Color.rgb, tex.a * v_Color.a * clipMask);
@@ -177,6 +199,7 @@ uniform mat4 u_Proj;
 out vec2 v_Pos;
 out vec2 v_UV;
 out vec4 v_Color;
+out vec4 v_BorderColor;
 flat out vec2 v_HalfSize;
 flat out vec2 v_Params;
 flat out uint v_ShapeType;
@@ -192,6 +215,13 @@ void main() {
         float((a_Color >>  8u) & 0xFFu) / 255.0,
         float((a_Color >> 16u) & 0xFFu) / 255.0,
         float((a_Color >> 24u) & 0xFFu) / 255.0
+    );
+
+    v_BorderColor = vec4(
+        float((a_ClipIndex >>  7u) & 0xFFu) / 255.0,
+        float((a_ClipIndex >> 15u) & 0xFFu) / 255.0,
+        float((a_ClipIndex >> 23u) & 0xFFu) / 255.0,
+        float((a_ShapePacked >> 24u) & 0xFFu) / 255.0
     );
 
     float hw = float(a_HalfSizeQ & 0xFFFFu) * 0.25;
@@ -226,6 +256,7 @@ uniform vec2 u_AtlasInvSize;
 in vec2 v_Pos;
 in vec2 v_UV;
 in vec4 v_Color;
+in vec4 v_BorderColor;
 flat in vec2 v_HalfSize;
 flat in vec2 v_Params;
 flat in uint v_ShapeType;
@@ -304,6 +335,19 @@ void main() {
         } else {
             alpha = s.a;
         }
+    } else if (v_ShapeType == 7u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+        float w = max(v_Params.y, 0.5);
+        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
+        float bA = v_BorderColor.a * (1.0 - innerAlpha);
+        float fA = v_Color.a * innerAlpha;
+        float outA = bA + fA * (1.0 - bA);
+        vec3 outRGB = (outA > 1e-5) ? (v_BorderColor.rgb * bA + v_Color.rgb * fA * (1.0 - bA)) / outA : v_Color.rgb;
+        o_Color = vec4(outRGB, outA * outerAlpha * clipMask);
+        return;
     } else {
         vec4 tex = texture(u_Texture, v_UV);
         o_Color = vec4(tex.rgb * v_Color.rgb, tex.a * v_Color.a * clipMask);
@@ -341,6 +385,7 @@ layout(location = 4) flat out vec2 v_Params;
 layout(location = 5) flat out uint v_ShapeType;
 layout(location = 6) flat out uint v_CornerMask;
 layout(location = 7) flat out uint v_ClipIndex;
+layout(location = 8) out vec4 v_BorderColor;
 
 void main() {
     v_Pos = a_Pos;
@@ -351,6 +396,13 @@ void main() {
         float((a_Color >>  8u) & 0xFFu) / 255.0,
         float((a_Color >> 16u) & 0xFFu) / 255.0,
         float((a_Color >> 24u) & 0xFFu) / 255.0
+    );
+
+    v_BorderColor = vec4(
+        float((a_ClipIndex >>  7u) & 0xFFu) / 255.0,
+        float((a_ClipIndex >> 15u) & 0xFFu) / 255.0,
+        float((a_ClipIndex >> 23u) & 0xFFu) / 255.0,
+        float((a_ShapePacked >> 24u) & 0xFFu) / 255.0
     );
 
     float hw = float(a_HalfSizeQ & 0xFFFFu) * 0.25;
@@ -391,6 +443,7 @@ layout(location = 4) flat in vec2 v_Params;
 layout(location = 5) flat in uint v_ShapeType;
 layout(location = 6) flat in uint v_CornerMask;
 layout(location = 7) flat in uint v_ClipIndex;
+layout(location = 8) in vec4 v_BorderColor;
 
 layout(location = 0) out vec4 o_Color;
 
@@ -470,6 +523,20 @@ void main() {
         } else {
             alpha = s.a;
         }
+    } else if (v_ShapeType == 7u) {
+        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
+        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+        float w = max(v_Params.y, 0.5);
+        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
+        float bA = v_BorderColor.a * (1.0 - innerAlpha);
+        float fA = v_Color.a * innerAlpha;
+        float outA = bA + fA * (1.0 - bA);
+        vec3 rgb = (outA > 1e-5) ? (v_BorderColor.rgb * bA + v_Color.rgb * fA * (1.0 - bA)) / outA : v_Color.rgb;
+        if (pc.u_IsSRGB != 0) rgb = SRGBToLinear(rgb);
+        o_Color = vec4(rgb, outA * outerAlpha * clipMask);
+        return;
     } else {
         vec4 tex = texture(u_Texture, v_UV);
         vec3 rgb = tex.rgb * v_Color.rgb;

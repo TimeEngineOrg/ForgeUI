@@ -587,21 +587,17 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
     // Stream-draw buffer orphaning avoids implicit driver synchronization stalls on back-to-back frames.
     glBindBuffer_(GL_ARRAY_BUFFER, m_VBO);
     if (vboBytes > m_VBOSize) {
-        uint32_t newCap = static_cast<uint32_t>(vboBytes + 32768);
-        m_VBOSize = newCap;
+        m_VBOSize = static_cast<uint32_t>(vboBytes + 32768);
     }
-    glBufferData_(GL_ARRAY_BUFFER, m_VBOSize, nullptr, GL_STREAM_DRAW);
-    glBufferSubData_(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(vboBytes), drawList->GetVertices());
+    glBufferData_(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vboBytes), drawList->GetVertices(), GL_STREAM_DRAW);
     m_Stats.vboBytes = static_cast<uint32_t>(vboBytes);
     m_Stats.vboCapacity = m_VBOSize;
 
     glBindBuffer_(GL_ELEMENT_ARRAY_BUFFER, m_IBO);
     if (iboBytes > m_IBOSize) {
-        uint32_t newCap = static_cast<uint32_t>(iboBytes + 16384);
-        m_IBOSize = newCap;
+        m_IBOSize = static_cast<uint32_t>(iboBytes + 16384);
     }
-    glBufferData_(GL_ELEMENT_ARRAY_BUFFER, m_IBOSize, nullptr, GL_STREAM_DRAW);
-    glBufferSubData_(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(iboBytes), drawList->GetIndices());
+    glBufferData_(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(iboBytes), drawList->GetIndices(), GL_STREAM_DRAW);
     m_Stats.iboBytes = static_cast<uint32_t>(iboBytes);
     m_Stats.iboCapacity = m_IBOSize;
 
@@ -683,7 +679,6 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
                 if (count > FORGE_MAX_CLIP_RECTS_PER_BATCH) count = FORGE_MAX_CLIP_RECTS_PER_BATCH;
                 if (cmd.clipBase + count <= totalClips) {
                     glBindBuffer_(GL_UNIFORM_BUFFER, m_ClipUBO);
-                    glBufferData_(GL_UNIFORM_BUFFER, FORGE_MAX_CLIP_RECTS_PER_BATCH * sizeof(ForgeVec4), nullptr, GL_STREAM_DRAW);
                     glBufferSubData_(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(ForgeVec4)), clipRects + cmd.clipBase);
                     uploadedClipBase = cmd.clipBase;
                     uploadedClipCount = count;

@@ -146,10 +146,12 @@ while (!glfwWindowShouldClose(window)) {
 
 | Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.128 ms** / 0.903 ms / **65.9 KiB** | 6 DC / 0.152 ms / **0.471 ms** / 67.3 KiB |
-| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **2 DC** / **0.554 ms** / **1.280 ms** / **2,734.4 KiB** | 7 DC / 3.546 ms / 3.744 ms / 10,742.2 KiB |
-| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.476 ms** / **0.093 ms** / 20.5 KiB | 2 DC / 1.602 ms / 0.098 ms / **12.9 KiB** |
-| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.539 ms** / **0.874 ms** / **6,835.9 KiB** | 7 DC / 3.399 ms / 4.699 ms / 10,742.2 KiB |
+| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.074 ms** / 0.861 ms / **64.7 KiB** | 6 DC / 0.198 ms / **0.472 ms** / 67.3 KiB |
+| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.395 ms** / **0.795 ms** / **1,367.2 KiB** | 7 DC / 3.996 ms / 3.875 ms / 10,742.2 KiB |
+| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.498 ms** / **0.074 ms** / 17.1 KiB | 2 DC / 1.855 ms / 0.121 ms / **12.9 KiB** |
+| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **2.025 ms** / **0.993 ms** / **6,835.9 KiB** | 7 DC / 3.719 ms / 4.087 ms / 10,742.2 KiB |
+
+*Single-pass `ForgeShapeType::RoundedRectWithBorder` packs lossless 32-bit RGBA8 border colors into the existing 32-byte `ForgeDrawVertex` — cutting 10,000 bordered cards to **1 draw call**, **40k verts** (`10×` fewer than ImGui's 400k), **60k indices** (`25×` fewer), and **7.86× smaller** GPU buffers (**10.11× faster CPU / 4.88× faster GPU**).*
 
 ### Cross-Backend Pixel Parity (Fresh HEAD Capture, `1280×720`)
 

@@ -379,8 +379,7 @@ int main() {
             for (int y = 0; y < 100; ++y) {
                 for (int x = 0; x < 100; ++x) {
                     float px = x * 12.6f, py = y * 7.0f;
-                    dl.AddRoundedRect({px, py}, {px + 10.6f, py + 5.0f}, 2.0f, bg);
-                    dl.AddBorder({px, py}, {px + 10.6f, py + 5.0f}, 2.0f, 1.0f, bd);
+                    dl.AddRoundedRectWithBorder({px, py}, {px + 10.6f, py + 5.0f}, 2.0f, bg, 1.0f, bd);
                 }
             }
         },

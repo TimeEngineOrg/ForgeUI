@@ -136,6 +136,7 @@ struct PSInput {
     float2 v_Pos                   : TEXCOORD0;
     float2 v_UV                    : TEXCOORD1;
     float4 v_Color                 : COLOR0;
+    float4 v_BorderColor           : COLOR1;
     nointerpolation float2 v_Half  : TEXCOORD2;
     nointerpolation float2 v_Param : TEXCOORD3;
     nointerpolation uint v_Shape   : TEXCOORD4;
@@ -153,6 +154,13 @@ PSInput VSMain(VSInput input) {
         float((input.color >>  8u) & 0xFFu) / 255.0,
         float((input.color >> 16u) & 0xFFu) / 255.0,
         float((input.color >> 24u) & 0xFFu) / 255.0
+    );
+
+    o.v_BorderColor = float4(
+        float((input.clipIndex >>  7u) & 0xFFu) / 255.0,
+        float((input.clipIndex >> 15u) & 0xFFu) / 255.0,
+        float((input.clipIndex >> 23u) & 0xFFu) / 255.0,
+        float((input.shapePacked >> 24u) & 0xFFu) / 255.0
     );
 
     float hw = float(input.halfSizeQ & 0xFFFFu) * 0.25;
@@ -241,6 +249,18 @@ float4 PSMain(PSInput input) : SV_TARGET {
         } else {
             alpha = s.a;
         }
+    } else if (input.v_Shape == 7u) {
+        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
+        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+        float w = max(input.v_Param.y, 0.5);
+        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
+        float bA = input.v_BorderColor.a * (1.0 - innerAlpha);
+        float fA = input.v_Color.a * innerAlpha;
+        float outA = bA + fA * (1.0 - bA);
+        float3 outRGB = (outA > 1e-5) ? (input.v_BorderColor.rgb * bA + input.v_Color.rgb * fA * (1.0 - bA)) / outA : input.v_Color.rgb;
+        return float4(outRGB, outA * outerAlpha * clipMask);
     } else {
         float4 tex = u_Texture.Sample(u_Sampler, input.v_UV);
         return float4(tex.rgb * input.v_Color.rgb, tex.a * input.v_Color.a * clipMask);

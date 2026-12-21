@@ -21,7 +21,8 @@ enum class ForgeShapeType : uint8_t {
     BorderOnly = 3,
     DropShadow = 4,
     TextGlyph = 5,
-    TexturedQuad = 6
+    TexturedQuad = 6,
+    RoundedRectWithBorder = 7
 };
 
 inline constexpr uint8_t FORGE_CORNER_NONE   = 0;
@@ -74,6 +75,15 @@ inline uint32_t ForgePackShape(float radius, float borderOrBlur, ForgeShapeType 
          | (static_cast<uint32_t>(flags) << 24);
 }
 
+inline uint32_t ForgePackBorderColorToClip(uint32_t clipIndex, uint32_t borderRGBA) noexcept {
+    return (clipIndex & 0x7Fu) | ((borderRGBA & 0x00FFFFFFu) << 7);
+}
+
+inline uint32_t ForgePackShapeWithBorder(float radius, float borderWidth, uint8_t cornerMask, uint32_t borderRGBA) noexcept {
+    uint8_t borderA = static_cast<uint8_t>((borderRGBA >> 24) & 0xFFu);
+    return ForgePackShape(radius, borderWidth, ForgeShapeType::RoundedRectWithBorder, cornerMask, borderA);
+}
+
 struct ForgeDrawCmd {
     ForgePipelineType pipeline = ForgePipelineType::Unified;
     uint8_t shapeType = 0;
@@ -123,6 +133,8 @@ public:
     void AddRoundedRect(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t color);
     void AddRoundedRectEx(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint8_t cornerMask, uint32_t color);
     void AddRoundedRectGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t colTop, uint32_t colBottom, uint8_t cornerMask = FORGE_CORNER_ALL);
+    void AddRoundedRectWithBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t fillColor, float borderWidth, uint32_t borderColor, uint8_t cornerMask = FORGE_CORNER_ALL);
+    void AddRoundedRectWithBorderGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, uint32_t fillTop, uint32_t fillBottom, float borderWidth, uint32_t borderTop, uint32_t borderBottom, uint8_t cornerMask = FORGE_CORNER_ALL);
     void AddBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t borderColor, uint8_t cornerMask = FORGE_CORNER_ALL);
     void AddBorderGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t colTop, uint32_t colBottom, uint8_t cornerMask = FORGE_CORNER_ALL);
     void AddCircle(const ForgeVec2& center, float radius, uint32_t color);

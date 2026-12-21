@@ -348,13 +348,11 @@ bool BeginWindow(std::string_view title, float* posX, float* posY, float* width,
     ForgeVec2 winMax = winMin + winRect.Size();
 
     drawList.AddShadow(winMin + ForgeVec2(0.0f, 6.0f), winMax + ForgeVec2(0.0f, 6.0f), style.cornerRadius, style.shadowBlur, style.shadowColor.ToRGBA8());
-    drawList.AddRoundedRectGradient(winMin, winMax, style.cornerRadius, style.bgColor.ToRGBA8(), style.bgBottomColor.ToRGBA8());
+    drawList.AddRoundedRectWithBorderGradient(winMin, winMax, style.cornerRadius,
+                                              style.bgColor.ToRGBA8(), style.bgBottomColor.ToRGBA8(),
+                                              style.borderWidth, style.borderColor.ToRGBA8(), style.borderBottomColor.ToRGBA8());
     drawList.AddRoundedRectEx(headerRect.Position(), headerRect.Position() + headerRect.Size(), style.cornerRadius, FORGE_CORNER_TOP, style.headerColor.ToRGBA8());
     drawList.AddRect(ForgeVec2(*posX + 1.0f, *posY + headerH - 1.0f), ForgeVec2(*posX + *width - 1.0f, *posY + headerH), HexRGBA(0xFFFFFF12));
-    if (style.borderWidth > 0.0f) {
-        drawList.AddBorderGradient(winMin, winMax, style.cornerRadius, style.borderWidth,
-                                   style.borderColor.ToRGBA8(), style.borderBottomColor.ToRGBA8());
-    }
 
     float titleY = CapCenterY(font, *posY, headerH, 13.5f);
     font.AppendTextToDrawList(&drawList, title.data(), ForgeVec2(*posX + 16.0f, titleY), 13.5f, HexRGBA(0xF5F7FAFF));
@@ -473,12 +471,13 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
     bg = ScaleAlpha(bg, alphaScale);
 
     ForgeColor bgBot = ScaleAlpha(bg, 0.58f);
-    drawList.AddRoundedRectGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, bg.ToRGBA8(), bgBot.ToRGBA8());
     if (style.borderWidth > 0.0f) {
         ForgeColor rimTop = ScaleAlpha(style.borderColor, alphaScale);
         ForgeColor rimBot = ScaleAlpha(rimTop, 0.42f);
-        drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, style.borderWidth,
-                                   rimTop.ToRGBA8(), rimBot.ToRGBA8());
+        drawList.AddRoundedRectWithBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius,
+                                                  bg.ToRGBA8(), bgBot.ToRGBA8(), style.borderWidth, rimTop.ToRGBA8(), rimBot.ToRGBA8());
+    } else {
+        drawList.AddRoundedRectGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, bg.ToRGBA8(), bgBot.ToRGBA8());
     }
 
     float textX = bounds.x + (bounds.w - textSize.x) * 0.5f;
@@ -772,8 +771,7 @@ bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& sty
     uint32_t boxFill = ScaleAlpha(*value ? style.checkColor : style.boxBg, alphaScale).ToRGBA8();
     uint32_t borderTop = *value ? HexRGBA(0xFFFFFF40) : (hovered ? HexRGBA(0xFFFFFF55) : ScaleAlpha(style.borderColor, alphaScale).ToRGBA8());
     uint32_t borderBot = *value ? HexRGBA(0xFFFFFF18) : HexRGBA(0xFFFFFF12);
-    drawList.AddRoundedRect(boxMin, boxMax, style.cornerRadius, boxFill);
-    drawList.AddBorderGradient(boxMin, boxMax, style.cornerRadius, style.borderWidth, borderTop, borderBot);
+    drawList.AddRoundedRectWithBorderGradient(boxMin, boxMax, style.cornerRadius, boxFill, boxFill, style.borderWidth, borderTop, borderBot);
 
     if (*value) {
         DrawCheckmark(drawList, boxMin, style.boxSize, 1.95f, ScaleAlpha(ForgeColor::FromHex(0x14100DFF), alphaScale).ToRGBA8());
@@ -873,8 +871,7 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
     if (focused) {
         drawList.AddBorder(bounds.Position() - ForgeVec2(1.0f, 1.0f), bounds.Position() + bounds.Size() + ForgeVec2(1.0f, 1.0f), 7.0f, 2.0f, HexRGBA(0xE894343D));
     }
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
-    drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, borderTop, borderBot);
+    drawList.AddRoundedRectWithBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg, bg, 1.0f, borderTop, borderBot);
 
     ForgeVec2 txtSize = font.MeasureText(buffer, 13.0f);
     ForgeVec2 textPos(bounds.x + 10.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f));
@@ -1027,8 +1024,7 @@ bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const*
     uint32_t bg = (hovered || *isOpen) ? HexRGBA(0xFFF8EE1C) : HexRGBA(0xFFF8EE10);
     uint32_t borderTop = *isOpen ? HexRGBA(0xE89434FF) : HexRGBA(0xFFF8EE26);
     uint32_t borderBot = *isOpen ? HexRGBA(0xE8943499) : HexRGBA(0xFFF8EE0E);
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
-    drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, borderTop, borderBot);
+    drawList.AddRoundedRectWithBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg, bg, 1.0f, borderTop, borderBot);
 
     const char* current = (*selectedIndex >= 0 && static_cast<size_t>(*selectedIndex) < itemCount) ? items[*selectedIndex] : "Select...";
     font.AppendTextToDrawList(&drawList, current, ForgeVec2(bounds.x + 10.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f, HexRGBA(0xF7F5F2FF));

@@ -47,6 +47,7 @@ struct PSInput {
     float2 v_Pos;
     float2 v_UV;
     float4 v_Color;
+    float4 v_BorderColor;
     float2 v_Half [[flat]];
     float2 v_Param [[flat]];
     uint v_Shape [[flat]];
@@ -65,6 +66,13 @@ vertex PSInput VSMain(VSInput in [[stage_in]],
         float((in.color >>  8u) & 0xFFu) / 255.0,
         float((in.color >> 16u) & 0xFFu) / 255.0,
         float((in.color >> 24u) & 0xFFu) / 255.0
+    );
+
+    o.v_BorderColor = float4(
+        float((in.clipIndex >>  7u) & 0xFFu) / 255.0,
+        float((in.clipIndex >> 15u) & 0xFFu) / 255.0,
+        float((in.clipIndex >> 23u) & 0xFFu) / 255.0,
+        float((in.shapePacked >> 24u) & 0xFFu) / 255.0
     );
 
     float hw = float(in.halfSizeQ & 0xFFFFu) * 0.25;
@@ -157,6 +165,18 @@ fragment float4 PSMain(PSInput in [[stage_in]],
         } else {
             alpha = s.a;
         }
+    } else if (in.v_Shape == 7u) {
+        float r = SelectCornerRadius(in.v_UV, in.v_Param.x, in.v_Mask);
+        float d = RoundedBoxSDF(in.v_UV, in.v_Half, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+        float w = max(in.v_Param.y, 0.5);
+        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
+        float bA = in.v_BorderColor.a * (1.0 - innerAlpha);
+        float fA = in.v_Color.a * innerAlpha;
+        float outA = bA + fA * (1.0 - bA);
+        float3 outRGB = (outA > 1e-5) ? (in.v_BorderColor.rgb * bA + in.v_Color.rgb * fA * (1.0 - bA)) / outA : in.v_Color.rgb;
+        return float4(outRGB, outA * outerAlpha * clipMask);
     } else {
         float4 tex = u_Texture.sample(u_Sampler, in.v_UV);
         return float4(tex.rgb * in.v_Color.rgb, tex.a * in.v_Color.a * clipMask);
