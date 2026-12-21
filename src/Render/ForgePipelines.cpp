@@ -158,123 +158,6 @@ void main() {
 }
 )";
 
-// Standalone legacy pipeline shaders updated for the 32-byte ForgeDrawVertex layout.
-static const char* s_SDFStandaloneFragmentShader = R"(#version 330 core
-uniform sampler2D u_Texture;
-
-in vec2 v_Pos;
-in vec2 v_UV;
-in vec4 v_Color;
-flat in vec2 v_HalfSize;
-flat in vec2 v_Params;
-flat in uint v_ShapeType;
-flat in uint v_CornerMask;
-flat in uint v_ClipIndex;
-
-out vec4 o_Color;
-
-float SelectCornerRadius(vec2 p, float r, uint mask) {
-    uint bit;
-    if (p.x < 0.0) {
-        bit = (p.y < 0.0) ? 1u : 8u;
-    } else {
-        bit = (p.y < 0.0) ? 2u : 4u;
-    }
-    return ((mask & bit) != 0u) ? r : 0.0;
-}
-
-float RoundedBoxSDF(vec2 p, vec2 b, float r) {
-    float rc = clamp(r, 0.0, min(b.x, b.y));
-    vec2 q = abs(p) - b + vec2(rc);
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rc;
-}
-
-void main() {
-    float alpha = 1.0;
-    if (v_ShapeType == 1u) {
-        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
-        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
-        float aa = max(fwidth(d) * 0.5, 0.35);
-        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
-    } else if (v_ShapeType == 2u) {
-        float d = length(v_UV) - v_Params.x;
-        float aa = max(fwidth(d) * 0.5, 0.35);
-        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
-    } else if (v_ShapeType == 3u) {
-        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
-        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
-        float w = max(v_Params.y, 0.5);
-        float aa = max(fwidth(d), 0.7);
-        float outer = clamp(0.5 - d / aa, 0.0, 1.0);
-        float inner = clamp(0.5 - (d + w) / aa, 0.0, 1.0);
-        alpha = outer * (1.0 - inner);
-    } else if (v_ShapeType == 4u) {
-        float r = SelectCornerRadius(v_UV, v_Params.x, v_CornerMask);
-        float d = RoundedBoxSDF(v_UV, v_HalfSize, r);
-        float blur = max(v_Params.y, 1.0);
-        alpha = 1.0 - smoothstep(-blur * 0.25, blur, d);
-        alpha *= alpha;
-    }
-    o_Color = vec4(v_Color.rgb, v_Color.a * alpha);
-}
-)";
-
-static const char* s_MSDFStandaloneFragmentShader = R"(#version 330 core
-uniform sampler2D u_Texture;
-uniform int u_TextMode;
-uniform float u_PxRange;
-
-in vec2 v_Pos;
-in vec2 v_UV;
-in vec4 v_Color;
-flat in vec2 v_HalfSize;
-flat in vec2 v_Params;
-flat in uint v_ShapeType;
-flat in uint v_CornerMask;
-flat in uint v_ClipIndex;
-
-out vec4 o_Color;
-
-float Median(float r, float g, float b) {
-    return max(min(r, g), min(max(r, g), b));
-}
-
-void main() {
-    vec4 s = texture(u_Texture, v_UV);
-    float alpha;
-    if (u_TextMode == 1) {
-        float sd = Median(s.r, s.g, s.b);
-        vec2 unitRange = vec2(u_PxRange) / vec2(textureSize(u_Texture, 0));
-        vec2 screenTexSize = vec2(1.0) / max(fwidth(v_UV), vec2(1e-6));
-        float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-        alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
-    } else {
-        alpha = s.a;
-    }
-    o_Color = vec4(v_Color.rgb, v_Color.a * alpha);
-}
-)";
-
-static const char* s_TexturedStandaloneFragmentShader = R"(#version 330 core
-uniform sampler2D u_Texture;
-
-in vec2 v_Pos;
-in vec2 v_UV;
-in vec4 v_Color;
-flat in vec2 v_HalfSize;
-flat in vec2 v_Params;
-flat in uint v_ShapeType;
-flat in uint v_CornerMask;
-flat in uint v_ClipIndex;
-
-out vec4 o_Color;
-
-void main() {
-    vec4 tex = texture(u_Texture, v_UV);
-    o_Color = vec4(tex.rgb * v_Color.rgb, tex.a * v_Color.a);
-}
-)";
-
 // ------------------------------------------------------------------------------
 // GLSL ES 3.00 Unified Uber-Shader (Android / iOS / WebGL2 / Embedded Linux)
 // ------------------------------------------------------------------------------
@@ -602,6 +485,7 @@ void main() {
 )";
 
 ForgeShaderSource ForgePipelines::GetShaderSource(ForgePipelineType pipeline, ForgeShaderProfile profile) {
+    (void)pipeline;
     ForgeShaderSource src{};
     if (profile == ForgeShaderProfile::GLSL_ES_300) {
         src.vertexSource = s_UnifiedVertexShader_ES300;
@@ -615,21 +499,7 @@ ForgeShaderSource ForgePipelines::GetShaderSource(ForgePipelineType pipeline, Fo
     }
 
     src.vertexSource = s_UnifiedVertexShader;
-    switch (pipeline) {
-        case ForgePipelineType::SDF_Shapes:
-            src.fragmentSource = s_SDFStandaloneFragmentShader;
-            break;
-        case ForgePipelineType::MSDF_Text:
-            src.fragmentSource = s_MSDFStandaloneFragmentShader;
-            break;
-        case ForgePipelineType::Textured_Quad:
-            src.fragmentSource = s_TexturedStandaloneFragmentShader;
-            break;
-        case ForgePipelineType::Unified:
-        default:
-            src.fragmentSource = s_UnifiedFragmentShader;
-            break;
-    }
+    src.fragmentSource = s_UnifiedFragmentShader;
     return src;
 }
 

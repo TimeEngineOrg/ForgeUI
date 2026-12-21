@@ -106,9 +106,7 @@ public:
     ForgeDrawList(ForgeDrawList&& other) noexcept;
     ForgeDrawList& operator=(ForgeDrawList&& other) noexcept;
 
-    // Non-owning arena-backed initialization (legacy callers/tests).
-    void Initialize(ForgeArena* arena, uint32_t maxVertices = 65536, uint32_t maxIndices = 131072, uint32_t maxCommands = 4096);
-    // Owning growable initialization (recommended, safe across arena resets).
+    // Owning growable initialization (safe across arena resets).
     void InitializeOwned(uint32_t initialVertices = 4096, uint32_t initialIndices = 6144, uint32_t initialCommands = 64, uint32_t initialClips = 128);
 
     void Reset();

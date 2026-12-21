@@ -105,9 +105,6 @@ target_include_directories(ForgeUI PUBLIC
 
 if(FORGE_ENABLE_OPENGL OR FORGE_ENABLE_GLES)
     target_compile_definitions(ForgeUI PUBLIC FORGE_HAS_OPENGL=1)
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(ForgeUI PUBLIC ${CMAKE_DL_LIBS})
-    endif()
 else()
     target_compile_definitions(ForgeUI PUBLIC FORGE_HAS_OPENGL=0)
 endif()

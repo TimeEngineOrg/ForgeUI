@@ -71,9 +71,8 @@ FORGE_TEST(DrawList_ClippingStack) {
 }
 
 FORGE_TEST(DrawList_ClipStackOverflowProtection) {
-    forge::ForgeArena arena(1024 * 1024);
     forge::ForgeDrawList drawList;
-    drawList.Initialize(&arena, 1024, 2048, 64);
+    drawList.InitializeOwned(1024, 2048, 64, 128);
 
     for (size_t i = 0; i < 50; ++i) {
         drawList.PushClipRect(forge::ForgeVec4(0.0f, 0.0f, 100.0f, 100.0f));

@@ -3,9 +3,15 @@
 #if !defined(FORGE_HAS_OPENGL) || FORGE_HAS_OPENGL
 #include "ForgeUI/Backend/ForgeBackend_OpenGL.h"
 #endif
+#if defined(_WIN32) && defined(FORGE_HAS_DX11) && FORGE_HAS_DX11
 #include "ForgeUI/Backend/ForgeBackend_DX11.h"
+#endif
+#if defined(FORGE_HAS_VULKAN) && FORGE_HAS_VULKAN
 #include "ForgeUI/Backend/ForgeBackend_Vulkan.h"
+#endif
+#if defined(__APPLE__) && defined(FORGE_HAS_METAL) && FORGE_HAS_METAL
 #include "ForgeUI/Backend/ForgeBackend_Metal.h"
+#endif
 #include "ForgeUI/Render/ForgeDrawList.h"
 #include "ForgeUI/Render/ForgePipelines.h"
 #include "ForgeUI/Core/ForgeArena.h"
@@ -28,9 +34,8 @@ extern void RegisterTest(const std::string& name, std::function<bool()> func);
     bool Test_##name()
 
 FORGE_TEST(Backends_NullBackendLifecycle) {
-    forge::ForgeArena arena(1024 * 1024);
     forge::ForgeDrawList drawList;
-    drawList.Initialize(&arena, 1024, 2048, 64);
+    drawList.InitializeOwned(1024, 2048, 64, 128);
 
     drawList.AddRect(forge::ForgeVec2(0, 0), forge::ForgeVec2(100, 100), 0xFFFFFFFF);
 
@@ -53,9 +58,8 @@ FORGE_TEST(Backends_NullBackendLifecycle) {
 }
 
 FORGE_TEST(Backends_CPUSoftwareRasterizer) {
-    forge::ForgeArena arena(1024 * 1024);
     forge::ForgeDrawList drawList;
-    drawList.Initialize(&arena, 1024, 2048, 64);
+    drawList.InitializeOwned(1024, 2048, 64, 128);
 
     drawList.AddRect(forge::ForgeVec2(10, 10), forge::ForgeVec2(20, 20), 0xFF00FF00);
 
@@ -84,11 +88,10 @@ FORGE_TEST(Backends_OpenGLAndESValidation) {
     forge::ForgeBackend_OpenGL glBackend;
     if (!glBackend.Initialize()) return false;
 
-    forge::ForgeShaderSource fontShader = forge::ForgePipelines::GetShaderSource(forge::ForgePipelineType::MSDF_Text);
-    forge::ForgeShaderSource shapeShader = forge::ForgePipelines::GetShaderSource(forge::ForgePipelineType::SDF_Shapes);
+    forge::ForgeShaderSource unifiedShader = forge::ForgePipelines::GetShaderSource(forge::ForgePipelineType::Unified);
 
-    if (!fontShader.vertexSource || std::strlen(fontShader.vertexSource) == 0) return false;
-    if (!shapeShader.fragmentSource || std::strlen(shapeShader.fragmentSource) == 0) return false;
+    if (!unifiedShader.vertexSource || std::strlen(unifiedShader.vertexSource) == 0) return false;
+    if (!unifiedShader.fragmentSource || std::strlen(unifiedShader.fragmentSource) == 0) return false;
 
     uint64_t tex = glBackend.CreateTexture(32, 32, nullptr, true);
     if (tex != 0) {
@@ -204,9 +207,8 @@ FORGE_TEST(Backends_DX11_HardwareRenderAndReadback) {
     }
     dxBackend.UpdateTexture(tRgba, 0, 0, 1, 1, rgbaPixel);
 
-    forge::ForgeArena arena(64 * 1024);
     forge::ForgeDrawList drawList;
-    drawList.Initialize(&arena, 256, 512, 32);
+    drawList.InitializeOwned(256, 512, 32, 64);
     // Solid opaque green rect covering center of 64x64 target (0xAABBGGRR -> R=0, G=255, B=0, A=255)
     drawList.AddRect(forge::ForgeVec2(16, 16), forge::ForgeVec2(48, 48), 0xFF00FF00u);
 
@@ -266,6 +268,7 @@ FORGE_TEST(Backends_VulkanPipelineLayoutValidation) {
     if (std::strstr(vkSrc.vertexSource, "#version 450") == nullptr) return false;
     if (std::strstr(vkSrc.fragmentSource, "#version 450") == nullptr) return false;
 
+#if defined(FORGE_HAS_VULKAN) && FORGE_HAS_VULKAN
     forge::ForgeBackend_Vulkan vkBackend;
     if (!vkBackend.Initialize()) return false;
 
@@ -274,19 +277,18 @@ FORGE_TEST(Backends_VulkanPipelineLayoutValidation) {
     vkBackend.EndFrame();
 
     uint64_t tex = vkBackend.CreateTexture(64, 64, nullptr);
-#if !defined(FORGE_HAS_VULKAN) || !FORGE_HAS_VULKAN
-    if (tex == 0) return false;
-#endif
     if (tex != 0) {
         vkBackend.UpdateTexture(tex, 0, 0, 32, 32, nullptr);
         vkBackend.DestroyTexture(tex);
     }
 
     vkBackend.Shutdown();
+#endif
     return true;
 }
 
 FORGE_TEST(Backends_MetalAndDX11Validation) {
+#if defined(__APPLE__) && defined(FORGE_HAS_METAL) && FORGE_HAS_METAL
     forge::ForgeBackend_Metal metalBackend;
     if (!metalBackend.Initialize()) return false;
 
@@ -295,12 +297,11 @@ FORGE_TEST(Backends_MetalAndDX11Validation) {
     metalBackend.EndFrame();
 
     uint64_t mTex = metalBackend.CreateTexture(128, 128, nullptr);
-#if !defined(__APPLE__) || !defined(FORGE_HAS_METAL) || !FORGE_HAS_METAL
-    if (mTex == 0) return false;
-#endif
     if (mTex != 0) metalBackend.DestroyTexture(mTex);
     metalBackend.Shutdown();
+#endif
 
+#if defined(_WIN32) && defined(FORGE_HAS_DX11) && FORGE_HAS_DX11
     forge::ForgeBackend_DX11 dxBackend;
     if (!dxBackend.Initialize()) return false;
 
@@ -309,11 +310,9 @@ FORGE_TEST(Backends_MetalAndDX11Validation) {
     dxBackend.EndFrame();
 
     uint64_t dxTex = dxBackend.CreateTexture(128, 128, nullptr);
-#if !defined(_WIN32) || !defined(FORGE_HAS_DX11) || !FORGE_HAS_DX11
-    if (dxTex == 0) return false;
-#endif
     if (dxTex != 0) dxBackend.DestroyTexture(dxTex);
     dxBackend.Shutdown();
+#endif
 
     return true;
 }

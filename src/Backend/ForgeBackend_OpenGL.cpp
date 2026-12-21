@@ -6,8 +6,6 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#elif defined(__linux__) || defined(__ANDROID__)
-#include <dlfcn.h>
 #endif
 
 namespace forge {
@@ -210,47 +208,6 @@ static void* GetGLProc(const char* name) {
         p = (void*)GetProcAddress(hModule, name);
     }
     return p;
-#elif defined(__linux__) || defined(__ANDROID__)
-    // Avoid resolving real GL entry points when no GL/EGL context is current (headless test runners).
-    if (!s_ActiveCustomLoader) {
-        typedef void* (*PFN_GET_CURRENT_CTX)(void);
-        void* egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
-        if (!egl) egl = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
-        bool hasCurrentContext = false;
-        if (egl) {
-            auto eglGetCurrentContext_ = (PFN_GET_CURRENT_CTX)dlsym(egl, "eglGetCurrentContext");
-            if (eglGetCurrentContext_ && eglGetCurrentContext_() != nullptr) hasCurrentContext = true;
-        }
-        if (!hasCurrentContext) {
-            void* gl = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
-            if (!gl) gl = dlopen("libGL.so", RTLD_LAZY | RTLD_LOCAL);
-            if (gl) {
-                auto glXGetCurrentContext_ = (PFN_GET_CURRENT_CTX)dlsym(gl, "glXGetCurrentContext");
-                if (glXGetCurrentContext_ && glXGetCurrentContext_() != nullptr) hasCurrentContext = true;
-            }
-        }
-        if (!hasCurrentContext) return nullptr;
-    }
-
-    static void* s_EGL = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_GLOBAL);
-    if (!s_EGL) s_EGL = dlopen("libEGL.so", RTLD_LAZY | RTLD_GLOBAL);
-    if (s_EGL) {
-        typedef void* (*PFNEGLGETPROCADDRESS)(const char*);
-        static PFNEGLGETPROCADDRESS eglGetProcAddress_ = (PFNEGLGETPROCADDRESS)dlsym(s_EGL, "eglGetProcAddress");
-        if (eglGetProcAddress_) {
-            void* p = eglGetProcAddress_(name);
-            if (p) return p;
-        }
-    }
-    static void* s_GLES = dlopen("libGLESv2.so.2", RTLD_LAZY | RTLD_GLOBAL);
-    if (!s_GLES) s_GLES = dlopen("libGLESv2.so", RTLD_LAZY | RTLD_GLOBAL);
-    if (s_GLES) {
-        void* p = dlsym(s_GLES, name);
-        if (p) return p;
-    }
-    static void* s_GL = dlopen("libGL.so.1", RTLD_LAZY | RTLD_GLOBAL);
-    if (!s_GL) s_GL = dlopen("libGL.so", RTLD_LAZY | RTLD_GLOBAL);
-    return s_GL ? dlsym(s_GL, name) : nullptr;
 #else
     return nullptr;
 #endif
@@ -438,15 +395,11 @@ void ForgeBackend_OpenGL::RestoreGLState() {
 
     if (glBlendEquationSeparate_) {
         glBlendEquationSeparate_(m_StateBackup.blendEquationRgb, m_StateBackup.blendEquationAlpha);
-    } else if (glBlendEquation_) {
-        glBlendEquation_(m_StateBackup.blendEquationRgb);
     }
 
     if (glBlendFuncSeparate_) {
         glBlendFuncSeparate_(m_StateBackup.blendSrcRgb, m_StateBackup.blendDstRgb,
                              m_StateBackup.blendSrcAlpha, m_StateBackup.blendDstAlpha);
-    } else if (glBlendFunc_) {
-        glBlendFunc_(m_StateBackup.blendSrcRgb, m_StateBackup.blendDstRgb);
     }
 
     if (m_StateBackup.enableBlend) { if (glEnable_) glEnable_(GL_BLEND); } else { if (glDisable_) glDisable_(GL_BLEND); }
@@ -747,8 +700,6 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
         const void* indexOffsetPtr = reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd.elemOffset) * sizeof(uint16_t));
         if (glDrawElementsBaseVertex_) {
             glDrawElementsBaseVertex_(GL_TRIANGLES, static_cast<GLsizei>(cmd.elemCount), GL_UNSIGNED_SHORT, indexOffsetPtr, static_cast<GLint>(cmd.baseVertex));
-        } else {
-            glDrawElements_(GL_TRIANGLES, static_cast<GLsizei>(cmd.elemCount), GL_UNSIGNED_SHORT, indexOffsetPtr);
         }
         m_Stats.drawCallCount++;
     }

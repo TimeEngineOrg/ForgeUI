@@ -160,36 +160,6 @@ size_t ForgeDrawList::GetAllocatedBytes() const noexcept {
          + static_cast<size_t>(m_MaxClips) * sizeof(ForgeVec4);
 }
 
-void ForgeDrawList::Initialize(ForgeArena* arena, uint32_t maxVertices, uint32_t maxIndices, uint32_t maxCommands) {
-    FreeOwned();
-    m_Arena = arena;
-    m_OwnsMemory = false;
-    m_MaxVertices = maxVertices;
-    m_MaxIndices = maxIndices;
-    m_MaxCommands = maxCommands;
-    m_MaxClips = 256;
-
-    if (m_Arena) {
-        m_Vertices = static_cast<ForgeDrawVertex*>(m_Arena->Allocate(sizeof(ForgeDrawVertex) * m_MaxVertices, 16));
-        m_Indices = static_cast<uint16_t*>(m_Arena->Allocate(sizeof(uint16_t) * m_MaxIndices, 16));
-        m_Commands = static_cast<ForgeDrawCmd*>(m_Arena->Allocate(sizeof(ForgeDrawCmd) * m_MaxCommands, 16));
-        m_ClipRects = static_cast<ForgeVec4*>(m_Arena->Allocate(sizeof(ForgeVec4) * m_MaxClips, 16));
-    }
-
-    if (!m_Vertices || !m_Indices || !m_Commands || !m_ClipRects) {
-        m_MaxVertices = 0;
-        m_MaxIndices = 0;
-        m_MaxCommands = 0;
-        m_MaxClips = 0;
-        m_Vertices = nullptr;
-        m_Indices = nullptr;
-        m_Commands = nullptr;
-        m_ClipRects = nullptr;
-    }
-
-    Reset();
-}
-
 void ForgeDrawList::InitializeOwned(uint32_t initialVertices, uint32_t initialIndices, uint32_t initialCommands, uint32_t initialClips) {
     FreeOwned();
     m_Arena = nullptr;
