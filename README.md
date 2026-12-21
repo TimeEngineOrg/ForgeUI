@@ -1,6 +1,6 @@
 # ForgeUI
 
-> **Fast Orchestrated Responsive Graphic-layout Engine**  
+> **Flex-Oriented Real-time Graphical Engine for User Interfaces**  
 > A lightweight, data-oriented, immediate-mode C++20 GUI library engineered for real-time creative tools, workstation applications, simulation software, and game engines.
 
 [![CI](https://github.com/TimeEngineOrg/ForgeUI/actions/workflows/ci.yml/badge.svg)](https://github.com/TimeEngineOrg/ForgeUI/actions)
