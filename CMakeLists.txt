@@ -32,6 +32,7 @@ option(FORGE_ENABLE_GLES "Use OpenGL ES 3.0 shader profile by default" OFF)
 option(FORGE_ENABLE_DX11 "Build DirectX 11 backend (Windows)" ${FORGE_DEFAULT_DX11})
 option(FORGE_ENABLE_METAL "Build Metal backend (macOS)" ${FORGE_DEFAULT_METAL})
 option(FORGE_ENABLE_VULKAN "Build Vulkan backend (requires Vulkan SDK)" OFF)
+option(FORGE_ENABLE_MULTI_VIEWPORT "Enable opt-in multi-viewport OS window interface" OFF)
 
 if(APPLE)
     if(FORGE_ENABLE_OPENGL OR FORGE_ENABLE_GLES)
@@ -77,6 +78,7 @@ set(FORGE_SOURCES
     src/Font/ForgeFont_MSDF.cpp
     src/Font/ForgeDefaultFontData.cpp
     src/Widgets/ForgeWidgets.cpp
+    src/Widgets/ForgeEditorWidgets.cpp
     src/Backend/ForgeBackend_CPU.cpp
 )
 
@@ -134,6 +136,12 @@ if(FORGE_ENABLE_VULKAN)
     target_link_libraries(ForgeUI PUBLIC Vulkan::Vulkan)
 else()
     target_compile_definitions(ForgeUI PUBLIC FORGE_HAS_VULKAN=0)
+endif()
+
+if(FORGE_ENABLE_MULTI_VIEWPORT)
+    target_compile_definitions(ForgeUI PUBLIC FORGE_HAS_MULTI_VIEWPORT=1)
+else()
+    target_compile_definitions(ForgeUI PUBLIC FORGE_HAS_MULTI_VIEWPORT=0)
 endif()
 
 message(STATUS "ForgeUI Backends -> OpenGL: ${FORGE_ENABLE_OPENGL}, GLES: ${FORGE_ENABLE_GLES}, DX11: ${FORGE_ENABLE_DX11}, Metal: ${FORGE_ENABLE_METAL}, Vulkan: ${FORGE_ENABLE_VULKAN}")

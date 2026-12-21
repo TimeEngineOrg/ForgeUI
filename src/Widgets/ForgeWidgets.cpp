@@ -92,6 +92,82 @@ void PopLabelPlacement() noexcept {
     }
 }
 
+void BeginDisabled(bool disabled, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (c) c->BeginDisabled(disabled);
+}
+
+void EndDisabled(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (c) c->EndDisabled();
+}
+
+bool IsDisabled(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->IsDisabled() : false;
+}
+
+void PushFont(ForgeFontHandle font, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (c) c->PushFont(font);
+}
+
+void PopFont(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (c) c->PopFont();
+}
+
+ForgeFontHandle GetCurrentFont(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->GetCurrentFont() : FORGE_DEFAULT_FONT;
+}
+
+void SetMouseCursor(ForgeMouseCursor cursor, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (c) c->SetMouseCursor(cursor);
+}
+
+ForgeMouseCursor GetMouseCursor(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->GetMouseCursor() : ForgeMouseCursor::Arrow;
+}
+
+bool IsItemHovered(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->GetLastItem().hovered : false;
+}
+
+bool IsItemActive(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->GetLastItem().active : false;
+}
+
+bool IsItemFocused(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->GetLastItem().focused : false;
+}
+
+bool IsItemClicked(int32_t button, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c || button < 0 || button >= 3) return false;
+    return c->GetLastItem().clicked[button];
+}
+
+bool IsItemDeactivatedAfterEdit(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->GetLastItem().deactivatedAfterEdit : false;
+}
+
+ForgeRect GetItemRect(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    return c ? c->GetLastItem().bounds : ForgeRect{};
+}
+
+void SetKeyboardFocusHere(int32_t offset, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (c) c->SetKeyboardFocusHere(offset);
+}
+
 static void ComputeLabeledBoxLayout(const ForgeVec2& slotPos, float totalW, float boxH,
                                     const ForgeVec2& labelSize, bool hasLabel,
                                     ForgeLabelPlacement placement,
@@ -154,6 +230,47 @@ static ForgeVec2 AllocateWidgetSlot(float elementWidth, float elementHeight) {
         return pos;
     }
     return ForgeVec2(0.0f, 0.0f);
+}
+
+ForgeVec2 AllocateSlot(float width, float height, ForgeContext*) noexcept {
+    return AllocateWidgetSlot(width, height);
+}
+
+float GetContentWidth(ForgeContext*) noexcept {
+    ContainerLayoutState* cont = CurrentContainer();
+    return cont ? cont->contentW : 240.0f;
+}
+
+void PushContainerLayout(float startX, float startY, float contentW, float gap, bool isRow) noexcept {
+    if (g_ContainerStackDepth < FORGE_MAX_CONTAINER_DEPTH) {
+        auto& state = g_ContainerStack[g_ContainerStackDepth++];
+        state.startX = startX;
+        state.startY = startY;
+        state.curX = startX;
+        state.curY = startY;
+        state.contentW = contentW;
+        state.gap = gap;
+        state.isRow = isRow;
+    }
+}
+
+void PopContainerLayout() noexcept {
+    if (g_ContainerStackDepth > 0) {
+        g_ContainerStackDepth--;
+    }
+}
+
+ForgeVec2 GetLayoutCursor() noexcept {
+    ContainerLayoutState* cont = CurrentContainer();
+    return cont ? ForgeVec2(cont->curX, cont->curY) : ForgeVec2(0.0f, 0.0f);
+}
+
+void SetLayoutCursor(const ForgeVec2& pos) noexcept {
+    ContainerLayoutState* cont = CurrentContainer();
+    if (cont) {
+        cont->curX = pos.x;
+        cont->curY = pos.y;
+    }
 }
 
 bool BeginPanel(std::string_view title, const ForgeDimension& width, const ForgeDimension& height, const ForgePanelStyle& style, ForgeContext* ctx) {
@@ -301,24 +418,35 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
     }
 
     ForgeID id = c->GetID(label);
-    bool hovered = !clippedOut && IsHovered(bounds, input.mousePos);
+    const bool disabled = c->IsDisabled();
+    bool hovered = !clippedOut && !disabled && IsHovered(bounds, input.mousePos);
     bool clicked = false;
+    bool rightClicked = false;
+    bool midClicked = false;
 
-    if (hovered) {
-        input.hotId = id;
-        if (input.mousePressed[0]) {
-            input.activeId = id;
-        }
-    }
-
-    if (input.activeId == id) {
-        if (input.mouseReleased[0]) {
-            if (hovered) {
-                clicked = true;
+    if (!disabled) {
+        c->ConsumeKeyboardFocusRequest(id);
+        if (hovered) {
+            input.hotId = id;
+            if (input.mousePressed[0]) {
+                input.activeId = id;
             }
-            input.activeId = FORGE_INVALID_ID;
+            rightClicked = input.mousePressed[1];
+            midClicked = input.mousePressed[2];
+        }
+
+        if (input.activeId == id) {
+            if (input.mouseReleased[0]) {
+                if (hovered) {
+                    clicked = true;
+                }
+                input.activeId = FORGE_INVALID_ID;
+            }
         }
     }
+
+    c->RecordLastItem(id, bounds, hovered, input.activeId == id, input.focusedId == id,
+                      false, clicked, rightClicked, midClicked);
 
     if (clippedOut) {
         return clicked;
@@ -334,23 +462,29 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
     }
 
     ForgeColor bg = style.normalBg;
-    if (input.activeId == id) {
-        bg = style.activeBg;
-    } else if (hovered) {
-        bg = style.hoveredBg;
+    if (!disabled) {
+        if (input.activeId == id) {
+            bg = style.activeBg;
+        } else if (hovered) {
+            bg = style.hoveredBg;
+        }
     }
+    const float alphaScale = disabled ? 0.45f : 1.0f;
+    bg = ScaleAlpha(bg, alphaScale);
 
     ForgeColor bgBot = ScaleAlpha(bg, 0.58f);
     drawList.AddRoundedRectGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, bg.ToRGBA8(), bgBot.ToRGBA8());
     if (style.borderWidth > 0.0f) {
-        ForgeColor rimBot = ScaleAlpha(style.borderColor, 0.42f);
+        ForgeColor rimTop = ScaleAlpha(style.borderColor, alphaScale);
+        ForgeColor rimBot = ScaleAlpha(rimTop, 0.42f);
         drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, style.borderWidth,
-                                   style.borderColor.ToRGBA8(), rimBot.ToRGBA8());
+                                   rimTop.ToRGBA8(), rimBot.ToRGBA8());
     }
 
     float textX = bounds.x + (bounds.w - textSize.x) * 0.5f;
     float textY = CapCenterY(font, bounds.y, bounds.h, style.fontSize);
-    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(textX, textY), style.fontSize, style.textColor.ToRGBA8());
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(textX, textY), style.fontSize,
+                              ScaleAlpha(style.textColor, alphaScale).ToRGBA8());
 
     return clicked;
 }
@@ -373,8 +507,115 @@ void Label(std::string_view text, float fontSize, const ForgeColor& color, Forge
     ForgeVec2 pos = AllocateWidgetSlot(textSize.x, textSize.y);
     ForgeRect bounds(pos.x, pos.y, textSize.x, textSize.y);
     if (!IsClippedOut(drawList, bounds)) {
-        font.AppendTextToDrawList(&drawList, text.data(), pos, fontSize, color.ToRGBA8());
+        const ForgeColor finalColor = c->IsDisabled() ? ScaleAlpha(color, 0.45f) : color;
+        font.AppendTextToDrawList(&drawList, text.data(), pos, fontSize, finalColor.ToRGBA8());
     }
+    c->RecordLastItem(c->GetID(text), bounds, IsHovered(bounds, c->GetInput().mousePos), false, false);
+}
+
+void TextWrapped(std::string_view text, float maxWidth, float fontSize, const ForgeColor& color, ForgeContext* ctx) {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c || text.empty()) return;
+
+    ForgeDrawList& drawList = c->GetDrawList();
+    ForgeFont_MSDF& font = c->GetFont();
+    ContainerLayoutState* cont = CurrentContainer();
+
+    float wrapW = maxWidth;
+    if (wrapW <= 0.0f) {
+        wrapW = cont ? cont->contentW : 240.0f;
+    }
+
+    const float baseLineH = font.MeasureText("Ay", fontSize).y;
+    const float lineHeight = (baseLineH > 0.0f) ? (baseLineH * 1.15f) : (fontSize * 1.25f);
+    const uint32_t colRGBA = (c->IsDisabled() ? ScaleAlpha(color, 0.45f) : color).ToRGBA8();
+
+    char lineBuf[512];
+    size_t lineLen = 0;
+    size_t posIdx = 0;
+    float totalH = 0.0f;
+    float startX = cont ? cont->curX : 0.0f;
+    float startY = cont ? cont->curY : 0.0f;
+    bool emittedAny = false;
+
+    auto flushLine = [&]() {
+        lineBuf[lineLen] = '\0';
+        ForgeVec2 pos = AllocateWidgetSlot(wrapW, lineHeight);
+        if (!emittedAny) {
+            startX = pos.x;
+            startY = pos.y;
+            emittedAny = true;
+        }
+        ForgeRect lineBounds(pos.x, pos.y, wrapW, lineHeight);
+        if (lineLen > 0 && !IsClippedOut(drawList, lineBounds)) {
+            font.AppendTextToDrawList(&drawList, lineBuf, pos, fontSize, colRGBA);
+        }
+        totalH += lineHeight + (cont ? cont->gap : 0.0f);
+        lineLen = 0;
+    };
+
+    while (posIdx < text.size()) {
+        if (text[posIdx] == '\n') {
+            flushLine();
+            posIdx++;
+            continue;
+        }
+
+        size_t wordStart = posIdx;
+        while (posIdx < text.size() && text[posIdx] != ' ' && text[posIdx] != '\n') {
+            posIdx++;
+        }
+        const size_t wordLen = posIdx - wordStart;
+        const bool hasTrailingSpace = (posIdx < text.size() && text[posIdx] == ' ');
+
+        if (wordLen > 0) {
+            const size_t needSpace = (lineLen > 0) ? 1 : 0;
+            const size_t copyLen = std::min(wordLen, sizeof(lineBuf) - 1);
+            if (lineLen + needSpace + copyLen < sizeof(lineBuf)) {
+                char probeBuf[512];
+                size_t probeLen = lineLen;
+                if (probeLen > 0) {
+                    std::memcpy(probeBuf, lineBuf, lineLen);
+                }
+                if (needSpace) {
+                    probeBuf[probeLen++] = ' ';
+                }
+                std::memcpy(probeBuf + probeLen, text.data() + wordStart, copyLen);
+                probeLen += copyLen;
+                probeBuf[probeLen] = '\0';
+
+                ForgeVec2 measured = font.MeasureText(probeBuf, fontSize);
+                if (lineLen > 0 && measured.x > wrapW) {
+                    flushLine();
+                    std::memcpy(lineBuf, text.data() + wordStart, copyLen);
+                    lineLen = copyLen;
+                } else {
+                    std::memcpy(lineBuf, probeBuf, probeLen);
+                    lineLen = probeLen;
+                }
+            } else if (lineLen > 0) {
+                flushLine();
+                std::memcpy(lineBuf, text.data() + wordStart, copyLen);
+                lineLen = copyLen;
+            }
+        }
+
+        if (hasTrailingSpace) {
+            posIdx++;
+        }
+    }
+
+    if (lineLen > 0 || !emittedAny) {
+        flushLine();
+    }
+
+    const float contentH = (totalH > 0.0f && cont) ? (totalH - cont->gap) : totalH;
+    ForgeElementConfig config{};
+    config.layout.width = ForgeDimension::Px(wrapW);
+    config.layout.height = ForgeDimension::Px(contentH);
+    c->Element(text, config);
+    ForgeRect bounds(startX, startY, wrapW, contentH);
+    c->RecordLastItem(c->GetID(text), bounds, IsHovered(bounds, c->GetInput().mousePos), false, false);
 }
 
 bool SliderFloat(std::string_view label, float* value, float min, float max, const ForgeDimension& width, const ForgeSliderStyle& style, ForgeContext* ctx) {
@@ -384,7 +625,8 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
     ForgeID id = c->GetID(label);
     ForgeInputState& input = c->GetInput();
     ForgeDrawList& drawList = c->GetDrawList();
-    ForgeFont_MSDF& font = c->GetFont();
+    ForgeFont_MSDF& font = c->GetActiveFont();
+    const bool disabled = c->IsDisabled();
 
     ContainerLayoutState* cont = CurrentContainer();
     float fallbackW = cont ? cont->contentW : 200.0f;
@@ -400,41 +642,52 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
     ForgeVec2 pos = AllocateWidgetSlot(w, h);
     ForgeRect bounds(pos.x, pos.y, w, h);
 
-    bool hovered = IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
     bool changed = false;
+    bool deactivatedAfterEdit = false;
 
-    if (input.mousePressed[0] && hovered) {
-        input.activeId = id;
-    }
+    if (!disabled) {
+        c->ConsumeKeyboardFocusRequest(id);
+        if (input.mousePressed[0] && hovered) {
+            input.activeId = id;
+        }
 
-    if (input.activeId == id) {
-        if (input.mouseDown[0]) {
-            float norm = (bounds.w > 0.0f) ? ((input.mousePos.x - bounds.x) / bounds.w) : 0.0f;
-            norm = std::clamp(norm, 0.0f, 1.0f);
-            float newVal = min + norm * (max - min);
-            if (newVal != *value) {
-                *value = newVal;
-                changed = true;
+        if (input.activeId == id) {
+            if (input.mouseDown[0]) {
+                float norm = (bounds.w > 0.0f) ? ((input.mousePos.x - bounds.x) / bounds.w) : 0.0f;
+                norm = std::clamp(norm, 0.0f, 1.0f);
+                float newVal = min + norm * (max - min);
+                if (newVal != *value) {
+                    *value = newVal;
+                    changed = true;
+                }
+            } else {
+                input.activeId = FORGE_INVALID_ID;
+                deactivatedAfterEdit = true;
             }
-        } else {
-            input.activeId = FORGE_INVALID_ID;
         }
     }
+
+    c->RecordLastItem(id, bounds, hovered, input.activeId == id, input.focusedId == id,
+                      deactivatedAfterEdit, hovered && input.mousePressed[0],
+                      hovered && input.mousePressed[1], hovered && input.mousePressed[2]);
 
     if (IsClippedOut(drawList, bounds)) {
         return changed;
     }
 
+    const float alphaScale = disabled ? 0.45f : 1.0f;
     float range = max - min;
     float normVal = (range != 0.0f) ? ((*value - min) / range) : 0.0f;
     normVal = std::clamp(normVal, 0.0f, 1.0f);
 
-    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius, style.trackBg.ToRGBA8());
+    drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), style.cornerRadius,
+                            ScaleAlpha(style.trackBg, alphaScale).ToRGBA8());
 
     float fillW = normVal * bounds.w;
     if (fillW > 2.0f) {
         ForgeVec2 fillMax(bounds.x + fillW, bounds.y + bounds.h);
-        ForgeColor fillTop = (hovered || input.activeId == id) ? ScaleAlpha(style.fillBg, 1.25f) : style.fillBg;
+        ForgeColor fillTop = (hovered || input.activeId == id) ? ScaleAlpha(style.fillBg, 1.25f * alphaScale) : ScaleAlpha(style.fillBg, alphaScale);
         ForgeColor fillBot = ScaleAlpha(fillTop, 0.72f);
         drawList.AddRoundedRectGradient(bounds.Position(), fillMax, style.cornerRadius, fillTop.ToRGBA8(), fillBot.ToRGBA8());
     }
@@ -446,7 +699,7 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
     float thumbX = std::clamp(bounds.x + fillW - style.thumbWidth * 0.5f, bounds.x + 3.0f, bounds.x + bounds.w - style.thumbWidth - 3.0f);
     ForgeVec2 thumbMin(thumbX, bounds.y + 4.0f);
     ForgeVec2 thumbMax(thumbX + style.thumbWidth, bounds.y + bounds.h - 4.0f);
-    ForgeColor thumbCol = (input.activeId == id || hovered) ? style.thumbHoverBg : style.thumbBg;
+    ForgeColor thumbCol = ScaleAlpha((input.activeId == id || hovered) ? style.thumbHoverBg : style.thumbBg, alphaScale);
     drawList.AddRoundedRect(thumbMin, thumbMax, style.thumbWidth * 0.5f, thumbCol.ToRGBA8());
 
     // Ergonomic split layout: label left-aligned, tabular numeric value right-aligned.
@@ -454,8 +707,10 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
     snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
     ForgeVec2 valSize = font.MeasureText(valBuf, style.fontSize);
     float textY = CapCenterY(font, bounds.y, bounds.h, style.fontSize);
-    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(bounds.x + 10.0f, textY), style.fontSize, style.textColor.ToRGBA8());
-    font.AppendTextToDrawList(&drawList, valBuf, ForgeVec2(bounds.x + bounds.w - valSize.x - 10.0f, textY), style.fontSize, HexRGBA(0xFFFFFFFF));
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(bounds.x + 10.0f, textY), style.fontSize,
+                              ScaleAlpha(style.textColor, alphaScale).ToRGBA8());
+    font.AppendTextToDrawList(&drawList, valBuf, ForgeVec2(bounds.x + bounds.w - valSize.x - 10.0f, textY), style.fontSize,
+                              ScaleAlpha(ForgeColor(1.0f, 1.0f, 1.0f, 1.0f), alphaScale).ToRGBA8());
 
     return changed;
 }
@@ -474,9 +729,11 @@ bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& sty
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c || !value) return false;
 
+    ForgeID id = c->GetID(label);
     ForgeInputState& input = c->GetInput();
     ForgeDrawList& drawList = c->GetDrawList();
-    ForgeFont_MSDF& font = c->GetFont();
+    ForgeFont_MSDF& font = c->GetActiveFont();
+    const bool disabled = c->IsDisabled();
 
     ForgeVec2 textSize = font.MeasureText(label.data(), style.fontSize);
     float totalW = style.boxSize + 8.0f + textSize.x;
@@ -486,37 +743,45 @@ bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& sty
     config.layout.width = ForgeDimension::Px(totalW);
     config.layout.height = ForgeDimension::Px(totalH);
 
-    c->Element(label, config);
+    c->Element(id, config);
 
     ForgeVec2 pos = AllocateWidgetSlot(totalW, totalH);
     ForgeRect bounds(pos.x, pos.y, totalW, totalH);
-    bool hovered = IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
     bool changed = false;
 
-    if (hovered && input.mousePressed[0]) {
-        *value = !(*value);
-        changed = true;
+    if (!disabled) {
+        c->ConsumeKeyboardFocusRequest(id);
+        if (hovered && input.mousePressed[0]) {
+            *value = !(*value);
+            changed = true;
+        }
     }
+
+    c->RecordLastItem(id, bounds, hovered, input.activeId == id, input.focusedId == id,
+                      changed, changed, hovered && input.mousePressed[1], hovered && input.mousePressed[2]);
 
     if (IsClippedOut(drawList, bounds)) {
         return changed;
     }
 
+    const float alphaScale = disabled ? 0.45f : 1.0f;
     ForgeVec2 boxMin(bounds.x, bounds.y + (totalH - style.boxSize) * 0.5f);
     ForgeVec2 boxMax(boxMin.x + style.boxSize, boxMin.y + style.boxSize);
 
-    uint32_t boxFill = *value ? style.checkColor.ToRGBA8() : style.boxBg.ToRGBA8();
-    uint32_t borderTop = *value ? HexRGBA(0xFFFFFF40) : (hovered ? HexRGBA(0xFFFFFF55) : style.borderColor.ToRGBA8());
+    uint32_t boxFill = ScaleAlpha(*value ? style.checkColor : style.boxBg, alphaScale).ToRGBA8();
+    uint32_t borderTop = *value ? HexRGBA(0xFFFFFF40) : (hovered ? HexRGBA(0xFFFFFF55) : ScaleAlpha(style.borderColor, alphaScale).ToRGBA8());
     uint32_t borderBot = *value ? HexRGBA(0xFFFFFF18) : HexRGBA(0xFFFFFF12);
     drawList.AddRoundedRect(boxMin, boxMax, style.cornerRadius, boxFill);
     drawList.AddBorderGradient(boxMin, boxMax, style.cornerRadius, style.borderWidth, borderTop, borderBot);
 
     if (*value) {
-        DrawCheckmark(drawList, boxMin, style.boxSize, 1.95f, HexRGBA(0x14100DFF));
+        DrawCheckmark(drawList, boxMin, style.boxSize, 1.95f, ScaleAlpha(ForgeColor::FromHex(0x14100DFF), alphaScale).ToRGBA8());
     }
 
     float textY = CapCenterY(font, bounds.y, totalH, style.fontSize);
-    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(boxMax.x + 10.0f, textY), style.fontSize, style.textColor.ToRGBA8());
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(boxMax.x + 10.0f, textY), style.fontSize,
+                              ScaleAlpha(style.textColor, alphaScale).ToRGBA8());
 
     return changed;
 }
@@ -554,14 +819,23 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
     float computedH = totalH;
     ComputeLabeledBoxLayout(pos, totalW, h, labelSize, hasLabel, placement, bounds, labelPos, drawLabel, computedH);
     ForgeRect fullBounds(pos.x, pos.y, totalW, computedH);
-    bool hovered = IsHovered(bounds, input.mousePos);
+    const bool disabled = c->IsDisabled();
+    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool wasFocused = (input.focusedId == id);
+    bool deactivatedAfterEdit = false;
 
-    if (hovered && input.mousePressed[0]) {
-        input.focusedId = id;
+    if (!disabled) {
+        c->ConsumeKeyboardFocusRequest(id);
+        if (hovered && input.mousePressed[0]) {
+            input.focusedId = id;
+        }
+        if (hovered) {
+            c->SetMouseCursor(ForgeMouseCursor::IBeam);
+        }
     }
 
     bool modified = false;
-    if (input.focusedId == id) {
+    if (!disabled && input.focusedId == id) {
         size_t len = std::strlen(buffer);
         if (input.keyBackspace && len > 0) {
             buffer[len - 1] = '\0';
@@ -575,7 +849,18 @@ bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, cons
             buffer[len + input.textInputLength] = '\0';
             modified = true;
         }
+
+        if (input.keyEnter || (input.mousePressed[0] && !hovered)) {
+            input.focusedId = FORGE_INVALID_ID;
+            deactivatedAfterEdit = true;
+        }
+    } else if (wasFocused && input.focusedId != id) {
+        deactivatedAfterEdit = true;
     }
+
+    c->RecordLastItem(id, fullBounds, hovered, input.focusedId == id, input.focusedId == id,
+                      deactivatedAfterEdit, hovered && input.mousePressed[0],
+                      hovered && input.mousePressed[1], hovered && input.mousePressed[2]);
 
     if (IsClippedOut(drawList, fullBounds)) {
         return modified;
@@ -917,25 +1202,44 @@ bool CollapsingHeader(std::string_view label, bool* isExpanded, ForgeContext* ct
 
     ForgeVec2 pos = AllocateWidgetSlot(w, 30.0f);
     ForgeRect bounds(pos.x, pos.y, w, 30.0f);
-    bool hover = IsHovered(bounds, input.mousePos);
+    bool hover = !c->IsDisabled() && IsHovered(bounds, input.mousePos);
+    bool clicked = false;
 
-    if (hover && input.mousePressed[0]) {
-        *isExpanded = !(*isExpanded);
+    if (!c->IsDisabled()) {
+        c->ConsumeKeyboardFocusRequest(c->GetID(label));
+        if (hover && input.mousePressed[0]) {
+            *isExpanded = !(*isExpanded);
+            clicked = true;
+        }
     }
+
+    c->RecordLastItem(c->GetID(label), bounds, hover, false, input.focusedId == c->GetID(label),
+                      false, clicked, hover && input.mousePressed[1], hover && input.mousePressed[2]);
 
     if (IsClippedOut(drawList, bounds)) {
         return *isExpanded;
     }
 
+    const float alphaScale = c->IsDisabled() ? 0.45f : 1.0f;
     uint32_t bg = hover ? HexRGBA(0xFFFFFF17) : HexRGBA(0xFFFFFF0D);
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, bg);
     drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), 6.0f, 1.0f, HexRGBA(0xFFFFFF1E), HexRGBA(0xFFFFFF0A));
 
-    DrawChevron(drawList, ForgeVec2(bounds.x + 14.0f, bounds.y + bounds.h * 0.5f), 7.0f, *isExpanded ? 1 : 0, HexRGBA(0xAEB6C4FF));
+    DrawChevron(drawList, ForgeVec2(bounds.x + 14.0f, bounds.y + bounds.h * 0.5f), 7.0f, *isExpanded ? 1 : 0,
+                ScaleAlpha(ForgeColor::FromHex(0xAEB6C4FF), alphaScale).ToRGBA8());
 
-    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(bounds.x + 28.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f, HexRGBA(0xF0F3F8FF));
+    font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(bounds.x + 28.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f,
+                              ScaleAlpha(ForgeColor::FromHex(0xF0F3F8FF), alphaScale).ToRGBA8());
 
     return *isExpanded;
+}
+
+bool CollapsingHeader(std::string_view label, bool defaultOpen, ForgeContext* ctx) {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return false;
+    bool* state = c->GetBoolState(c->GetID(label), defaultOpen);
+    if (!state) return defaultOpen;
+    return CollapsingHeader(label, state, c);
 }
 
 bool ModalDialog(std::string_view title, bool* isOpen, const ForgeDimension& width, const ForgeDimension& height, ForgeContext* ctx) {

@@ -85,6 +85,32 @@ public:
     uint32_t GetFrameAllocCount() const noexcept { return m_frameAllocCount; }
     void ResetFrameAllocCount() noexcept { m_frameAllocCount = 0; }
 
+    void BeginDisabled(bool disabled = true) noexcept;
+    void EndDisabled() noexcept;
+    bool IsDisabled() const noexcept;
+
+    void PushFont(ForgeFontHandle font) noexcept;
+    void PopFont() noexcept;
+    ForgeFontHandle GetCurrentFont() const noexcept;
+    ForgeFontHandle RegisterFont(ForgeFont_MSDF* font) noexcept;
+    ForgeFont_MSDF* GetFontByHandle(ForgeFontHandle handle) noexcept;
+    ForgeFont_MSDF& GetActiveFont() noexcept;
+    const ForgeFont_MSDF& GetActiveFont() const noexcept;
+
+    void SetMouseCursor(ForgeMouseCursor cursor) noexcept { m_mouseCursor = cursor; }
+    ForgeMouseCursor GetMouseCursor() const noexcept { return m_mouseCursor; }
+
+    void RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hovered, bool active, bool focused,
+                        bool deactivatedAfterEdit = false, bool clickedL = false,
+                        bool clickedR = false, bool clickedM = false) noexcept;
+    const ForgeLastItemState& GetLastItem() const noexcept { return m_lastItem; }
+
+    void SetKeyboardFocusHere(int32_t offset = 0) noexcept { m_focusNextOffset = offset; }
+    bool ConsumeKeyboardFocusRequest(ForgeID id) noexcept;
+
+    bool* GetBoolState(ForgeID id, bool defaultValue = false) noexcept;
+    int32_t* GetIntState(ForgeID id, int32_t defaultValue = 0) noexcept;
+
     size_t GetAllocatedMemoryBytes() const noexcept {
         return m_storage.AllocatedBytes() +
                m_frameArena.Capacity() +
@@ -95,6 +121,18 @@ public:
 private:
     static void OnGrowthCallback(void* userData) noexcept;
 
+    struct StateEntry {
+        ForgeID id = FORGE_INVALID_ID;
+        int32_t intValue = 0;
+        bool boolValue = false;
+        bool isBool = false;
+    };
+
+    static constexpr size_t FORGE_STATE_TABLE_SIZE = 512;
+    static constexpr size_t FORGE_MAX_REGISTERED_FONTS = 16;
+
+    StateEntry* FindOrCreateStateEntry(ForgeID id, int32_t defaultValue, bool isBool) noexcept;
+
     ForgeStorage m_storage;
     ForgeArena m_frameArena;
     ForgeArena m_persistentArena;
@@ -102,6 +140,20 @@ private:
     ForgeInputState m_input;
     ForgeDrawList m_drawList;
     ForgeFont_MSDF m_font;
+    ForgeFont_MSDF* m_registeredFonts[FORGE_MAX_REGISTERED_FONTS] = {nullptr};
+    size_t m_registeredFontCount = 1; // slot 0 is always m_font
+
+    bool m_disabledStack[FORGE_MAX_STACK_DEPTH] = {false};
+    size_t m_disabledDepth = 0;
+
+    ForgeFontHandle m_fontStack[FORGE_MAX_STACK_DEPTH] = {FORGE_DEFAULT_FONT};
+    size_t m_fontDepth = 0;
+
+    ForgeMouseCursor m_mouseCursor = ForgeMouseCursor::Arrow;
+    ForgeLastItemState m_lastItem{};
+    int32_t m_focusNextOffset = -1;
+
+    StateEntry m_stateTable[FORGE_STATE_TABLE_SIZE]{};
 
     uint64_t m_frameIndex = 0;
     float m_rootWidth = 0.0f;

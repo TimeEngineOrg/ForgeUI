@@ -38,7 +38,8 @@ ForgeUI bridges the ergonomic simplicity of **Immediate-Mode APIs** with the cac
 * **Dual-Tier Font Architecture:** Ships zero-dependency with an embedded **Inter Regular (SIL OFL-1.1)** `256×256` RGB MSDF atlas (sharp at every DPI), plus an opt-in header-only `ForgeFont_STB.h` runtime TTF/OTF loader.
 * **Configurable Label Placement:** User-defined `ForgeLabelPlacement` (`Right`, `Above`, `Left`, `None`) per widget or via `Push/PopLabelPlacement`.
 * **Work-Stealing Multithreading:** Lock-free `ForgeJobSystem` with `ParallelFor` and parallel prefix sums for high-throughput vertex and index batching.
-* **Modular Multi-Backend Architecture:** Native single-draw-call unified uber-shader backends for **DirectX 11**, **Metal**, **OpenGL 3.3+**, **OpenGL ES 3.0**, and **Vulkan** (plus headless **CPU** and **Null** backends).
+* **Complete Editor Widget Suite (`ForgeEditorWidgets.h`):** Disabled stack, `IsItem*` queries, focus control, OS cursor requests, `TextWrapped`, font stack, popups/context menus/tooltips, `RadioButton`, `InvisibleButton`, `ImageButton`, `Selectable`, `ColorButton`, `DragFloat*`/`DragInt`, `InputInt`, `InputTextWithHint`, `InputTextMultiline`, `BeginCombo`/`EndCombo`, `BeginTabBar`/`BeginTabItem`, menus, trees, tables, drag-and-drop, docking, and INI layout persistence — all zero-heap in steady state.
+* **Modular Multi-Backend Architecture:** Native single-draw-call unified uber-shader backends for **DirectX 11**, **Metal**, **OpenGL 3.3+**, **OpenGL ES 3.0**, and **Vulkan** (plus headless **CPU** and **Null** backends), plus opt-in `FORGE_ENABLE_MULTI_VIEWPORT` host contract.
 
 ---
 
@@ -145,10 +146,20 @@ while (!glfwWindowShouldClose(window)) {
 
 | Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.076 ms** / 0.680 ms / **65.9 KiB** | 6 DC / 0.103 ms / **0.271 ms** / 67.3 KiB |
-| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **2 DC** / **0.561 ms** / **0.877 ms** / **2,734.4 KiB** | 7 DC / 3.823 ms / 3.750 ms / 10,742.2 KiB |
-| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.548 ms** / **0.092 ms** / 20.5 KiB | 2 DC / 1.619 ms / 0.149 ms / **12.9 KiB** |
-| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.589 ms** / **0.768 ms** / **6,835.9 KiB** | 7 DC / 3.808 ms / 4.109 ms / 10,742.2 KiB |
+| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.128 ms** / 0.903 ms / **65.9 KiB** | 6 DC / 0.152 ms / **0.471 ms** / 67.3 KiB |
+| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **2 DC** / **0.554 ms** / **1.280 ms** / **2,734.4 KiB** | 7 DC / 3.546 ms / 3.744 ms / 10,742.2 KiB |
+| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.476 ms** / **0.093 ms** / 20.5 KiB | 2 DC / 1.602 ms / 0.098 ms / **12.9 KiB** |
+| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.539 ms** / **0.874 ms** / **6,835.9 KiB** | 7 DC / 3.399 ms / 4.699 ms / 10,742.2 KiB |
+
+### Cross-Backend Pixel Parity (Fresh HEAD Capture, `1280×720`)
+
+| Comparison | Mean RGB Diff | Max Diff | Exact (`0`) | Within `±1/255` |
+| :--- | :--- | :--- | :--- | :--- |
+| **DX11 vs OpenGL 3.3** | `0.1079/255` | `1/255` | `75.51%` | **`100.00%`** |
+| **GLES 3.00 vs OpenGL 3.3** | `0.0005/255` | `1/255` | **`99.93%`** | **`100.00%`** |
+| **DX11 vs GLES 3.00** | `0.1084/255` | `2/255` | `75.45%` | **`100.00%`** |
+
+*Note: Vulkan requires the Vulkan SDK (not installed on this test machine) and Metal is macOS-only (verified via GitHub Actions CI).*
 
 ### 100,000-Element Stress Test (`ForgeStressTest`, Release)
 
@@ -186,7 +197,9 @@ cmake -B build-gles -DFORGE_ENABLE_GLES=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENA
 cmake -B build-vk -DFORGE_ENABLE_VULKAN=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENABLE_DX11=OFF
 ```
 
-The test suite validates memory allocation invariants, dirty tree cascades, flexbox layouts, clipping stacks, widget interactions, parallel work-stealing job systems, shader profile parity, and backend lifecycle checks.
+The test suite validates memory allocation invariants, dirty tree cascades, flexbox layouts, clipping stacks, widget interactions, editor widgets (popups, menus, trees, tables, docking, persistence), parallel work-stealing job systems, shader profile parity, and backend lifecycle checks.
+
+For full API usage and integration patterns, see the [User Guide](USER_GUIDE.md).
 
 ---
 

@@ -208,4 +208,32 @@ struct ForgeElementConfig {
     ForgeStyleConfig style;
 };
 
+using ForgeFontHandle = uint32_t;
+inline constexpr ForgeFontHandle FORGE_DEFAULT_FONT = 0;
+
+using ForgeTextureHandle = uint64_t;
+inline constexpr ForgeTextureHandle FORGE_INVALID_TEXTURE = 0;
+
+enum class ForgeMouseCursor : uint8_t {
+    Arrow = 0,
+    IBeam,
+    ResizeAll,
+    ResizeNS,
+    ResizeEW,
+    ResizeNESW,
+    ResizeNWSE,
+    Hand,
+    NotAllowed
+};
+
+struct ForgeLastItemState {
+    ForgeID id = FORGE_INVALID_ID;
+    ForgeRect bounds = {0.0f, 0.0f, 0.0f, 0.0f};
+    bool hovered = false;
+    bool active = false;
+    bool focused = false;
+    bool deactivatedAfterEdit = false;
+    bool clicked[3] = {false, false, false};
+};
+
 }

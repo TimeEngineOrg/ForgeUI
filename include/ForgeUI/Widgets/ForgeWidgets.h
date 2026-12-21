@@ -83,6 +83,27 @@ ForgeLabelPlacement GetDefaultLabelPlacement() noexcept;
 void PushLabelPlacement(ForgeLabelPlacement placement) noexcept;
 void PopLabelPlacement() noexcept;
 
+void BeginDisabled(bool disabled = true, ForgeContext* ctx = nullptr) noexcept;
+void EndDisabled(ForgeContext* ctx = nullptr) noexcept;
+bool IsDisabled(ForgeContext* ctx = nullptr) noexcept;
+
+void PushFont(ForgeFontHandle font, ForgeContext* ctx = nullptr) noexcept;
+void PopFont(ForgeContext* ctx = nullptr) noexcept;
+ForgeFontHandle GetCurrentFont(ForgeContext* ctx = nullptr) noexcept;
+
+void SetMouseCursor(ForgeMouseCursor cursor, ForgeContext* ctx = nullptr) noexcept;
+ForgeMouseCursor GetMouseCursor(ForgeContext* ctx = nullptr) noexcept;
+
+bool IsItemHovered(ForgeContext* ctx = nullptr) noexcept;
+bool IsItemActive(ForgeContext* ctx = nullptr) noexcept;
+bool IsItemFocused(ForgeContext* ctx = nullptr) noexcept;
+bool IsItemClicked(int32_t button = 0, ForgeContext* ctx = nullptr) noexcept;
+bool IsItemDeactivatedAfterEdit(ForgeContext* ctx = nullptr) noexcept;
+ForgeRect GetItemRect(ForgeContext* ctx = nullptr) noexcept;
+void SetKeyboardFocusHere(int32_t offset = 0, ForgeContext* ctx = nullptr) noexcept;
+
+void TextWrapped(std::string_view text, float maxWidth = 0.0f, float fontSize = 14.0f, const ForgeColor& color = ForgeColor(1.0f, 1.0f, 1.0f, 1.0f), ForgeContext* ctx = nullptr);
+
 bool TextInput(std::string_view label, char* buffer, size_t bufferCapacity, const ForgeDimension& width = ForgeDimension::Px(200.0f), ForgeContext* ctx = nullptr);
 
 bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const* items, size_t itemCount, bool* isOpen, const ForgeDimension& width = ForgeDimension::Px(200.0f), ForgeContext* ctx = nullptr);
@@ -94,6 +115,7 @@ bool ColorPicker(std::string_view label, ForgeColor* color, const ForgeDimension
 void ProgressBar(float fraction, const ForgeDimension& width = ForgeDimension::Px(200.0f), const ForgeDimension& height = ForgeDimension::Px(16.0f), const ForgeColor& barColor = ForgeColor(0.20f, 0.65f, 0.95f, 1.0f), ForgeContext* ctx = nullptr);
 
 bool CollapsingHeader(std::string_view label, bool* isExpanded, ForgeContext* ctx = nullptr);
+bool CollapsingHeader(std::string_view label, bool defaultOpen = false, ForgeContext* ctx = nullptr);
 
 bool ModalDialog(std::string_view title, bool* isOpen, const ForgeDimension& width = ForgeDimension::Px(400.0f), const ForgeDimension& height = ForgeDimension::Px(250.0f), ForgeContext* ctx = nullptr);
 void EndModalDialog(ForgeContext* ctx = nullptr);

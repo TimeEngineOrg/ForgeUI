@@ -40,6 +40,142 @@ void ForgeContext::BeginFrame() noexcept {
     m_idStack.Reset();
     m_drawList.Reset();
     m_input.ResetFrameDeltas();
+    m_disabledDepth = 0;
+    m_disabledStack[0] = false;
+    m_fontDepth = 0;
+    m_fontStack[0] = FORGE_DEFAULT_FONT;
+    m_mouseCursor = ForgeMouseCursor::Arrow;
+    m_lastItem = {};
+    m_focusNextOffset = -1;
+}
+
+void ForgeContext::BeginDisabled(bool disabled) noexcept {
+    const bool inherited = IsDisabled() || disabled;
+    if (m_disabledDepth + 1 < FORGE_MAX_STACK_DEPTH) {
+        m_disabledStack[++m_disabledDepth] = inherited;
+    }
+}
+
+void ForgeContext::EndDisabled() noexcept {
+    if (m_disabledDepth > 0) {
+        m_disabledDepth--;
+    }
+}
+
+bool ForgeContext::IsDisabled() const noexcept {
+    return m_disabledStack[m_disabledDepth];
+}
+
+void ForgeContext::PushFont(ForgeFontHandle font) noexcept {
+    if (m_fontDepth + 1 < FORGE_MAX_STACK_DEPTH) {
+        m_fontStack[++m_fontDepth] = font;
+    }
+}
+
+void ForgeContext::PopFont() noexcept {
+    if (m_fontDepth > 0) {
+        m_fontDepth--;
+    }
+}
+
+ForgeFontHandle ForgeContext::GetCurrentFont() const noexcept {
+    return m_fontStack[m_fontDepth];
+}
+
+ForgeFontHandle ForgeContext::RegisterFont(ForgeFont_MSDF* font) noexcept {
+    if (!font || m_registeredFontCount >= FORGE_MAX_REGISTERED_FONTS) {
+        return FORGE_DEFAULT_FONT;
+    }
+    ForgeFontHandle handle = static_cast<ForgeFontHandle>(m_registeredFontCount++);
+    m_registeredFonts[handle] = font;
+    return handle;
+}
+
+ForgeFont_MSDF* ForgeContext::GetFontByHandle(ForgeFontHandle handle) noexcept {
+    if (handle == FORGE_DEFAULT_FONT || handle >= m_registeredFontCount || !m_registeredFonts[handle]) {
+        return &m_font;
+    }
+    return m_registeredFonts[handle];
+}
+
+ForgeFont_MSDF& ForgeContext::GetActiveFont() noexcept {
+    ForgeFontHandle handle = m_fontStack[m_fontDepth];
+    if (handle != FORGE_DEFAULT_FONT && handle < m_registeredFontCount && m_registeredFonts[handle]) {
+        return *m_registeredFonts[handle];
+    }
+    return m_font;
+}
+
+const ForgeFont_MSDF& ForgeContext::GetActiveFont() const noexcept {
+    ForgeFontHandle handle = m_fontStack[m_fontDepth];
+    if (handle != FORGE_DEFAULT_FONT && handle < m_registeredFontCount && m_registeredFonts[handle]) {
+        return *m_registeredFonts[handle];
+    }
+    return m_font;
+}
+
+void ForgeContext::RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hovered, bool active, bool focused,
+                                  bool deactivatedAfterEdit, bool clickedL, bool clickedR, bool clickedM) noexcept {
+    m_lastItem.id = id;
+    m_lastItem.bounds = bounds;
+    m_lastItem.hovered = hovered;
+    m_lastItem.active = active;
+    m_lastItem.focused = focused;
+    m_lastItem.deactivatedAfterEdit = deactivatedAfterEdit;
+    m_lastItem.clicked[0] = clickedL;
+    m_lastItem.clicked[1] = clickedR;
+    m_lastItem.clicked[2] = clickedM;
+}
+
+bool ForgeContext::ConsumeKeyboardFocusRequest(ForgeID id) noexcept {
+    if (m_focusNextOffset < 0) {
+        return false;
+    }
+    if (m_focusNextOffset == 0) {
+        m_focusNextOffset = -1;
+        m_input.focusedId = id;
+        return true;
+    }
+    m_focusNextOffset--;
+    return false;
+}
+
+ForgeContext::StateEntry* ForgeContext::FindOrCreateStateEntry(ForgeID id, int32_t defaultValue, bool isBool) noexcept {
+    if (id == FORGE_INVALID_ID) {
+        return nullptr;
+    }
+    const size_t mask = FORGE_STATE_TABLE_SIZE - 1;
+    size_t slot = static_cast<size_t>(id) & mask;
+    for (size_t i = 0; i < FORGE_STATE_TABLE_SIZE; ++i) {
+        StateEntry& entry = m_stateTable[(slot + i) & mask];
+        if (entry.id == id) {
+            return &entry;
+        }
+        if (entry.id == FORGE_INVALID_ID) {
+            entry.id = id;
+            entry.intValue = defaultValue;
+            entry.boolValue = (defaultValue != 0);
+            entry.isBool = isBool;
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+bool* ForgeContext::GetBoolState(ForgeID id, bool defaultValue) noexcept {
+    StateEntry* entry = FindOrCreateStateEntry(id, defaultValue ? 1 : 0, true);
+    if (!entry) {
+        return nullptr;
+    }
+    return &entry->boolValue;
+}
+
+int32_t* ForgeContext::GetIntState(ForgeID id, int32_t defaultValue) noexcept {
+    StateEntry* entry = FindOrCreateStateEntry(id, defaultValue, false);
+    if (!entry) {
+        return nullptr;
+    }
+    return &entry->intValue;
 }
 
 void ForgeContext::EndFrame() noexcept {

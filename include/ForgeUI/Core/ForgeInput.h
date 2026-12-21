@@ -26,6 +26,13 @@ struct ForgeInputState {
     bool keyEnter = false;
     bool keyEscape = false;
     bool keyTab = false;
+    bool keyLeft = false;
+    bool keyRight = false;
+    bool keyUp = false;
+    bool keyDown = false;
+    bool keyShift = false;
+    bool keyCtrl = false;
+    bool keyAlt = false;
 
     void ResetFrameDeltas() noexcept {
         mouseDelta = {0.0f, 0.0f};
@@ -39,6 +46,10 @@ struct ForgeInputState {
         keyEnter = false;
         keyEscape = false;
         keyTab = false;
+        keyLeft = false;
+        keyRight = false;
+        keyUp = false;
+        keyDown = false;
     }
 };
 
