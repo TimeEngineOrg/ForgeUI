@@ -224,6 +224,26 @@ When compiled with `-DFORGE_ENABLE_MULTI_VIEWPORT=ON`, implement `forge::IForgeV
 ## 10. Performance Best Practices
 
 - Keep per-frame code allocation-free; check `ctx.GetFrameAllocCount()` in tests/profilers.
+- Prefer fused `AddRoundedRectWithBorder` / `AddRoundedRectWithBorderGradient` (single 32-byte quad, lossless RGBA8 border color packed with zero extra vertex bytes) over separate fill + border calls.
 - Wrap loop-generated widgets with `ctx.PushID(i)` / `ctx.PopID()`.
 - Use `CollapsingHeader(label, defaultOpen)` without manual static booleans — ForgeUI tracks open state per ID inside a fixed-capacity table.
 - Reuse registered `ForgeFontHandle`s so text stays batched in the minimum number of draw calls.
+
+### Verified Performance Summary (`ForgeBenchmark`, OpenGL 3.3 Core, `1280×720`, Intel UHD 770)
+
+| Workload | ForgeUI | Dear ImGui v1.91.8 | Speedup / Delta |
+| :--- | :--- | :--- | :--- |
+| **Showcase 2-Window UI** | `1 DC` / `0.095 ms` CPU / `0.491 ms` GPU / `64.7 KiB` | `6 DC` / `0.125 ms` CPU / `0.268 ms` GPU / `67.3 KiB` | `1.31×` CPU, `0.55×` GPU, `1.04×` smaller |
+| **10,000 Rounded Cards + Borders** | `1 DC` / `0.471 ms` CPU / `0.530 ms` GPU / `1,367.2 KiB` | `7 DC` / `4.821 ms` CPU / `5.044 ms` GPU / `10,742.2 KiB` | **`10.23×` CPU, `9.51×` GPU, `7.86×` smaller** |
+| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.508 ms` CPU / `0.113 ms` GPU / `17.1 KiB` | `2 DC` / `2.647 ms` CPU / `0.179 ms` GPU / `12.9 KiB` | **`5.21×` CPU, `1.59×` GPU**, fewer V/I (`500/750` vs `568/930`) |
+| **50,000 Raw Unclipped Buttons** | `4 DC` / `2.153 ms` CPU / `0.931 ms` GPU / `6,835.9 KiB` | `7 DC` / `4.939 ms` CPU / `4.238 ms` GPU / `10,742.2 KiB` | **`2.29×` CPU, `4.55×` GPU, `1.57×` smaller** |
+
+*Unit tests: OpenGL 3.3 `38/38`, DX11 `37/37`, GLES 3.00 `38/38`. 100k-element stress test: `2.666 ms` (`37.51 M elem/sec`), `0` steady-state allocations, `2.342 ms` parallel vertex gen.*
+
+### Showcase Demo CLI Flags
+
+`ForgeWindowedDemo.exe` supports deterministic captures:
+- `--screenshot` — capture after warmup
+- `--tab=0|1|2|3` — select initial tab (`Display`, `Audio`, `Dynamics`, `Presets`)
+- `--open-dropdown` — open dropdown on launch
+- `--out=<path>` — output BMP path

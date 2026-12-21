@@ -146,12 +146,12 @@ while (!glfwWindowShouldClose(window)) {
 
 | Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.074 ms** / 0.861 ms / **64.7 KiB** | 6 DC / 0.198 ms / **0.472 ms** / 67.3 KiB |
-| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.395 ms** / **0.795 ms** / **1,367.2 KiB** | 7 DC / 3.996 ms / 3.875 ms / 10,742.2 KiB |
-| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.498 ms** / **0.074 ms** / 17.1 KiB | 2 DC / 1.855 ms / 0.121 ms / **12.9 KiB** |
-| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **2.025 ms** / **0.993 ms** / **6,835.9 KiB** | 7 DC / 3.719 ms / 4.087 ms / 10,742.2 KiB |
+| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.095 ms** / 0.491 ms / **64.7 KiB** | 6 DC / 0.125 ms / **0.268 ms** / 67.3 KiB |
+| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.471 ms** / **0.530 ms** / **1,367.2 KiB** | 7 DC / 4.821 ms / 5.044 ms / 10,742.2 KiB |
+| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.508 ms** / **0.113 ms** / 17.1 KiB | 2 DC / 2.647 ms / 0.179 ms / **12.9 KiB** |
+| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **2.153 ms** / **0.931 ms** / **6,835.9 KiB** | 7 DC / 4.939 ms / 4.238 ms / 10,742.2 KiB |
 
-*Single-pass `ForgeShapeType::RoundedRectWithBorder` packs lossless 32-bit RGBA8 border colors into the existing 32-byte `ForgeDrawVertex` — cutting 10,000 bordered cards to **1 draw call**, **40k verts** (`10×` fewer than ImGui's 400k), **60k indices** (`25×` fewer), and **7.86× smaller** GPU buffers (**10.11× faster CPU / 4.88× faster GPU**).*
+*Single-pass `ForgeShapeType::RoundedRectWithBorder` packs lossless 32-bit RGBA8 border colors into the existing 32-byte `ForgeDrawVertex` — cutting 10,000 bordered cards to **1 draw call**, **40k verts** (`10×` fewer than ImGui's 400k), **60k indices** (`25×` fewer), and **7.86× smaller** GPU buffers (**10.23× faster CPU / 9.51× faster GPU**).*
 
 ### Cross-Backend Pixel Parity (Fresh HEAD Capture, `1280×720`)
 
@@ -168,9 +168,9 @@ while (!glfwWindowShouldClose(window)) {
 | Metric | Result |
 | :--- | :--- |
 | **Initial `ForgeContext` RAM** | `1.19 MiB` |
-| **Single-Core Layout (100,001 elements)** | `2.775 ms` (`36.04 M elem/sec`) |
+| **Single-Core Layout (100,001 elements)** | `2.666 ms` (`37.51 M elem/sec`) |
 | **Steady-State Allocations** | `0` |
-| **Parallel Vertex Generation** | `2.285 ms` (`400,004` verts / `600,006` idx / `8` chunked cmds) |
+| **Parallel Vertex Generation** | `2.342 ms` (`400,004` verts / `600,006` idx / `8` chunked cmds) |
 
 ---
 
