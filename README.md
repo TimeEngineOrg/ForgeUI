@@ -141,7 +141,7 @@ while (!glfwWindowShouldClose(window)) {
 
 ### Hardware OpenGL 3.3 Core Benchmark
 
-*Measured on `1280×720`, Intel UHD Graphics 770, Release build, 60 frames (20 warmup), GPU `GL_TIME_ELAPSED` queries, 0 dropped items.*
+*Measured on `1280×720`, 13th Gen Intel Core i5-13500HX / Intel UHD Graphics 770, Release build, 60 frames (20 warmup), GPU `GL_TIME_ELAPSED` queries, 0 dropped items.*
 
 | Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
 | :--- | :--- | :--- | :--- |
