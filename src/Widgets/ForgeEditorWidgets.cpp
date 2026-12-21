@@ -554,15 +554,73 @@ static bool DragFloatN(std::string_view label, float* values, int count, float s
                        const char* format, ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c || !values || count <= 0) return false;
+
+    const float totalW = GetContentWidth(c);
+    const float h = 26.0f;
+    const float gap = 6.0f;
+    const bool hasLabel = !label.empty() && !(label.size() >= 2 && label[0] == '#' && label[1] == '#');
+    ForgeFont_MSDF& font = c->GetActiveFont();
+    const float labelReserve = hasLabel ? std::min(140.0f, font.MeasureText(label.data(), 12.5f).x + 12.0f) : 0.0f;
+    const float fieldsW = std::max(60.0f, totalW - labelReserve);
+    const float itemW = (fieldsW - gap * static_cast<float>(count - 1)) / static_cast<float>(count);
+
+    ForgeVec2 rowPos = AllocateSlot(totalW, h, c);
+    ForgeDrawList& dl = c->GetDrawList();
+    ForgeInputState& input = c->GetInput();
+    const bool disabled = c->IsDisabled();
+
     c->PushID(label);
     bool changed = false;
     static constexpr const char* kAxes[4] = {"X", "Y", "Z", "W"};
     for (int i = 0; i < count; ++i) {
         c->PushID(i);
-        changed |= DragFloat(kAxes[i], &values[i], speed, minVal, maxVal, format, c);
+        ForgeID id = c->GetID(kAxes[i]);
+        ForgeRect bounds(rowPos.x + static_cast<float>(i) * (itemW + gap), rowPos.y, itemW, h);
+        bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+
+        if (!disabled) {
+            if (hovered && input.mousePressed[0]) {
+                input.activeId = id;
+            }
+            if (hovered) {
+                c->SetMouseCursor(ForgeMouseCursor::ResizeEW);
+            }
+            if (input.activeId == id) {
+                if (input.mouseDown[0]) {
+                    float mult = 1.0f;
+                    if (input.keyShift) mult = 0.1f;
+                    else if (input.keyAlt) mult = 10.0f;
+                    float nv = values[i] + input.mouseDelta.x * speed * mult;
+                    if (maxVal > minVal) nv = std::clamp(nv, minVal, maxVal);
+                    if (nv != values[i]) {
+                        values[i] = nv;
+                        changed = true;
+                    }
+                } else {
+                    input.activeId = FORGE_INVALID_ID;
+                }
+            }
+        }
+
+        const uint32_t bg = (input.activeId == id) ? HexRGBA(0x2B241EFF) : (hovered ? HexRGBA(0x241F1BFF) : HexRGBA(0x181512FF));
+        const uint32_t bd = (input.activeId == id) ? HexRGBA(0xE89434FF) : HexRGBA(0xFFF8EE24);
+        dl.AddRoundedRectWithBorder(bounds.Position(), bounds.Position() + bounds.Size(), 5.0f, bg, 1.0f, bd);
+
+        char valBuf[48];
+        std::snprintf(valBuf, sizeof(valBuf), format ? format : "%.2f", values[i]);
+        ForgeVec2 vs = font.MeasureText(valBuf, 12.0f);
+        float ty = bounds.y + (bounds.h - vs.y) * 0.5f;
+        font.AppendTextToDrawList(&dl, kAxes[i], ForgeVec2(bounds.x + 8.0f, ty), 11.5f, HexRGBA(0xE89434FF));
+        font.AppendTextToDrawList(&dl, valBuf, ForgeVec2(bounds.x + bounds.w - vs.x - 8.0f, ty), 12.0f, HexRGBA(0xF7F5F2FF));
         c->PopID();
     }
     c->PopID();
+
+    if (hasLabel) {
+        ForgeVec2 ls = font.MeasureText(label.data(), 12.5f);
+        float ly = rowPos.y + (h - ls.y) * 0.5f;
+        font.AppendTextToDrawList(&dl, label.data(), ForgeVec2(rowPos.x + fieldsW + 10.0f, ly), 12.5f, HexRGBA(0xC9C2B8FF));
+    }
     return changed;
 }
 
