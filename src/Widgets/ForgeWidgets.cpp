@@ -273,7 +273,6 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c) return false;
 
-    ForgeID id = c->GetID(label);
     ForgeInputState& input = c->GetInput();
     ForgeDrawList& drawList = c->GetDrawList();
     ForgeFont_MSDF& font = c->GetFont();
@@ -293,16 +292,16 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
     }
     float elementHeight = (height.mode == ForgeSizingMode::Fixed) ? height.value : 30.0f;
 
-    ForgeElementConfig config{};
-    config.layout.width = ForgeDimension::Px(elementWidth);
-    config.layout.height = ForgeDimension::Px(elementHeight);
-
-    c->Element(label, config);
-
     ForgeVec2 pos = AllocateWidgetSlot(elementWidth, elementHeight);
     ForgeRect bounds(pos.x, pos.y, elementWidth, elementHeight);
 
-    bool hovered = IsHovered(bounds, input.mousePos);
+    const bool clippedOut = IsClippedOut(drawList, bounds);
+    if (clippedOut && input.activeId == FORGE_INVALID_ID) {
+        return false;
+    }
+
+    ForgeID id = c->GetID(label);
+    bool hovered = !clippedOut && IsHovered(bounds, input.mousePos);
     bool clicked = false;
 
     if (hovered) {
@@ -321,9 +320,14 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
         }
     }
 
-    if (IsClippedOut(drawList, bounds)) {
+    if (clippedOut) {
         return clicked;
     }
+
+    ForgeElementConfig config{};
+    config.layout.width = ForgeDimension::Px(elementWidth);
+    config.layout.height = ForgeDimension::Px(elementHeight);
+    c->Element(id, config);
 
     if (!measuredText) {
         textSize = font.MeasureText(label.data(), style.fontSize);
@@ -875,14 +879,14 @@ void ProgressBar(float fraction, const ForgeDimension& width, const ForgeDimensi
     float w = (width.mode == ForgeSizingMode::Fixed) ? width.value : fallbackW;
     float h = (height.mode == ForgeSizingMode::Fixed) ? height.value : 16.0f;
 
+    ForgeVec2 pos = AllocateWidgetSlot(w, h);
+    ForgeRect bounds(pos.x, pos.y, w, h);
+    if (IsClippedOut(drawList, bounds)) return;
+
     ForgeElementConfig config{};
     config.layout.width = ForgeDimension::Px(w);
     config.layout.height = ForgeDimension::Px(h);
     c->Element("ProgressBar", config);
-
-    ForgeVec2 pos = AllocateWidgetSlot(w, h);
-    ForgeRect bounds(pos.x, pos.y, w, h);
-    if (IsClippedOut(drawList, bounds)) return;
 
     drawList.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), bounds.h * 0.5f, HexRGBA(0xFFFFFF10));
     drawList.AddBorderGradient(bounds.Position(), bounds.Position() + bounds.Size(), bounds.h * 0.5f, 1.0f, HexRGBA(0xFFFFFF18), HexRGBA(0xFFFFFF0A));

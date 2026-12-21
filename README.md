@@ -145,10 +145,10 @@ while (!glfwWindowShouldClose(window)) {
 
 | Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / 0.106 ms / 0.452 ms / **65.9 KiB** | 6 DC / 0.097 ms / 0.269 ms / 67.3 KiB |
-| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **2 DC** / **0.596 ms** / **1.188 ms** / **2,734.4 KiB** | 7 DC / 4.379 ms / 3.844 ms / 10,742.2 KiB |
-| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / 2.973 ms / **0.146 ms** / 20.5 KiB | 2 DC / 2.298 ms / 0.182 ms / 12.9 KiB |
-| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.884 ms** / **1.187 ms** / **6,835.9 KiB** | 7 DC / 4.330 ms / 4.391 ms / 10,742.2 KiB |
+| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.076 ms** / 0.680 ms / **65.9 KiB** | 6 DC / 0.103 ms / **0.271 ms** / 67.3 KiB |
+| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **2 DC** / **0.561 ms** / **0.877 ms** / **2,734.4 KiB** | 7 DC / 3.823 ms / 3.750 ms / 10,742.2 KiB |
+| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.548 ms** / **0.092 ms** / 20.5 KiB | 2 DC / 1.619 ms / 0.149 ms / **12.9 KiB** |
+| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.589 ms** / **0.768 ms** / **6,835.9 KiB** | 7 DC / 3.808 ms / 4.109 ms / 10,742.2 KiB |
 
 ### 100,000-Element Stress Test (`ForgeStressTest`, Release)
 

@@ -194,10 +194,13 @@ float Median(float r, float g, float b) {
 float4 PSMain(PSInput input) : SV_TARGET {
     float2 uvDeriv = fwidth(input.v_UV);
 
-    float4 clip = u_ClipRects[input.v_Clip];
-    float2 cMin = step(clip.xy, input.v_Pos);
-    float2 cMax = step(input.v_Pos, clip.zw);
-    float clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    float clipMask = 1.0;
+    if (input.v_Clip != 0u) {
+        float4 clip = u_ClipRects[input.v_Clip];
+        float2 cMin = step(clip.xy, input.v_Pos);
+        float2 cMax = step(input.v_Pos, clip.zw);
+        clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    }
 
     float alpha = 1.0;
 
@@ -233,7 +236,8 @@ float4 PSMain(PSInput input) : SV_TARGET {
             float2 unitRange = float2(u_PxRange, u_PxRange) * u_AtlasInvSize;
             float2 screenTexSize = float2(1.0, 1.0) / max(uvDeriv, float2(1e-6, 1e-6));
             float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-            alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
+            float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
+            alpha = t * (1.14 - 0.14 * t);
         } else {
             alpha = s.a;
         }

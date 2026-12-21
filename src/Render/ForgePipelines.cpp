@@ -101,10 +101,13 @@ void main() {
     // Evaluate screen-space derivatives outside non-uniform branches (strict GLSL 330 + faster SIMD).
     vec2 uvDeriv = fwidth(v_UV);
 
-    vec4 clip = u_ClipRects[v_ClipIndex];
-    vec2 cMin = step(clip.xy, v_Pos);
-    vec2 cMax = step(v_Pos, clip.zw);
-    float clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    float clipMask = 1.0;
+    if (v_ClipIndex != 0u) {
+        vec4 clip = u_ClipRects[v_ClipIndex];
+        vec2 cMin = step(clip.xy, v_Pos);
+        vec2 cMax = step(v_Pos, clip.zw);
+        clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    }
 
     float alpha = 1.0;
 
@@ -140,7 +143,8 @@ void main() {
             vec2 unitRange = vec2(u_PxRange) * u_AtlasInvSize;
             vec2 screenTexSize = vec2(1.0) / max(uvDeriv, vec2(1e-6));
             float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-            alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
+            float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
+            alpha = t * (1.14 - 0.14 * t);
         } else {
             alpha = s.a;
         }
@@ -370,10 +374,13 @@ float Median(float r, float g, float b) {
 void main() {
     vec2 uvDeriv = fwidth(v_UV);
 
-    vec4 clip = u_ClipRects[v_ClipIndex];
-    vec2 cMin = step(clip.xy, v_Pos);
-    vec2 cMax = step(v_Pos, clip.zw);
-    float clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    float clipMask = 1.0;
+    if (v_ClipIndex != 0u) {
+        vec4 clip = u_ClipRects[v_ClipIndex];
+        vec2 cMin = step(clip.xy, v_Pos);
+        vec2 cMax = step(v_Pos, clip.zw);
+        clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    }
 
     float alpha = 1.0;
 
@@ -409,7 +416,8 @@ void main() {
             vec2 unitRange = vec2(u_PxRange) * u_AtlasInvSize;
             vec2 screenTexSize = vec2(1.0) / max(uvDeriv, vec2(1e-6));
             float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-            alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
+            float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
+            alpha = t * (1.14 - 0.14 * t);
         } else {
             alpha = s.a;
         }
@@ -532,10 +540,13 @@ vec3 SRGBToLinear(vec3 c) {
 void main() {
     vec2 uvDeriv = fwidth(v_UV);
 
-    vec4 clip = u_ClipRects[v_ClipIndex];
-    vec2 cMin = step(clip.xy, v_Pos);
-    vec2 cMax = step(v_Pos, clip.zw);
-    float clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    float clipMask = 1.0;
+    if (v_ClipIndex != 0u) {
+        vec4 clip = u_ClipRects[v_ClipIndex];
+        vec2 cMin = step(clip.xy, v_Pos);
+        vec2 cMax = step(v_Pos, clip.zw);
+        clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    }
 
     float alpha = 1.0;
 
@@ -571,7 +582,8 @@ void main() {
             vec2 unitRange = vec2(pc.u_PxRange) * pc.u_AtlasInvSize;
             vec2 screenTexSize = vec2(1.0) / max(uvDeriv, vec2(1e-6));
             float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-            alpha = pow(clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0), 0.86);
+            float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
+            alpha = t * (1.14 - 0.14 * t);
         } else {
             alpha = s.a;
         }

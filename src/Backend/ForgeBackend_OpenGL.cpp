@@ -724,7 +724,7 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
             }
         }
 
-        if (cmd.pipeline == ForgePipelineType::Unified && m_ClipUBO && clipRects && cmd.clipCount > 0) {
+        if (cmd.pipeline == ForgePipelineType::Unified && m_ClipUBO && clipRects && cmd.clipCount > 1) {
             if (cmd.clipBase != uploadedClipBase || cmd.clipCount != uploadedClipCount) {
                 uint32_t count = cmd.clipCount;
                 if (count > FORGE_MAX_CLIP_RECTS_PER_BATCH) count = FORGE_MAX_CLIP_RECTS_PER_BATCH;
