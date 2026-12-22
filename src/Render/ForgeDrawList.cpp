@@ -73,9 +73,11 @@ ForgeDrawList::ForgeDrawList(ForgeDrawList&& other) noexcept
     , m_MaxCommands(other.m_MaxCommands)
     , m_MaxClips(other.m_MaxClips)
     , m_ClipStackDepth(other.m_ClipStackDepth)
+    , m_CallbackCount(other.m_CallbackCount)
     , m_GrowthCb(other.m_GrowthCb)
     , m_GrowthUser(other.m_GrowthUser) {
     std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
+    std::memcpy(m_Callbacks, other.m_Callbacks, sizeof(m_Callbacks));
     other.m_Arena = nullptr;
     other.m_OwnsMemory = false;
     other.m_Vertices = nullptr;
@@ -111,9 +113,11 @@ ForgeDrawList& ForgeDrawList::operator=(ForgeDrawList&& other) noexcept {
         m_MaxCommands = other.m_MaxCommands;
         m_MaxClips = other.m_MaxClips;
         m_ClipStackDepth = other.m_ClipStackDepth;
+        m_CallbackCount = other.m_CallbackCount;
         m_GrowthCb = other.m_GrowthCb;
         m_GrowthUser = other.m_GrowthUser;
         std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
+        std::memcpy(m_Callbacks, other.m_Callbacks, sizeof(m_Callbacks));
 
         other.m_Arena = nullptr;
         other.m_OwnsMemory = false;
@@ -255,6 +259,7 @@ void ForgeDrawList::Reset() {
     m_IndexCount = 0;
     m_CommandCount = 0;
     m_ClipStackDepth = 0;
+    m_CallbackCount = 0;
     m_ClipStack[0] = kUnclippedRect;
     m_ClipCount = 0;
     if (m_ClipRects && m_MaxClips > 0) {
@@ -331,12 +336,13 @@ ForgeDrawCmd* ForgeDrawList::GetOrAddCommand(uint64_t textureHandle, ForgeShapeT
 
     if (m_CommandCount > 0) {
         ForgeDrawCmd* last = &m_Commands[m_CommandCount - 1];
+        const bool notCallback = (last->reserved == 0);
         const bool samePipe = (last->pipeline == pipe);
         const bool sameCustomTex = !isCustomTexture || (last->textureHandle == textureHandle);
         const bool fitsBatchVerts = (m_VertexCount - last->baseVertex + addVerts) <= FORGE_MAX_BATCH_VERTICES;
         const bool compatFontTex = isCustomTexture || textureHandle == 0 || last->textureHandle == 0 || last->textureHandle == textureHandle;
 
-        if (samePipe && sameCustomTex && compatFontTex && fitsBatchVerts) {
+        if (notCallback && samePipe && sameCustomTex && compatFontTex && fitsBatchVerts) {
             bool needsSplit = false;
             uint32_t relClip = GetOrAddClipIndex(last, clipRect, &needsSplit);
             if (!needsSplit) {
@@ -817,10 +823,141 @@ void ForgeDrawList::AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickn
     cmd->elemCount += 6;
 }
 
+void ForgeDrawList::AddRadialGauge(const ForgeVec2& center, float outerRadius, float innerRadius, float progress, uint32_t color,
+                                   float startAngleRad, bool clockwise, bool invert) {
+    if (outerRadius <= 0.0f || progress <= 0.0f) return;
+    const float clampedProg = progress > 1.0f ? 1.0f : progress;
+    const float innerFrac = (innerRadius > 0.0f) ? (innerRadius >= outerRadius ? 0.99f : innerRadius / outerRadius) : 0.0f;
+    const float pad = 1.5f;
+    const float halfExt = outerRadius + pad;
+    const ForgeVec2 pMin(center.x - halfExt, center.y - halfExt);
+    const ForgeVec2 pMax(center.x + halfExt, center.y + halfExt);
+    AddSDFQuad(pMin, pMax, ForgeVec2(-halfExt, -halfExt), ForgeVec2(halfExt, halfExt), color,
+               ForgePackHalfSize(outerRadius, outerRadius),
+               ForgePackRadialMask(clampedProg, innerFrac, startAngleRad, clockwise, invert),
+               ForgeShapeType::RadialMask, 0);
+}
+
 void ForgeDrawList::AddTexturedQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax, uint64_t textureHandle, uint32_t tintColor) {
     AddSDFQuad(min, max, uvMin, uvMax, tintColor, 0,
                ForgePackShape(0.0f, 0.0f, ForgeShapeType::TexturedQuad, FORGE_CORNER_NONE),
                ForgeShapeType::TexturedQuad, textureHandle);
+}
+
+void ForgeDrawList::AddNineSlice(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec4& borderPx,
+                                 const ForgeVec2& uvMin, const ForgeVec2& uvMax, const ForgeVec4& borderUV,
+                                 uint64_t textureHandle, uint32_t tintColor) {
+    const float w = max.x - min.x;
+    const float h = max.y - min.y;
+    if (w <= 0.0f || h <= 0.0f) return;
+
+    float bL = borderPx.x, bT = borderPx.y, bR = borderPx.z, bB = borderPx.w;
+    if (bL + bR > w) { float s = w / (bL + bR); bL *= s; bR *= s; }
+    if (bT + bB > h) { float s = h / (bT + bB); bT *= s; bB *= s; }
+
+    const float xs[4] = { min.x, min.x + bL, max.x - bR, max.x };
+    const float ys[4] = { min.y, min.y + bT, max.y - bB, max.y };
+    const float us[4] = { uvMin.x, uvMin.x + borderUV.x, uvMax.x - borderUV.z, uvMax.x };
+    const float vs[4] = { uvMin.y, uvMin.y + borderUV.y, uvMax.y - borderUV.w, uvMax.y };
+
+    for (int row = 0; row < 3; ++row) {
+        if (ys[row + 1] <= ys[row]) continue;
+        for (int col = 0; col < 3; ++col) {
+            if (xs[col + 1] <= xs[col]) continue;
+            AddTexturedQuad(ForgeVec2(xs[col], ys[row]), ForgeVec2(xs[col + 1], ys[row + 1]),
+                            ForgeVec2(us[col], vs[row]), ForgeVec2(us[col + 1], vs[row + 1]),
+                            textureHandle, tintColor);
+        }
+    }
+}
+
+bool ForgeDrawList::AddCallback(ForgeDrawCallbackFn fn, void* userData) {
+    if (!fn || m_CallbackCount >= FORGE_MAX_DRAW_CALLBACKS) return false;
+    if (!EnsureSpace(0, 0, 1, 1)) return false;
+
+    const uint32_t cbIdx = m_CallbackCount++;
+    m_Callbacks[cbIdx].fn = fn;
+    m_Callbacks[cbIdx].userData = userData;
+
+    ForgeDrawCmd* cmd = &m_Commands[m_CommandCount++];
+    cmd->pipeline = ForgePipelineType::Unified;
+    cmd->shapeType = 0;
+    cmd->reserved = static_cast<uint16_t>(cbIdx + 1);
+    cmd->textureHandle = 0;
+    cmd->elemOffset = m_IndexCount;
+    cmd->elemCount = 0;
+    cmd->baseVertex = m_VertexCount;
+    cmd->clipBase = m_ClipCount;
+    cmd->clipCount = 0;
+    cmd->clipRect = CurrentClipRect();
+    return true;
+}
+
+bool ForgeDrawList::InvokeCallback(const ForgeDrawCmd& cmd) const noexcept {
+    if (cmd.reserved == 0 || cmd.reserved > m_CallbackCount) return false;
+    const ForgeDrawCallbackEntry& entry = m_Callbacks[cmd.reserved - 1];
+    if (entry.fn) {
+        entry.fn(this, &cmd, entry.userData);
+    }
+    return true;
+}
+
+ForgeDrawListCursor ForgeDrawList::CaptureCursor() const noexcept {
+    return ForgeDrawListCursor{m_VertexCount, m_IndexCount, m_CommandCount, m_ClipCount, m_CallbackCount};
+}
+
+bool ForgeDrawList::AppendCachedSlice(const ForgeDrawVertex* verts, uint32_t vertCount,
+                                      const uint16_t* indices, uint32_t idxCount,
+                                      const ForgeVec4* clips, uint32_t clipCount,
+                                      uint64_t textureHandle,
+                                      ForgeShapeType shapeType) noexcept {
+    if (vertCount == 0 || idxCount == 0) return true;
+    if (!verts || !indices || vertCount > FORGE_MAX_BATCH_VERTICES) return false;
+    if (!EnsureSpace(vertCount, idxCount, 1, clipCount > 0 ? clipCount : 1)) return false;
+
+    const ForgeVec4 fallbackClip = (clips && clipCount > 0) ? clips[0] : CurrentClipRect();
+    uint32_t relClip0 = 0;
+    ForgeDrawCmd* cmd = GetOrAddCommand(textureHandle, shapeType, fallbackClip, vertCount, &relClip0);
+    if (!cmd) return false;
+
+    uint32_t clipRemap[FORGE_MAX_CLIP_RECTS_PER_BATCH];
+    const uint32_t safeClips = (clipCount > FORGE_MAX_CLIP_RECTS_PER_BATCH) ? FORGE_MAX_CLIP_RECTS_PER_BATCH : clipCount;
+    if (clips && safeClips > 0) {
+        clipRemap[0] = 0;
+        for (uint32_t ci = 1; ci < safeClips; ++ci) {
+            bool needsSplit = false;
+            uint32_t mapped = GetOrAddClipIndex(cmd, clips[ci], &needsSplit);
+            if (needsSplit) {
+                return false;
+            }
+            clipRemap[ci] = mapped;
+        }
+    }
+
+    const uint32_t dstVertBase = m_VertexCount;
+    const uint16_t localBase = static_cast<uint16_t>(dstVertBase - cmd->baseVertex);
+
+    ForgeDrawVertex* dstV = m_Vertices + dstVertBase;
+    std::memcpy(dstV, verts, static_cast<size_t>(vertCount) * sizeof(ForgeDrawVertex));
+
+    if (clips && safeClips > 0) {
+        for (uint32_t vi = 0; vi < vertCount; ++vi) {
+            const uint32_t oldClip = dstV[vi].clipIndex & 0x7Fu;
+            const uint32_t preserved = dstV[vi].clipIndex & ~0x7Fu;
+            const uint32_t newClip = (oldClip < safeClips) ? clipRemap[oldClip] : 0u;
+            dstV[vi].clipIndex = preserved | (newClip & 0x7Fu);
+        }
+    }
+
+    uint16_t* dstI = m_Indices + m_IndexCount;
+    for (uint32_t ii = 0; ii < idxCount; ++ii) {
+        dstI[ii] = static_cast<uint16_t>(localBase + indices[ii]);
+    }
+
+    m_VertexCount += vertCount;
+    m_IndexCount += idxCount;
+    cmd->elemCount += idxCount;
+    return true;
 }
 
 void ForgeDrawList::AddTextGlyph(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax, uint64_t fontAtlasHandle, uint32_t color) {

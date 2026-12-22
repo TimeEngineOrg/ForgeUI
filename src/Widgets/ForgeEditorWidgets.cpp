@@ -400,9 +400,10 @@ bool RadioButton(std::string_view label, bool active, ForgeContext* ctx) {
     ForgeVec2 pos = AllocateSlot(totalW, totalH, c);
     ForgeRect bounds(pos.x, pos.y, totalW, totalH);
     bool hovered = !disabled && IsHovered(bounds, input.mousePos);
-    bool pressed = (!disabled && hovered && input.mousePressed[0]);
+    bool pressed = (!disabled && ((hovered && input.mousePressed[0]) ||
+                                  (input.focusedId == id && (input.navConfirm || input.keyEnter))));
 
-    c->RecordLastItem(id, bounds, hovered, pressed, input.focusedId == id, false, pressed);
+    c->RecordLastItem(id, bounds, hovered, pressed, input.focusedId == id, false, pressed, false, false, true);
     if (!IsClippedOut(dl, bounds)) {
         const float alpha = disabled ? 0.45f : 1.0f;
         const ForgeVec2 center(pos.x + r, pos.y + totalH * 0.5f);
@@ -414,6 +415,7 @@ bool RadioButton(std::string_view label, bool active, ForgeContext* ctx) {
         }
         font.AppendTextToDrawList(&dl, buf, ForgeVec2(pos.x + r * 2.0f + 10.0f, CapCenterY(font, pos.y, totalH, 13.0f)),
                                   13.0f, ScaleAlpha(ForgeColor::FromHex(0xF0F3F8FF), alpha).ToRGBA8());
+        c->MaybeDrawFocusRing(bounds, 4.0f, input.focusedId == id);
     }
     return pressed;
 }
@@ -439,9 +441,10 @@ bool Selectable(std::string_view label, bool selected, const ForgeVec2& size, Fo
     ForgeVec2 pos = AllocateSlot(w, h, c);
     ForgeRect bounds(pos.x, pos.y, w, h);
     bool hovered = !disabled && IsHovered(bounds, input.mousePos);
-    bool clicked = (!disabled && hovered && input.mousePressed[0]);
+    bool clicked = (!disabled && ((hovered && input.mousePressed[0]) ||
+                                  (input.focusedId == id && (input.navConfirm || input.keyEnter))));
 
-    c->RecordLastItem(id, bounds, hovered, clicked, input.focusedId == id, false, clicked);
+    c->RecordLastItem(id, bounds, hovered, clicked, input.focusedId == id, false, clicked, false, false, true);
     if (!IsClippedOut(dl, bounds)) {
         if (selected || hovered) {
             uint32_t bg = selected ? HexRGBA(0xE894343B) : HexRGBA(0xFFF8EE16);
@@ -452,6 +455,7 @@ bool Selectable(std::string_view label, bool selected, const ForgeVec2& size, Fo
         const float alpha = disabled ? 0.45f : 1.0f;
         uint32_t txtCol = ScaleAlpha(ForgeColor::FromHex(selected ? 0xFFFFFFFF : 0xDDD7CFFF), alpha).ToRGBA8();
         font.AppendTextToDrawList(&dl, buf, ForgeVec2(bounds.x + 8.0f, CapCenterY(font, bounds.y, bounds.h, 13.0f)), 13.0f, txtCol);
+        c->MaybeDrawFocusRing(bounds, 5.0f, input.focusedId == id);
     }
     return clicked;
 }
@@ -474,15 +478,17 @@ bool ColorButton(std::string_view descId, const ForgeColor& color, const ForgeVe
     ForgeVec2 pos = AllocateSlot(size.x, size.y, c);
     ForgeRect bounds(pos.x, pos.y, size.x, size.y);
     bool hovered = !disabled && IsHovered(bounds, input.mousePos);
-    bool clicked = (!disabled && hovered && input.mousePressed[0]);
+    bool clicked = (!disabled && ((hovered && input.mousePressed[0]) ||
+                                  (input.focusedId == id && (input.navConfirm || input.keyEnter))));
 
-    c->RecordLastItem(id, bounds, hovered, clicked, input.focusedId == id, false, clicked);
+    c->RecordLastItem(id, bounds, hovered, clicked, input.focusedId == id, false, clicked, false, false, true);
     if (!IsClippedOut(dl, bounds)) {
         const float alpha = disabled ? 0.45f : 1.0f;
         dl.AddRoundedRect(bounds.Position(), bounds.Position() + bounds.Size(), 5.0f,
                           ScaleAlpha(color, alpha).ToRGBA8());
         dl.AddBorder(bounds.Position(), bounds.Position() + bounds.Size(), 5.0f, 1.0f,
                      HexRGBA(hovered ? 0xFFFFFFFF : 0xFFF8EE36));
+        c->MaybeDrawFocusRing(bounds, 5.0f, input.focusedId == id);
     }
     return clicked;
 }

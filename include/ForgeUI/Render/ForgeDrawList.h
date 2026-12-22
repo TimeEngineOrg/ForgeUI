@@ -22,7 +22,8 @@ enum class ForgeShapeType : uint8_t {
     DropShadow = 4,
     TextGlyph = 5,
     TexturedQuad = 6,
-    RoundedRectWithBorder = 7
+    RoundedRectWithBorder = 7,
+    RadialMask = 8
 };
 
 inline constexpr uint8_t FORGE_CORNER_NONE   = 0;
@@ -84,6 +85,43 @@ inline uint32_t ForgePackShapeWithBorder(float radius, float borderWidth, uint8_
     return ForgePackShape(radius, borderWidth, ForgeShapeType::RoundedRectWithBorder, cornerMask, borderA);
 }
 
+inline uint32_t ForgePackRadialMask(float progress, float innerRadiusFrac, float startAngleRad, bool clockwise = true, bool invert = false) noexcept {
+    auto quantNorm = [](float v) noexcept -> uint32_t {
+        if (v <= 0.0f) return 0u;
+        if (v >= 1.0f) return 255u;
+        return static_cast<uint32_t>(v * 255.0f + 0.5f);
+    };
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    float wrapped = std::fmod(startAngleRad, kTwoPi);
+    if (wrapped < 0.0f) wrapped += kTwoPi;
+    uint32_t angleQ = quantNorm(wrapped / kTwoPi);
+    uint8_t flags = static_cast<uint8_t>((clockwise ? 1u : 0u) | (invert ? 2u : 0u));
+    return quantNorm(progress)
+         | (quantNorm(innerRadiusFrac) << 8)
+         | ((static_cast<uint32_t>(ForgeShapeType::RadialMask) & 0xFu) << 16)
+         | ((static_cast<uint32_t>(flags) & 0xFu) << 20)
+         | (angleQ << 24);
+}
+
+struct ForgeDrawCmd;
+class ForgeDrawList;
+using ForgeDrawCallbackFn = void(*)(const ForgeDrawList* drawList, const ForgeDrawCmd* cmd, void* userData);
+
+struct ForgeDrawCallbackEntry {
+    ForgeDrawCallbackFn fn = nullptr;
+    void* userData = nullptr;
+};
+
+struct ForgeDrawListCursor {
+    uint32_t vertexCount = 0;
+    uint32_t indexCount = 0;
+    uint32_t commandCount = 0;
+    uint32_t clipCount = 0;
+    uint32_t callbackCount = 0;
+};
+
+inline constexpr uint32_t FORGE_MAX_DRAW_CALLBACKS = 32;
+
 struct ForgeDrawCmd {
     ForgePipelineType pipeline = ForgePipelineType::Unified;
     uint8_t shapeType = 0;
@@ -138,12 +176,28 @@ public:
     void AddBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t borderColor, uint8_t cornerMask = FORGE_CORNER_ALL);
     void AddBorderGradient(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t colTop, uint32_t colBottom, uint8_t cornerMask = FORGE_CORNER_ALL);
     void AddCircle(const ForgeVec2& center, float radius, uint32_t color);
+    void AddRadialGauge(const ForgeVec2& center, float outerRadius, float innerRadius, float progress, uint32_t color,
+                        float startAngleRad = -1.57079632679f, bool clockwise = true, bool invert = false);
     void AddShadow(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float shadowBlur, uint32_t shadowColor);
     void AddQuadFilled(const ForgeVec2& p0, const ForgeVec2& p1, const ForgeVec2& p2, const ForgeVec2& p3, uint32_t color);
     void AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickness, uint32_t color);
 
     void AddTexturedQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax, uint64_t textureHandle, uint32_t tintColor = 0xFFFFFFFF);
+    void AddNineSlice(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec4& borderPx,
+                      const ForgeVec2& uvMin, const ForgeVec2& uvMax, const ForgeVec4& borderUV,
+                      uint64_t textureHandle, uint32_t tintColor = 0xFFFFFFFF);
     void AddTextGlyph(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax, uint64_t fontAtlasHandle, uint32_t color);
+
+    bool AddCallback(ForgeDrawCallbackFn fn, void* userData = nullptr);
+    bool InvokeCallback(const ForgeDrawCmd& cmd) const noexcept;
+    uint32_t GetCallbackCount() const noexcept { return m_CallbackCount; }
+
+    ForgeDrawListCursor CaptureCursor() const noexcept;
+    bool AppendCachedSlice(const ForgeDrawVertex* verts, uint32_t vertCount,
+                           const uint16_t* indices, uint32_t idxCount,
+                           const ForgeVec4* clips, uint32_t clipCount,
+                           uint64_t textureHandle = 0,
+                           ForgeShapeType shapeType = ForgeShapeType::Rectangle) noexcept;
 
     // Reserve a non-overlapping slice within a single uint16_t baseVertex command chunk (<= 65532 vertices).
     ForgeDrawSlice ReserveSlice(uint32_t vertexCount, uint32_t indexCount, uint64_t textureHandle = 0);
@@ -193,6 +247,9 @@ private:
 
     ForgeVec4 m_ClipStack[32];
     uint32_t m_ClipStackDepth;
+
+    ForgeDrawCallbackEntry m_Callbacks[FORGE_MAX_DRAW_CALLBACKS]{};
+    uint32_t m_CallbackCount = 0;
 
     void (*m_GrowthCb)(void*) = nullptr;
     void* m_GrowthUser = nullptr;

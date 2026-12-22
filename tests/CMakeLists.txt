@@ -12,6 +12,10 @@ set(TEST_SOURCES
     test_widgets.cpp
     test_jobsystem.cpp
     test_backends.cpp
+    test_anim.cpp
+    test_nav.cpp
+    test_drawcache.cpp
+    test_hudblueprint.cpp
 )
 
 add_executable(ForgeCoreTests ${TEST_SOURCES})

@@ -34,6 +34,17 @@ struct ForgeInputState {
     bool keyCtrl = false;
     bool keyAlt = false;
 
+    bool navUp = false;
+    bool navDown = false;
+    bool navLeft = false;
+    bool navRight = false;
+    bool navConfirm = false;
+    bool navCancel = false;
+    bool navPrev = false;
+    bool navNext = false;
+    ForgeVec2 navStick = {0.0f, 0.0f};
+    bool navActive = false;
+
     void ResetFrameDeltas() noexcept {
         mouseDelta = {0.0f, 0.0f};
         scrollDelta = {0.0f, 0.0f};
@@ -50,6 +61,15 @@ struct ForgeInputState {
         keyRight = false;
         keyUp = false;
         keyDown = false;
+        navUp = false;
+        navDown = false;
+        navLeft = false;
+        navRight = false;
+        navConfirm = false;
+        navCancel = false;
+        navPrev = false;
+        navNext = false;
+        navStick = {0.0f, 0.0f};
     }
 };
 

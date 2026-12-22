@@ -71,14 +71,18 @@ set(FORGE_SOURCES
     src/Core/ForgeStorage.cpp
     src/Core/ForgeContext.cpp
     src/Core/ForgeDirty.cpp
+    src/Core/ForgeAnim.cpp
+    src/Core/ForgeNav.cpp
     src/Core/ForgeJobSystem.cpp
     src/Layout/ForgeLayoutEngine.cpp
     src/Render/ForgeDrawList.cpp
+    src/Render/ForgeDrawCache.cpp
     src/Render/ForgePipelines.cpp
     src/Font/ForgeFont_MSDF.cpp
     src/Font/ForgeDefaultFontData.cpp
     src/Widgets/ForgeWidgets.cpp
     src/Widgets/ForgeEditorWidgets.cpp
+    src/HUD/ForgeHUDBlueprint.cpp
     src/Backend/ForgeBackend_CPU.cpp
 )
 

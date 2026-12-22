@@ -26,6 +26,10 @@ struct ForgeTheme {
     float itemSpacing{10.0f};
     float scrollbarWidth{8.0f};
 
+    ForgeColor focusRingColor{0.910f, 0.580f, 0.204f, 0.90f};
+    float focusRingThickness{2.0f};
+    float focusRingOffset{2.0f};
+
     static ForgeTheme Dark() noexcept {
         return ForgeTheme{};
     }

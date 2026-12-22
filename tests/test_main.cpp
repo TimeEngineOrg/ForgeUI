@@ -27,6 +27,10 @@ extern void RegisterFontTests();
 extern void RegisterWidgetsTests();
 extern void RegisterJobSystemTests();
 extern void RegisterBackendTests();
+extern void RegisterAnimTests();
+extern void RegisterNavTests();
+extern void RegisterDrawCacheTests();
+extern void RegisterHUDBlueprintTests();
 
 int main() {
     GetTestRegistry().clear();
@@ -40,6 +44,10 @@ int main() {
     RegisterWidgetsTests();
     RegisterJobSystemTests();
     RegisterBackendTests();
+    RegisterAnimTests();
+    RegisterNavTests();
+    RegisterDrawCacheTests();
+    RegisterHUDBlueprintTests();
 
     size_t passed = 0;
     size_t failed = 0;

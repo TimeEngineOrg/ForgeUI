@@ -5,7 +5,11 @@
 #include "ForgeArena.h"
 #include "ForgeStorage.h"
 #include "ForgeInput.h"
+#include "ForgeAnim.h"
+#include "ForgeNav.h"
+#include "ForgeTheme.h"
 #include "../Render/ForgeDrawList.h"
+#include "../Render/ForgeDrawCache.h"
 #include "../Font/ForgeFont_MSDF.h"
 #include <string_view>
 
@@ -75,6 +79,43 @@ public:
     ForgeDrawList& GetDrawList() noexcept { return m_drawList; }
     const ForgeDrawList& GetDrawList() const noexcept { return m_drawList; }
 
+    ForgeAnimTable& GetAnimTable() noexcept { return m_animTable; }
+    const ForgeAnimTable& GetAnimTable() const noexcept { return m_animTable; }
+
+    ForgeNavSystem& GetNavSystem() noexcept { return m_nav; }
+    const ForgeNavSystem& GetNavSystem() const noexcept { return m_nav; }
+
+    ForgeDrawCache& GetDrawCache() noexcept { return m_drawCache; }
+    const ForgeDrawCache& GetDrawCache() const noexcept { return m_drawCache; }
+
+    ForgeTheme& GetTheme() noexcept { return m_theme; }
+    const ForgeTheme& GetTheme() const noexcept { return m_theme; }
+    void SetTheme(const ForgeTheme& theme) noexcept { m_theme = theme; }
+
+    void SetDeltaTime(float dt) noexcept { m_deltaTime = dt > 0.0f ? dt : 0.0f; }
+    float GetDeltaTime() const noexcept { return m_deltaTime; }
+
+    float AnimateFloat(ForgeID id, float target, float speed) noexcept {
+        return m_animTable.AnimateFloat(id, target, speed, m_deltaTime);
+    }
+    float SpringFloat(ForgeID id, float target, float stiffness, float damping) noexcept {
+        return m_animTable.SpringFloat(id, target, stiffness, damping, m_deltaTime);
+    }
+    ForgeVec4 AnimateVec4(ForgeID id, const ForgeVec4& target, float speed) noexcept {
+        return m_animTable.AnimateVec4(id, target, speed, m_deltaTime);
+    }
+    ForgeColor AnimateColor(ForgeID id, const ForgeColor& target, float speed) noexcept {
+        return m_animTable.AnimateColor(id, target, speed, m_deltaTime);
+    }
+
+    void SetFocusRingMode(ForgeFocusRingMode mode) noexcept { m_nav.SetFocusRingMode(mode); }
+    ForgeFocusRingMode GetFocusRingMode() const noexcept { return m_nav.GetFocusRingMode(); }
+    ForgeID GetFocusedID() const noexcept { return m_input.focusedId; }
+    void SetFocusedID(ForgeID id) noexcept { m_input.focusedId = id; }
+    bool IsNavActive() const noexcept { return m_input.navActive; }
+    void RegisterFocusableItem(ForgeID id, const ForgeRect& bounds) noexcept;
+    void MaybeDrawFocusRing(const ForgeRect& bounds, float cornerRadius, bool focused) noexcept;
+
     ForgeFont_MSDF& GetFont() noexcept { return m_font; }
     const ForgeFont_MSDF& GetFont() const noexcept { return m_font; }
 
@@ -102,7 +143,8 @@ public:
 
     void RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hovered, bool active, bool focused,
                         bool deactivatedAfterEdit = false, bool clickedL = false,
-                        bool clickedR = false, bool clickedM = false) noexcept;
+                        bool clickedR = false, bool clickedM = false,
+                        bool focusable = false) noexcept;
     const ForgeLastItemState& GetLastItem() const noexcept { return m_lastItem; }
 
     void SetKeyboardFocusHere(int32_t offset = 0) noexcept { m_focusNextOffset = offset; }
@@ -138,7 +180,12 @@ private:
     ForgeArena m_persistentArena;
     ForgeIDStack m_idStack;
     ForgeInputState m_input;
+    ForgeAnimTable m_animTable;
+    ForgeNavSystem m_nav;
+    ForgeDrawCache m_drawCache;
+    ForgeTheme m_theme;
     ForgeDrawList m_drawList;
+    float m_deltaTime = 1.0f / 60.0f;
     ForgeFont_MSDF m_font;
     ForgeFont_MSDF* m_registeredFonts[FORGE_MAX_REGISTERED_FONTS] = {nullptr};
     size_t m_registeredFontCount = 1; // slot 0 is always m_font

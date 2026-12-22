@@ -647,6 +647,13 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
 
     for (uint32_t i = 0; i < cmdCount; ++i) {
         const ForgeDrawCmd& cmd = cmds[i];
+        if (cmd.reserved != 0) {
+            drawList->InvokeCallback(cmd);
+            currentProgram = 0;
+            currentTexture = static_cast<uint64_t>(-1);
+            glBindVertexArray_(m_VAO);
+            continue;
+        }
         if (cmd.elemCount == 0) continue;
 
         uint32_t pipeIdx = static_cast<uint32_t>(cmd.pipeline);

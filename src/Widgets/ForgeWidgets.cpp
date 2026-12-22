@@ -168,6 +168,36 @@ void SetKeyboardFocusHere(int32_t offset, ForgeContext* ctx) noexcept {
     if (c) c->SetKeyboardFocusHere(offset);
 }
 
+bool IsItemNavFocused(ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return false;
+    return c->IsNavActive() && c->GetLastItem().focused;
+}
+
+void DrawFocusRing(const ForgeRect& bounds, float cornerRadius, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return;
+    ForgeNavSystem::DrawFocusRing(c->GetDrawList(), bounds, cornerRadius, c->GetTheme());
+}
+
+float AnimateFloat(std::string_view id, float target, float speed, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return target;
+    return c->AnimateFloat(c->GetID(id), target, speed);
+}
+
+float SpringFloat(std::string_view id, float target, float stiffness, float damping, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return target;
+    return c->SpringFloat(c->GetID(id), target, stiffness, damping);
+}
+
+ForgeColor AnimateColor(std::string_view id, const ForgeColor& target, float speed, ForgeContext* ctx) noexcept {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return target;
+    return c->AnimateColor(c->GetID(id), target, speed);
+}
+
 static void ComputeLabeledBoxLayout(const ForgeVec2& slotPos, float totalW, float boxH,
                                     const ForgeVec2& labelSize, bool hasLabel,
                                     ForgeLabelPlacement placement,
@@ -441,10 +471,13 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
                 input.activeId = FORGE_INVALID_ID;
             }
         }
+        if (input.focusedId == id && (input.navConfirm || input.keyEnter)) {
+            clicked = true;
+        }
     }
 
     c->RecordLastItem(id, bounds, hovered, input.activeId == id, input.focusedId == id,
-                      false, clicked, rightClicked, midClicked);
+                      false, clicked, rightClicked, midClicked, true);
 
     if (clippedOut) {
         return clicked;
@@ -484,6 +517,7 @@ bool Button(std::string_view label, const ForgeDimension& width, const ForgeDime
     float textY = CapCenterY(font, bounds.y, bounds.h, style.fontSize);
     font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(textX, textY), style.fontSize,
                               ScaleAlpha(style.textColor, alphaScale).ToRGBA8());
+    c->MaybeDrawFocusRing(bounds, style.cornerRadius, input.focusedId == id);
 
     return clicked;
 }
@@ -664,12 +698,21 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
                 input.activeId = FORGE_INVALID_ID;
                 deactivatedAfterEdit = true;
             }
+        } else if (input.focusedId == id && input.navActive) {
+            const float step = (max - min) * 0.05f;
+            if (input.navRight && *value < max) {
+                *value = std::min(max, *value + step);
+                changed = true;
+            } else if (input.navLeft && *value > min) {
+                *value = std::max(min, *value - step);
+                changed = true;
+            }
         }
     }
 
     c->RecordLastItem(id, bounds, hovered, input.activeId == id, input.focusedId == id,
                       deactivatedAfterEdit, hovered && input.mousePressed[0],
-                      hovered && input.mousePressed[1], hovered && input.mousePressed[2]);
+                      hovered && input.mousePressed[1], hovered && input.mousePressed[2], true);
 
     if (IsClippedOut(drawList, bounds)) {
         return changed;
@@ -710,6 +753,7 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
                               ScaleAlpha(style.textColor, alphaScale).ToRGBA8());
     font.AppendTextToDrawList(&drawList, valBuf, ForgeVec2(bounds.x + bounds.w - valSize.x - 10.0f, textY), style.fontSize,
                               ScaleAlpha(ForgeColor(1.0f, 1.0f, 1.0f, 1.0f), alphaScale).ToRGBA8());
+    c->MaybeDrawFocusRing(bounds, style.cornerRadius, input.focusedId == id);
 
     return changed;
 }
@@ -751,14 +795,15 @@ bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& sty
 
     if (!disabled) {
         c->ConsumeKeyboardFocusRequest(id);
-        if (hovered && input.mousePressed[0]) {
+        if ((hovered && input.mousePressed[0]) ||
+            (input.focusedId == id && (input.navConfirm || input.keyEnter))) {
             *value = !(*value);
             changed = true;
         }
     }
 
     c->RecordLastItem(id, bounds, hovered, input.activeId == id, input.focusedId == id,
-                      changed, changed, hovered && input.mousePressed[1], hovered && input.mousePressed[2]);
+                      changed, changed, hovered && input.mousePressed[1], hovered && input.mousePressed[2], true);
 
     if (IsClippedOut(drawList, bounds)) {
         return changed;
@@ -780,6 +825,7 @@ bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& sty
     float textY = CapCenterY(font, bounds.y, totalH, style.fontSize);
     font.AppendTextToDrawList(&drawList, label.data(), ForgeVec2(boxMax.x + 10.0f, textY), style.fontSize,
                               ScaleAlpha(style.textColor, alphaScale).ToRGBA8());
+    c->MaybeDrawFocusRing(bounds, style.cornerRadius, input.focusedId == id);
 
     return changed;
 }

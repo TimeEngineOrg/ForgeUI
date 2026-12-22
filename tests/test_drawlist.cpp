@@ -1,5 +1,6 @@
 #include "ForgeUI/Render/ForgeDrawList.h"
 #include "ForgeUI/Core/ForgeContext.h"
+#include "ForgeUI/Backend/ForgeBackend_CPU.h"
 #include <string>
 #include <functional>
 #include <cstring>
@@ -163,6 +164,59 @@ FORGE_TEST(DrawList_ReserveSliceAndArenaIsolation) {
     return true;
 }
 
+FORGE_TEST(DrawList_RadialMaskNineSliceAndCallbacks) {
+    static_assert(sizeof(forge::ForgeDrawVertex) == 32, "Vertex must remain 32 bytes");
+    static_assert(sizeof(forge::ForgeDrawCmd) == 56, "DrawCmd size must remain 56 bytes");
+
+    // 1. ForgePackRadialMask round-trip encoding
+    const uint32_t packed = forge::ForgePackRadialMask(0.5f, 0.25f, -1.57079632679f, true, true);
+    const uint32_t progQ = packed & 0xFFu;
+    const uint32_t innerQ = (packed >> 8u) & 0xFFu;
+    const uint32_t shapeT = (packed >> 16u) & 0xFu;
+    const uint32_t flags = (packed >> 20u) & 0xFu;
+    const uint32_t angleQ = (packed >> 24u) & 0xFFu;
+    if (shapeT != static_cast<uint32_t>(forge::ForgeShapeType::RadialMask)) return false;
+    if (progQ < 126u || progQ > 129u) return false;
+    if (innerQ < 62u || innerQ > 66u) return false;
+    if (flags != 3u) return false;
+    if (angleQ < 189u || angleQ > 193u) return false;
+
+    // 2. AddRadialGauge consolidates into 1 Unified draw call
+    forge::ForgeDrawList dl;
+    dl.InitializeOwned(256, 512, 16, 32);
+    dl.AddRect(forge::ForgeVec2(0, 0), forge::ForgeVec2(10, 10), 0xFFFFFFFF);
+    dl.AddRadialGauge(forge::ForgeVec2(50, 50), 30.0f, 15.0f, 0.75f, 0xFF00AAFF);
+    if (dl.GetCommandCount() != 1) return false;
+    if (dl.GetVertexCount() != 8 || dl.GetIndexCount() != 12) return false;
+
+    // 3. AddNineSlice emits 9 textured quads in 1 draw call
+    dl.AddNineSlice(forge::ForgeVec2(0, 0), forge::ForgeVec2(120, 80), forge::ForgeVec4(10, 10, 10, 10),
+                    forge::ForgeVec2(0, 0), forge::ForgeVec2(1, 1), forge::ForgeVec4(0.25f, 0.25f, 0.25f, 0.25f),
+                    99ULL, 0xFFFFFFFF);
+    if (dl.GetCommandCount() != 2) return false;
+    if (dl.GetVertexCount() != 8 + 36 || dl.GetIndexCount() != 12 + 54) return false;
+
+    // 4. AddCallback breaks batch cleanly and invokes in order on ForgeBackend_CPU
+    int callOrder = 0;
+    struct CbState { int* order; int seen; } cbState{&callOrder, -1};
+    auto cb = [](const forge::ForgeDrawList*, const forge::ForgeDrawCmd*, void* ud) {
+        auto* s = static_cast<CbState*>(ud);
+        s->seen = ++(*s->order);
+    };
+    if (!dl.AddCallback(cb, &cbState)) return false;
+    dl.AddRect(forge::ForgeVec2(100, 100), forge::ForgeVec2(120, 120), 0xFF00FF00);
+    if (dl.GetCommandCount() != 4) return false;
+
+    forge::ForgeBackend_CPU cpu;
+    cpu.Initialize();
+    cpu.BeginFrame(160, 160);
+    cpu.RenderDrawList(&dl);
+    cpu.EndFrame();
+    cpu.Shutdown();
+
+    return cbState.seen == 1;
+}
+
 void RegisterDrawListTests() {
     RegisterTest("DrawList_BatchConsolidation", Test_DrawList_BatchConsolidation);
     RegisterTest("DrawList_ClippingStack", Test_DrawList_ClippingStack);
@@ -170,4 +224,5 @@ void RegisterDrawListTests() {
     RegisterTest("DrawList_PrimitivesAndEncoding", Test_DrawList_PrimitivesAndEncoding);
     RegisterTest("DrawList_Uint16ChunkSplitting", Test_DrawList_Uint16ChunkSplitting);
     RegisterTest("DrawList_ReserveSliceAndArenaIsolation", Test_DrawList_ReserveSliceAndArenaIsolation);
+    RegisterTest("DrawList_RadialMaskNineSliceAndCallbacks", Test_DrawList_RadialMaskNineSliceAndCallbacks);
 }

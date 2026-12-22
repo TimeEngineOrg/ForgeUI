@@ -12,6 +12,9 @@ public:
         input->mouseDelta.y = y - input->mousePos.y;
         input->mousePos.x = x;
         input->mousePos.y = y;
+        if (input->mouseDelta.x != 0.0f || input->mouseDelta.y != 0.0f) {
+            input->navActive = false;
+        }
     }
 
     static void OnMouseButton(ForgeInputState* input, int button, int action) noexcept {
@@ -57,6 +60,31 @@ public:
         if (key == 340 || key == 344) input->keyShift = !released;
         if (key == 341 || key == 345) input->keyCtrl = !released;
         if (key == 342 || key == 346) input->keyAlt = !released;
+    }
+
+    // Header-only GLFW gamepad bridge (matches GLFW_GAMEPAD_BUTTON_* / GLFW_GAMEPAD_AXIS_* indices).
+    static void OnGamepadButtonsAndAxes(ForgeInputState* input, const unsigned char* buttons, int buttonCount,
+                                        const float* axes, int axisCount, float deadzone = 0.5f) noexcept {
+        if (!input) return;
+        if (buttons && buttonCount >= 15) {
+            if (buttons[0])  { input->navConfirm = true; input->navActive = true; } // A / Cross
+            if (buttons[1])  { input->navCancel = true;  input->navActive = true; } // B / Circle
+            if (buttons[4])  { input->navPrev = true;    input->navActive = true; } // LB / L1
+            if (buttons[5])  { input->navNext = true;    input->navActive = true; } // RB / R1
+            if (buttons[11]) { input->navUp = true;      input->navActive = true; } // D-Pad Up
+            if (buttons[12]) { input->navRight = true;   input->navActive = true; } // D-Pad Right
+            if (buttons[13]) { input->navDown = true;    input->navActive = true; } // D-Pad Down
+            if (buttons[14]) { input->navLeft = true;    input->navActive = true; } // D-Pad Left
+        }
+        if (axes && axisCount >= 2) {
+            const float ax = axes[0];
+            const float ay = axes[1];
+            input->navStick = {ax, ay};
+            if (ax < -deadzone) { input->navLeft = true;  input->navActive = true; }
+            if (ax >  deadzone) { input->navRight = true; input->navActive = true; }
+            if (ay < -deadzone) { input->navUp = true;    input->navActive = true; }
+            if (ay >  deadzone) { input->navDown = true;  input->navActive = true; }
+        }
     }
 
     // Maps ForgeMouseCursor to GLFW standard cursor shape constants (GLFW_ARROW_CURSOR, etc.).

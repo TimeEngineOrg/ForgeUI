@@ -101,6 +101,12 @@ bool IsItemClicked(int32_t button = 0, ForgeContext* ctx = nullptr) noexcept;
 bool IsItemDeactivatedAfterEdit(ForgeContext* ctx = nullptr) noexcept;
 ForgeRect GetItemRect(ForgeContext* ctx = nullptr) noexcept;
 void SetKeyboardFocusHere(int32_t offset = 0, ForgeContext* ctx = nullptr) noexcept;
+bool IsItemNavFocused(ForgeContext* ctx = nullptr) noexcept;
+void DrawFocusRing(const ForgeRect& bounds, float cornerRadius, ForgeContext* ctx = nullptr) noexcept;
+
+float AnimateFloat(std::string_view id, float target, float speed, ForgeContext* ctx = nullptr) noexcept;
+float SpringFloat(std::string_view id, float target, float stiffness, float damping, ForgeContext* ctx = nullptr) noexcept;
+ForgeColor AnimateColor(std::string_view id, const ForgeColor& target, float speed, ForgeContext* ctx = nullptr) noexcept;
 
 void TextWrapped(std::string_view text, float maxWidth = 0.0f, float fontSize = 14.0f, const ForgeColor& color = ForgeColor(1.0f, 1.0f, 1.0f, 1.0f), ForgeContext* ctx = nullptr);
 

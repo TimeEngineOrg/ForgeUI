@@ -40,6 +40,8 @@ void ForgeContext::BeginFrame() noexcept {
     m_idStack.Reset();
     m_drawList.Reset();
     m_input.ResetFrameDeltas();
+    m_animTable.BeginFrame(m_frameIndex);
+    m_nav.BeginFrame();
     m_disabledDepth = 0;
     m_disabledStack[0] = false;
     m_fontDepth = 0;
@@ -114,8 +116,21 @@ const ForgeFont_MSDF& ForgeContext::GetActiveFont() const noexcept {
     return m_font;
 }
 
+void ForgeContext::RegisterFocusableItem(ForgeID id, const ForgeRect& bounds) noexcept {
+    if (!IsDisabled()) {
+        m_nav.RegisterItem(id, bounds);
+    }
+}
+
+void ForgeContext::MaybeDrawFocusRing(const ForgeRect& bounds, float cornerRadius, bool focused) noexcept {
+    if (focused && m_input.navActive && m_nav.GetFocusRingMode() == ForgeFocusRingMode::Auto) {
+        ForgeNavSystem::DrawFocusRing(m_drawList, bounds, cornerRadius, m_theme);
+    }
+}
+
 void ForgeContext::RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hovered, bool active, bool focused,
-                                  bool deactivatedAfterEdit, bool clickedL, bool clickedR, bool clickedM) noexcept {
+                                  bool deactivatedAfterEdit, bool clickedL, bool clickedR, bool clickedM,
+                                  bool focusable) noexcept {
     m_lastItem.id = id;
     m_lastItem.bounds = bounds;
     m_lastItem.hovered = hovered;
@@ -125,6 +140,9 @@ void ForgeContext::RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hove
     m_lastItem.clicked[0] = clickedL;
     m_lastItem.clicked[1] = clickedR;
     m_lastItem.clicked[2] = clickedM;
+    if (focusable && !IsDisabled()) {
+        m_nav.RegisterItem(id, bounds);
+    }
 }
 
 bool ForgeContext::ConsumeKeyboardFocusRequest(ForgeID id) noexcept {
@@ -179,6 +197,7 @@ int32_t* ForgeContext::GetIntState(ForgeID id, int32_t defaultValue) noexcept {
 }
 
 void ForgeContext::EndFrame() noexcept {
+    m_nav.ProcessInput(m_input);
     ComputeLayout(m_rootWidth, m_rootHeight);
 }
 

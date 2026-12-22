@@ -43,6 +43,7 @@ struct StorageOffsets {
     size_t childCount;
     size_t parentIndex;
     size_t cullFlags;
+    size_t dirtyFlags;
     size_t ids;
     size_t clipRects;
     size_t layouts;
@@ -66,6 +67,7 @@ static StorageOffsets ComputeStorageOffsets(size_t cap) noexcept {
     o.childCount     = push(cap * sizeof(uint32_t));
     o.parentIndex    = push(cap * sizeof(uint32_t));
     o.cullFlags      = push(cap * sizeof(ForgeCullFlags));
+    o.dirtyFlags     = push(cap * sizeof(ForgeDirtyFlags));
     o.ids            = push(cap * sizeof(ForgeID));
     o.clipRects      = push(cap * sizeof(ForgeRect));
     o.layouts        = push(cap * sizeof(ForgeLayoutConfig));
@@ -84,6 +86,7 @@ static ForgeLayoutArray BindLayoutPointers(uint8_t* base, const StorageOffsets& 
     arr.childCount     = reinterpret_cast<uint32_t*>(base + o.childCount);
     arr.parentIndex    = reinterpret_cast<uint32_t*>(base + o.parentIndex);
     arr.cullFlags      = reinterpret_cast<ForgeCullFlags*>(base + o.cullFlags);
+    arr.dirtyFlags     = reinterpret_cast<ForgeDirtyFlags*>(base + o.dirtyFlags);
     arr.ids            = reinterpret_cast<ForgeID*>(base + o.ids);
     arr.clipRects      = reinterpret_cast<ForgeRect*>(base + o.clipRects);
     arr.layouts        = reinterpret_cast<ForgeLayoutConfig*>(base + o.layouts);
@@ -175,6 +178,7 @@ bool ForgeStorage::Reserve(size_t newCapacity) noexcept {
         std::memcpy(newLayout.childCount,     m_layout.childCount,     m_count * sizeof(uint32_t));
         std::memcpy(newLayout.parentIndex,    m_layout.parentIndex,    m_count * sizeof(uint32_t));
         std::memcpy(newLayout.cullFlags,      m_layout.cullFlags,      m_count * sizeof(ForgeCullFlags));
+        std::memcpy(newLayout.dirtyFlags,     m_layout.dirtyFlags,     m_count * sizeof(ForgeDirtyFlags));
         std::memcpy(newLayout.ids,            m_layout.ids,            m_count * sizeof(ForgeID));
         std::memcpy(newLayout.clipRects,      m_layout.clipRects,      m_count * sizeof(ForgeRect));
         std::memcpy(newLayout.layouts,        m_layout.layouts,        m_count * sizeof(ForgeLayoutConfig));
@@ -215,6 +219,7 @@ uint32_t ForgeStorage::BeginElement(ForgeID id, const ForgeElementConfig& config
     m_layout.subtreeSize[index] = 1;
     m_layout.childCount[index] = 0;
     m_layout.cullFlags[index] = ForgeCullFlags::None;
+    m_layout.dirtyFlags[index] = ForgeDirtyFlags::SizeDirty | ForgeDirtyFlags::OffsetDirty;
     m_layout.clipRects[index] = ForgeRect{0.0f, 0.0f, 0.0f, 0.0f};
 
     if (m_stackDepth > 0) {
@@ -248,6 +253,7 @@ uint32_t ForgeStorage::BeginElementLayout(ForgeID id, const ForgeLayoutConfig& l
     m_layout.subtreeSize[index] = 1;
     m_layout.childCount[index] = 0;
     m_layout.cullFlags[index] = ForgeCullFlags::None;
+    m_layout.dirtyFlags[index] = ForgeDirtyFlags::SizeDirty | ForgeDirtyFlags::OffsetDirty;
     m_layout.clipRects[index] = ForgeRect{0.0f, 0.0f, 0.0f, 0.0f};
 
     if (m_stackDepth > 0) {

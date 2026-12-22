@@ -170,6 +170,25 @@ void main() {
         vec3 outRGB = (outA > 1e-5) ? (v_BorderColor.rgb * bA + v_Color.rgb * fA * (1.0 - bA)) / outA : v_Color.rgb;
         o_Color = vec4(outRGB, outA * outerAlpha * clipMask);
         return;
+    } else if (v_ShapeType == 8u) {
+        float progress = clamp(v_Params.x / 127.5, 0.0, 1.0);
+        float innerFrac = clamp(v_Params.y / 127.5, 0.0, 1.0);
+        float outerR = v_HalfSize.x;
+        float innerR = outerR * innerFrac;
+        float dist = length(v_UV);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - (dist - outerR) / (aa * 2.0), 0.0, 1.0);
+        float innerAlpha = (innerR > 0.5) ? clamp(0.5 - (innerR - dist) / (aa * 2.0), 0.0, 1.0) : 1.0;
+        float startAngle = v_BorderColor.a * 6.2831853;
+        float ang = atan(v_UV.y, v_UV.x);
+        bool cw = (v_CornerMask & 1u) != 0u;
+        bool inv = (v_CornerMask & 2u) != 0u;
+        float rel = cw ? (ang - startAngle) : (startAngle - ang);
+        rel = fract(rel / 6.2831853);
+        float sectorDist = inv ? (rel - progress) : (progress - rel);
+        float angAA = max(aa / max(dist, 1.0) / 6.2831853, 0.002);
+        float angAlpha = (progress >= 0.999) ? 1.0 : clamp(0.5 + sectorDist / (angAA * 2.0), 0.0, 1.0);
+        alpha = outerAlpha * innerAlpha * angAlpha;
     } else {
         vec4 tex = texture(u_Texture, v_UV);
         o_Color = vec4(tex.rgb * v_Color.rgb, tex.a * v_Color.a * clipMask);
@@ -348,6 +367,25 @@ void main() {
         vec3 outRGB = (outA > 1e-5) ? (v_BorderColor.rgb * bA + v_Color.rgb * fA * (1.0 - bA)) / outA : v_Color.rgb;
         o_Color = vec4(outRGB, outA * outerAlpha * clipMask);
         return;
+    } else if (v_ShapeType == 8u) {
+        float progress = clamp(v_Params.x / 127.5, 0.0, 1.0);
+        float innerFrac = clamp(v_Params.y / 127.5, 0.0, 1.0);
+        float outerR = v_HalfSize.x;
+        float innerR = outerR * innerFrac;
+        float dist = length(v_UV);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - (dist - outerR) / (aa * 2.0), 0.0, 1.0);
+        float innerAlpha = (innerR > 0.5) ? clamp(0.5 - (innerR - dist) / (aa * 2.0), 0.0, 1.0) : 1.0;
+        float startAngle = v_BorderColor.a * 6.2831853;
+        float ang = atan(v_UV.y, v_UV.x);
+        bool cw = (v_CornerMask & 1u) != 0u;
+        bool inv = (v_CornerMask & 2u) != 0u;
+        float rel = cw ? (ang - startAngle) : (startAngle - ang);
+        rel = fract(rel / 6.2831853);
+        float sectorDist = inv ? (rel - progress) : (progress - rel);
+        float angAA = max(aa / max(dist, 1.0) / 6.2831853, 0.002);
+        float angAlpha = (progress >= 0.999) ? 1.0 : clamp(0.5 + sectorDist / (angAA * 2.0), 0.0, 1.0);
+        alpha = outerAlpha * innerAlpha * angAlpha;
     } else {
         vec4 tex = texture(u_Texture, v_UV);
         o_Color = vec4(tex.rgb * v_Color.rgb, tex.a * v_Color.a * clipMask);
@@ -537,6 +575,25 @@ void main() {
         if (pc.u_IsSRGB != 0) rgb = SRGBToLinear(rgb);
         o_Color = vec4(rgb, outA * outerAlpha * clipMask);
         return;
+    } else if (v_ShapeType == 8u) {
+        float progress = clamp(v_Params.x / 127.5, 0.0, 1.0);
+        float innerFrac = clamp(v_Params.y / 127.5, 0.0, 1.0);
+        float outerR = v_HalfSize.x;
+        float innerR = outerR * innerFrac;
+        float dist = length(v_UV);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - (dist - outerR) / (aa * 2.0), 0.0, 1.0);
+        float innerAlpha = (innerR > 0.5) ? clamp(0.5 - (innerR - dist) / (aa * 2.0), 0.0, 1.0) : 1.0;
+        float startAngle = v_BorderColor.a * 6.2831853;
+        float ang = atan(v_UV.y, v_UV.x);
+        bool cw = (v_CornerMask & 1u) != 0u;
+        bool inv = (v_CornerMask & 2u) != 0u;
+        float rel = cw ? (ang - startAngle) : (startAngle - ang);
+        rel = fract(rel / 6.2831853);
+        float sectorDist = inv ? (rel - progress) : (progress - rel);
+        float angAA = max(aa / max(dist, 1.0) / 6.2831853, 0.002);
+        float angAlpha = (progress >= 0.999) ? 1.0 : clamp(0.5 + sectorDist / (angAA * 2.0), 0.0, 1.0);
+        alpha = outerAlpha * innerAlpha * angAlpha;
     } else {
         vec4 tex = texture(u_Texture, v_UV);
         vec3 rgb = tex.rgb * v_Color.rgb;

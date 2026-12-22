@@ -1,6 +1,7 @@
 #include "ForgeUI/Backend/ForgeBackend_CPU.h"
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <algorithm>
 
 namespace forge {
@@ -57,6 +58,10 @@ void ForgeBackend_CPU::RenderDrawList(const ForgeDrawList* drawList) {
 
     for (uint32_t c = 0; c < cmdCount; ++c) {
         const ForgeDrawCmd& cmd = commands[c];
+        if (cmd.reserved != 0) {
+            drawList->InvokeCallback(cmd);
+            continue;
+        }
         for (uint32_t i = 0; i < cmd.elemCount; i += 6) {
             uint32_t i0 = cmd.baseVertex + indices[cmd.elemOffset + i + 0];
             uint32_t i1 = cmd.baseVertex + indices[cmd.elemOffset + i + 1];
@@ -78,7 +83,7 @@ void ForgeBackend_CPU::RenderDrawList(const ForgeDrawList* drawList) {
             int maxX = std::min(static_cast<int>(m_Width), static_cast<int>(vxMax));
             int maxY = std::min(static_cast<int>(m_Height), static_cast<int>(vyMax));
 
-            const ForgeVec4 clip = drawList->GetClipRect(cmd.clipBase + v0.clipIndex);
+            const ForgeVec4 clip = drawList->GetClipRect(cmd.clipBase + (v0.clipIndex & 0x7Fu));
             float cx0 = clip.x;
             float cy0 = clip.y;
             float cx1 = clip.z;
@@ -95,11 +100,44 @@ void ForgeBackend_CPU::RenderDrawList(const ForgeDrawList* drawList) {
             maxY = std::min(maxY, clipMaxY);
 
             uint32_t col = v0.color;
+            const uint32_t shapeType = (v0.shapePacked >> 16u) & 0xFu;
 
-            for (int y = minY; y < maxY; ++y) {
-                uint32_t* row = &m_Framebuffer[y * m_Width];
-                for (int x = minX; x < maxX; ++x) {
-                    row[x] = col;
+            if (shapeType == static_cast<uint32_t>(ForgeShapeType::RadialMask)) {
+                constexpr float kTwoPi = 6.28318530717958647692f;
+                const float outerR = static_cast<float>(v0.halfSizeQ & 0xFFFFu) * 0.25f;
+                const float progress = static_cast<float>(v0.shapePacked & 0xFFu) / 255.0f;
+                const float innerFrac = static_cast<float>((v0.shapePacked >> 8u) & 0xFFu) / 255.0f;
+                const float innerR = outerR * innerFrac;
+                const bool cw = ((v0.shapePacked >> 20u) & 1u) != 0u;
+                const bool inv = ((v0.shapePacked >> 20u) & 2u) != 0u;
+                const float startAngle = (static_cast<float>((v0.shapePacked >> 24u) & 0xFFu) / 255.0f) * kTwoPi;
+                const float centerX = (vxMin + vxMax) * 0.5f;
+                const float centerY = (vyMin + vyMax) * 0.5f;
+
+                for (int y = minY; y < maxY; ++y) {
+                    uint32_t* row = &m_Framebuffer[y * m_Width];
+                    const float dy = (static_cast<float>(y) + 0.5f) - centerY;
+                    for (int x = minX; x < maxX; ++x) {
+                        const float dx = (static_cast<float>(x) + 0.5f) - centerX;
+                        const float d = std::sqrt(dx * dx + dy * dy);
+                        if (d > outerR || d < innerR) continue;
+                        if (progress < 0.999f) {
+                            const float ang = std::atan2(dy, dx);
+                            float rel = cw ? (ang - startAngle) : (startAngle - ang);
+                            rel = rel / kTwoPi;
+                            rel = rel - std::floor(rel);
+                            const bool inside = inv ? (rel >= progress) : (rel <= progress);
+                            if (!inside) continue;
+                        }
+                        row[x] = col;
+                    }
+                }
+            } else {
+                for (int y = minY; y < maxY; ++y) {
+                    uint32_t* row = &m_Framebuffer[y * m_Width];
+                    for (int x = minX; x < maxX; ++x) {
+                        row[x] = col;
+                    }
                 }
             }
         }

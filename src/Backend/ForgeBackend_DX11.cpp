@@ -261,6 +261,25 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float outA = bA + fA * (1.0 - bA);
         float3 outRGB = (outA > 1e-5) ? (input.v_BorderColor.rgb * bA + input.v_Color.rgb * fA * (1.0 - bA)) / outA : input.v_Color.rgb;
         return float4(outRGB, outA * outerAlpha * clipMask);
+    } else if (input.v_Shape == 8u) {
+        float progress = clamp(input.v_Param.x / 127.5, 0.0, 1.0);
+        float innerFrac = clamp(input.v_Param.y / 127.5, 0.0, 1.0);
+        float outerR = input.v_Half.x;
+        float innerR = outerR * innerFrac;
+        float dist = length(input.v_UV);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - (dist - outerR) / (aa * 2.0), 0.0, 1.0);
+        float innerAlpha = (innerR > 0.5) ? clamp(0.5 - (innerR - dist) / (aa * 2.0), 0.0, 1.0) : 1.0;
+        float startAngle = input.v_BorderColor.a * 6.2831853;
+        float ang = atan2(input.v_UV.y, input.v_UV.x);
+        bool cw = (input.v_Mask & 1u) != 0u;
+        bool inv = (input.v_Mask & 2u) != 0u;
+        float rel = cw ? (ang - startAngle) : (startAngle - ang);
+        rel = frac(rel / 6.2831853);
+        float sectorDist = inv ? (rel - progress) : (progress - rel);
+        float angAA = max(aa / max(dist, 1.0) / 6.2831853, 0.002);
+        float angAlpha = (progress >= 0.999) ? 1.0 : clamp(0.5 + sectorDist / (angAA * 2.0), 0.0, 1.0);
+        alpha = outerAlpha * innerAlpha * angAlpha;
     } else {
         float4 tex = u_Texture.Sample(u_Sampler, input.v_UV);
         return float4(tex.rgb * input.v_Color.rgb, tex.a * input.v_Color.a * clipMask);
@@ -648,6 +667,11 @@ void ForgeBackend_DX11::RenderDrawList(const ForgeDrawList* drawList) {
 
     for (uint32_t i = 0; i < cmdCount; ++i) {
         const ForgeDrawCmd& cmd = cmds[i];
+        if (cmd.reserved != 0) {
+            drawList->InvokeCallback(cmd);
+            currentTexture = static_cast<uint64_t>(-1);
+            continue;
+        }
         if (cmd.elemCount == 0) continue;
 
         if (clipRects && cmd.clipCount > 0 &&

@@ -221,7 +221,107 @@ When compiled with `-DFORGE_ENABLE_MULTI_VIEWPORT=ON`, implement `forge::IForgeV
 
 ---
 
-## 10. Performance Best Practices
+## 10. Data-Oriented Hybrid HUD Suite
+
+ForgeUI extends its immediate-mode API with five thin, flat-array systems so game HUDs get smooth animations, controller navigation, cached static regions, radial gauges, and designer hot reload **without** retained-mode OOP overhead.
+
+### Spring & Tween Animations (`ForgeAnim.h`)
+```cpp
+ctx.SetDeltaTime(deltaTime);
+float smoothHp = forge::AnimateFloat("hp_bar", targetHp, 10.0f);
+float springY  = forge::SpringFloat("toast_y", targetY, 180.0f, 22.0f);
+forge::ForgeColor tint = forge::AnimateColor("dmg_flash", targetColor, 14.0f);
+```
+Stored in a fixed 512-slot open-addressed table (`FORGE_ANIM_TABLE_SIZE`) with backward-shift removal and stale-entry eviction (>2 frames untouched under load).
+
+### Spatial Gamepad / D-Pad Navigation (`ForgeNav.h`)
+```cpp
+// Feed GLFW gamepad state each frame after BeginFrame()
+forge::ForgePlatform_GLFW::OnGamepadButtonsAndAxes(&ctx.GetInput(), state.buttons, 15, state.axes, 6);
+
+// User-defined focus ring behavior: Auto (default), Manual, or Off
+ctx.SetFocusRingMode(forge::ForgeFocusRingMode::Auto);
+ctx.GetTheme().focusRingColor = forge::ForgeColor::FromHex(0xE89434E6);
+ctx.GetTheme().focusRingThickness = 2.0f;
+ctx.GetTheme().focusRingOffset = 2.0f;
+
+// Query focus inside Manual mode (or custom styling in any mode)
+if (forge::Button("Continue")) { /* triggered by click OR navConfirm/Enter */ }
+if (forge::IsItemNavFocused()) {
+    forge::DrawFocusRing(forge::GetItemRect(), 6.0f);
+}
+```
+Focus rings are automatically suppressed when mouse movement is detected (`navActive = false`).
+
+### Static-HUD Draw Cache & Incremental Layout (`ForgeDrawCache.h`)
+```cpp
+const forge::ForgeID cacheId = forge::HashString("objective_card");
+if (forge::BeginCachedRegion(cacheId, objectiveHash)) {
+    // Only executed on MISS (first frame or when hash/resize/font/clip/focus changes)
+    forge::Label(objectiveText);
+    forge::EndCachedRegion();
+}
+```
+For callers retaining a `ForgeStorage` tree across frames, mark mutated nodes with `ForgeDirtySystem::BubbleUpDirty(storage, idx)` and run `ForgeLayoutEngine::ComputeLayoutIncremental(storage, w, h)` to skip clean subtrees via `subtreeSize` jumps.
+
+### Radial Gauges, 9-Slice Frames & Custom Draw Callbacks (`ForgeDrawList.h`)
+```cpp
+// Analytical SDF donut/pie gauge in the SAME 1 draw call (zero extra vertex bytes)
+dl.AddRadialGauge(center, /*outerR*/32.0f, /*innerR*/20.0f, /*progress*/0.65f, 0xFF44BBFF);
+
+// 9-slice textured panel (9 quads consolidated into 1 draw call for that texture)
+dl.AddNineSlice(min, max, {12,12,12,12}, {0,0}, {1,1}, {0.25f,0.25f,0.25f,0.25f}, texHandle);
+
+// Custom render hook in exact painter's order (minimap / custom shader pass)
+dl.AddCallback([](const forge::ForgeDrawList*, const forge::ForgeDrawCmd*, void* ud) {
+    // Execute custom GPU draw calls here
+}, myUserData);
+```
+
+### Declarative `.forgehud.ini` Blueprints (`ForgeHUDBlueprint.h`)
+```ini
+[hud_root]
+type = panel
+x = 20
+y = 20
+width = 260px
+height = 110px
+padding = 12,12,12,12
+gap = 8
+bg = #12141ACC
+radius = 8
+
+[hp_bar]
+parent = hud_root
+type = progress_bar
+width = 236px
+height = 18px
+color = #E85544FF
+bind = player.hp
+bindMax = player.maxHp
+
+[ammo]
+parent = hud_root
+type = label
+text = AMMO: {ammo}
+```
+```cpp
+forge::ForgeHUDBlueprint bp;
+bp.LoadFromFile("assets/hud.forgehud.ini");
+
+forge::ForgeHUDBindings bindings;
+bindings.SetFloat("player.hp", hp);
+bindings.SetFloat("player.maxHp", maxHp);
+bindings.SetInt("ammo", ammo);
+
+// Per frame
+bp.ReloadIfChanged(); // live designer hot reload
+bp.Render(&ctx, bindings);
+```
+
+---
+
+## 11. Performance Best Practices
 
 - Keep per-frame code allocation-free; check `ctx.GetFrameAllocCount()` in tests/profilers.
 - Prefer fused `AddRoundedRectWithBorder` / `AddRoundedRectWithBorderGradient` (single 32-byte quad, lossless RGBA8 border color packed with zero extra vertex bytes) over separate fill + border calls.
@@ -233,12 +333,12 @@ When compiled with `-DFORGE_ENABLE_MULTI_VIEWPORT=ON`, implement `forge::IForgeV
 
 | Workload | ForgeUI | Dear ImGui v1.91.8 | Speedup / Delta |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI** | `1 DC` / `0.095 ms` CPU / `0.491 ms` GPU / `64.7 KiB` | `6 DC` / `0.125 ms` CPU / `0.268 ms` GPU / `67.3 KiB` | `1.31×` CPU, `0.55×` GPU, `1.04×` smaller |
-| **10,000 Rounded Cards + Borders** | `1 DC` / `0.471 ms` CPU / `0.530 ms` GPU / `1,367.2 KiB` | `7 DC` / `4.821 ms` CPU / `5.044 ms` GPU / `10,742.2 KiB` | **`10.23×` CPU, `9.51×` GPU, `7.86×` smaller** |
-| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.508 ms` CPU / `0.113 ms` GPU / `17.1 KiB` | `2 DC` / `2.647 ms` CPU / `0.179 ms` GPU / `12.9 KiB` | **`5.21×` CPU, `1.59×` GPU**, fewer V/I (`500/750` vs `568/930`) |
-| **50,000 Raw Unclipped Buttons** | `4 DC` / `2.153 ms` CPU / `0.931 ms` GPU / `6,835.9 KiB` | `7 DC` / `4.939 ms` CPU / `4.238 ms` GPU / `10,742.2 KiB` | **`2.29×` CPU, `4.55×` GPU, `1.57×` smaller** |
+| **Showcase 2-Window UI** | `1 DC` / `0.089 ms` CPU / `0.851 ms` GPU / `64.7 KiB` | `6 DC` / `0.113 ms` CPU / `0.470 ms` GPU / `67.3 KiB` | `1.27×` CPU, `0.55×` GPU, `1.04×` smaller |
+| **10,000 Rounded Cards + Borders** | `1 DC` / `0.343 ms` CPU / `0.783 ms` GPU / `1,367.2 KiB` | `7 DC` / `3.676 ms` CPU / `3.657 ms` GPU / `10,742.2 KiB` | **`10.70×` CPU, `4.67×` GPU, `7.86×` smaller** |
+| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.460 ms` CPU / `0.066 ms` GPU / `17.1 KiB` | `2 DC` / `1.889 ms` CPU / `0.102 ms` GPU / `12.9 KiB` | **`4.11×` CPU, `1.53×` GPU**, fewer V/I (`500/750` vs `568/930`) |
+| **50,000 Raw Unclipped Buttons** | `4 DC` / `1.581 ms` CPU / `0.832 ms` GPU / `6,835.9 KiB` | `7 DC` / `3.703 ms` CPU / `4.097 ms` GPU / `10,742.2 KiB` | **`2.34×` CPU, `4.92×` GPU, `1.57×` smaller** |
 
-*Unit tests: OpenGL 3.3 `38/38`, DX11 `37/37`, GLES 3.00 `38/38`. 100k-element stress test: `2.666 ms` (`37.51 M elem/sec`), `0` steady-state allocations, `2.342 ms` parallel vertex gen.*
+*Unit tests: OpenGL 3.3 `51/51`, DX11 `50/50`, GLES 3.00 `51/51`. 100k-element stress test: `1.20 MiB` initial RAM, `2.642 ms` (`37.84 M elem/sec`), `0` steady-state allocations, `2.212 ms` parallel vertex gen, `37.42 MiB` warmed RAM.*
 
 ### Showcase Demo CLI Flags
 

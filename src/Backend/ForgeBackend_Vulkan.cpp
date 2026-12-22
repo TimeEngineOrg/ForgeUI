@@ -532,6 +532,11 @@ void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
 
     for (uint32_t i = 0; i < cmdCount; ++i) {
         const ForgeDrawCmd& cmd = cmds[i];
+        if (cmd.reserved != 0) {
+            drawList->InvokeCallback(cmd);
+            currentTexture = static_cast<uint64_t>(-1);
+            continue;
+        }
         if (cmd.elemCount == 0) continue;
 
         if (clipRects && cmd.clipCount > 0 &&

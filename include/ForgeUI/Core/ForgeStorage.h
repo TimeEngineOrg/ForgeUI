@@ -19,6 +19,7 @@ struct ForgeLayoutArray {
     uint32_t* parentIndex = nullptr;
 
     ForgeCullFlags* cullFlags = nullptr;
+    ForgeDirtyFlags* dirtyFlags = nullptr;
     ForgeID* ids = nullptr;
     ForgeRect* clipRects = nullptr;
     ForgeLayoutConfig* layouts = nullptr;
@@ -64,6 +65,7 @@ public:
     uint32_t GetParentIndex(uint32_t i) const noexcept { return m_layout.parentIndex ? m_layout.parentIndex[i] : 0; }
     ForgeID GetID(uint32_t i) const noexcept { return m_layout.ids ? m_layout.ids[i] : FORGE_INVALID_ID; }
     ForgeCullFlags GetCullFlags(uint32_t i) const noexcept { return m_layout.cullFlags ? m_layout.cullFlags[i] : ForgeCullFlags::None; }
+    ForgeDirtyFlags GetDirtyFlags(uint32_t i) const noexcept { return m_layout.dirtyFlags ? m_layout.dirtyFlags[i] : ForgeDirtyFlags::Clean; }
 
     const ForgeRect& GetClipRect(uint32_t i) const noexcept {
         static const ForgeRect defaultRect{0.0f, 0.0f, 0.0f, 0.0f};
@@ -89,6 +91,7 @@ public:
     void SetX(uint32_t i, float v) noexcept { if (m_layout.computedX) m_layout.computedX[i] = v; }
     void SetY(uint32_t i, float v) noexcept { if (m_layout.computedY) m_layout.computedY[i] = v; }
     void SetCullFlags(uint32_t i, ForgeCullFlags flags) noexcept { if (m_layout.cullFlags) m_layout.cullFlags[i] = flags; }
+    void SetDirtyFlags(uint32_t i, ForgeDirtyFlags flags) noexcept { if (m_layout.dirtyFlags) m_layout.dirtyFlags[i] = flags; }
     void SetClipRect(uint32_t i, const ForgeRect& rect) noexcept { if (m_layout.clipRects) m_layout.clipRects[i] = rect; }
 
     void SetGrowthCallback(void (*cb)(void*), void* userData) noexcept {
