@@ -18,6 +18,8 @@ struct ForgeVulkanInitInfo {
     size_t vertSpirvSize = 0;
     const uint32_t* fragSpirv = nullptr;
     size_t fragSpirvSize = 0;
+    const uint32_t* fragSpirvPerPipeline[static_cast<size_t>(ForgePipelineType::Count)] = {};
+    size_t fragSpirvSizesPerPipeline[static_cast<size_t>(ForgePipelineType::Count)] = {};
     bool colorSpaceSRGB = false;
 };
 
@@ -49,6 +51,12 @@ public:
     virtual void BeginFrame(uint32_t displayWidth, uint32_t displayHeight) override;
     virtual void RenderDrawList(const ForgeDrawList* drawList) override;
     virtual void EndFrame() override;
+
+    virtual bool SupportsSceneBuffer() const noexcept override { return true; }
+    virtual void SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
+                                 const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) override;
+    virtual void RenderSceneBuffer(uint32_t count) override;
+    virtual void SetGpuTime(float timeSeconds) override { m_GpuTime = timeSeconds; }
 
     virtual uint64_t CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA = true) override;
     virtual void UpdateTexture(uint64_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t* pixels) override;
@@ -85,8 +93,13 @@ private:
     VkDescriptorSetLayout m_TextureSetLayout;  // set = 1, binding = 0 (combined image sampler)
     VkDescriptorPool m_DescriptorPool;
     VkPipelineLayout m_PipelineLayout;
-    VkPipeline m_Pipeline;
+    VkPipeline m_Pipelines[static_cast<size_t>(ForgePipelineType::Count)];
     VkSampler m_Sampler;
+
+    VkBuffer m_SceneBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_SceneMemory = VK_NULL_HANDLE;
+    uint32_t m_SceneCapacity = 0;
+    float m_GpuTime = 0.0f;
 
     FrameResources m_Frames[kMaxFramesInFlight];
 

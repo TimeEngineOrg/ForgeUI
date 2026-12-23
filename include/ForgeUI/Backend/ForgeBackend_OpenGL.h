@@ -64,6 +64,13 @@ public:
     virtual void RenderDrawList(const ForgeDrawList* drawList) override;
     virtual void EndFrame() override;
 
+    virtual bool SupportsSceneBuffer() const noexcept override { return true; }
+    virtual void SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
+                                 const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) override;
+    virtual void RenderSceneBuffer(uint32_t count) override;
+    virtual void SetGpuTime(float timeSeconds) override { m_GpuTime = timeSeconds; }
+    virtual void SyncGpuAnimSlots(const void* slots, uint32_t slotCount) override;
+
     virtual uint64_t CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA = true) override;
     virtual void UpdateTexture(uint64_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t* pixels) override;
     virtual void DestroyTexture(uint64_t handle) override;
@@ -101,6 +108,15 @@ private:
     uint32_t m_VBO;
     uint32_t m_IBO;
     uint32_t m_ClipUBO;
+
+    uint32_t m_SceneProgram = 0;
+    int32_t m_SceneLocProj = -1;
+    int32_t m_SceneLocTime = -1;
+    uint32_t m_SceneVAO = 0;
+    uint32_t m_SceneVBO = 0;
+    uint32_t m_SceneCapacity = 0;
+    uint32_t m_AnimUBO = 0;
+    float m_GpuTime = 0.0f;
 
     uint32_t m_VBOSize;
     uint32_t m_IBOSize;

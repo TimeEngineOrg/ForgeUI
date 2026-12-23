@@ -42,6 +42,8 @@ void ForgeContext::BeginFrame() noexcept {
     m_input.ResetFrameDeltas();
     m_animTable.BeginFrame(m_frameIndex);
     m_nav.BeginFrame();
+    m_signals.BeginFrame(m_frameIndex);
+    m_semantics.BeginFrame();
     m_disabledDepth = 0;
     m_disabledStack[0] = false;
     m_fontDepth = 0;
@@ -199,6 +201,20 @@ int32_t* ForgeContext::GetIntState(ForgeID id, int32_t defaultValue) noexcept {
 void ForgeContext::EndFrame() noexcept {
     m_nav.ProcessInput(m_input);
     ComputeLayout(m_rootWidth, m_rootHeight);
+}
+
+bool ForgeContext::HasPendingFrameWork() const noexcept {
+    if (m_dirtyVisual) return true;
+    if (m_signals.AnyDirtySinceLastPresent()) return true;
+    if (m_input.HasFrameActivity()) return true;
+    if (m_animTable.ActiveCount() > 0) return true;
+    if (m_gpuAnims.HasActiveAnimations(static_cast<float>(m_timeSeconds))) return true;
+    return false;
+}
+
+void ForgeContext::MarkFramePresented() noexcept {
+    m_dirtyVisual = false;
+    m_signals.MarkPresented();
 }
 
 void ForgeContext::ComputeLayout(float rootWidth, float rootHeight) noexcept {

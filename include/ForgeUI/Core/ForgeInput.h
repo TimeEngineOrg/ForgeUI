@@ -45,6 +45,20 @@ struct ForgeInputState {
     ForgeVec2 navStick = {0.0f, 0.0f};
     bool navActive = false;
 
+    bool HasFrameActivity() const noexcept {
+        return mouseDelta.x != 0.0f || mouseDelta.y != 0.0f ||
+               scrollDelta.x != 0.0f || scrollDelta.y != 0.0f ||
+               mousePressed[0] || mousePressed[1] || mousePressed[2] ||
+               mouseReleased[0] || mouseReleased[1] || mouseReleased[2] ||
+               mouseDown[0] || mouseDown[1] || mouseDown[2] ||
+               textInputLength > 0 ||
+               keyBackspace || keyDelete || keyEnter || keyEscape || keyTab ||
+               keyLeft || keyRight || keyUp || keyDown ||
+               navUp || navDown || navLeft || navRight ||
+               navConfirm || navCancel || navPrev || navNext ||
+               navStick.x != 0.0f || navStick.y != 0.0f;
+    }
+
     void ResetFrameDeltas() noexcept {
         mouseDelta = {0.0f, 0.0f};
         scrollDelta = {0.0f, 0.0f};

@@ -45,6 +45,12 @@ ForgeUI bridges the ergonomic simplicity of **Immediate-Mode APIs** with the cac
   * **Static-HUD Draw Cache & Incremental Layout (`ForgeDrawCache.h`):** Dirty/content-hash vertex slice replay (`BeginCachedRegion` / `EndCachedRegion`) with automatic invalidation on resize/font/clip/focus changes, plus `ForgeLayoutEngine::ComputeLayoutIncremental` backed by `ForgeDirtyFlags`.
   * **Game-HUD Primitives:** Single-pass analytical `ForgeShapeType::RadialMask` pie/donut gauges (`AddRadialGauge`), 1-draw-call `AddNineSlice`, and painter-ordered `AddCallback` hooks across all 5 GPU backends + CPU.
   * **Declarative `.forgehud.ini` Blueprints (`ForgeHUDBlueprint.h`):** Zero-dependency INI parser matching ForgeUI's persistence style, `{key}` text interpolation, live `ReloadIfChanged()` hot reload, and opt-in `cache = true` regions.
+* **Differential GPU-Resident UI (D-GUI) Architecture:**
+  * **Specialized Fast-Path Shaders (`ForgeBatchingMode`):** Toggle between `SingleDrawCall` (1 DC unified uber-shader) and `SpecializedFastPath` (`SDF_Shapes`, `MSDF_Text`, `Textured_Quad`, `Unified`) across all 5 GPU backends.
+  * **Reactive Signal Table & Idle Frame-Skip (`ForgeSignal.h`):** Fixed 1,024-slot zero-heap epoch table with `BeginSignalRegion`, `HasPendingFrameWork()`, and `MarkFramePresented()` for true 0% idle CPU in tools.
+  * **Persistent 32 B/Primitive GPU Scene Buffer (`ForgeSceneBuffer.h`):** Instanced `ForgeGpuPrimitive` (`4.375×` smaller than 140 B quads, 0 index buffer) with sorted dirty-range coalescing (`glBufferSubData` / DX11 `UpdateSubresource` / Metal & Vulkan dirty copies) — updating 1 card out of 10,000 uploads **32 bytes/frame** in **0.038 ms CPU**.
+  * **GPU Closed-Form Animation Slots (`ForgeGpuAnim.h`):** 256-slot (`12 KiB`) `AnimBlock` UBO/cbuffer evaluating `Linear`, `EaseOutCubic`, `ExpDecay`, and `CritDampedSpring` directly in the vertex shader with automatic idle sleep.
+  * **Unicode Dynamic LRU MSDF Atlas & Opt-In Semantics (`ForgeSemantics.h`):** UTF-8 decoding + 1,024-slot LRU non-ASCII glyph cache + `IForgeTextShaper` hook, plus an opt-in AccessKit-style semantics sidecar (**0 bytes** when disabled in game builds).
 * **Modular Multi-Backend Architecture:** Native single-draw-call unified uber-shader backends for **DirectX 11**, **Metal**, **OpenGL 3.3+**, **OpenGL ES 3.0**, and **Vulkan** (plus headless **CPU** and **Null** backends), plus opt-in `FORGE_ENABLE_MULTI_VIEWPORT` host contract.
 
 ---
@@ -153,12 +159,14 @@ while (!glfwWindowShouldClose(window)) {
 
 | Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.089 ms** / 0.851 ms / **64.7 KiB** | 6 DC / 0.113 ms / **0.470 ms** / 67.3 KiB |
-| **10,000 Rounded Cards + Borders** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.343 ms** / **0.783 ms** / **1,367.2 KiB** | 7 DC / 3.676 ms / 3.657 ms / 10,742.2 KiB |
-| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.460 ms** / **0.066 ms** / 17.1 KiB | 2 DC / 1.889 ms / 0.102 ms / **12.9 KiB** |
-| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.581 ms** / **0.832 ms** / **6,835.9 KiB** | 7 DC / 3.703 ms / 4.097 ms / 10,742.2 KiB |
+| **Showcase 2-Window UI (`SingleDrawCall`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.074 ms** / 0.852 ms / **64.7 KiB** | 6 DC / 0.074 ms / **0.470 ms** / 67.3 KiB |
+| **Showcase 2-Window UI (`SpecializedFastPath`)** | Draw Calls / CPU / GPU / Buffer | 25 DC / 0.069 ms / 0.689 ms / **64.7 KiB** | 6 DC / **0.061 ms** / **0.364 ms** / 67.3 KiB |
+| **10,000 Rounded Cards + Borders (DrawList)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.350 ms** / **0.681 ms** / **1,367.2 KiB** | 7 DC / 3.662 ms / 3.779 ms / 10,742.2 KiB |
+| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | Draw Calls / CPU / GPU / Upload | **1 DC** / **0.038 ms** / **0.522 ms** / **32 B/frame** (`312.5 KiB` persistent) | 7 DC / 3.662 ms / 3.779 ms / 10,742.2 KiB/frame |
+| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.449 ms** / **0.072 ms** / 17.1 KiB | 2 DC / 1.623 ms / 0.105 ms / **12.9 KiB** |
+| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.521 ms** / **0.819 ms** / **6,835.9 KiB** | 7 DC / 3.565 ms / 4.066 ms / 10,742.2 KiB |
 
-*Single-pass `ForgeShapeType::RoundedRectWithBorder` packs lossless 32-bit RGBA8 border colors into the existing 32-byte `ForgeDrawVertex` — cutting 10,000 bordered cards to **1 draw call**, **40k verts** (`10×` fewer than ImGui's 400k), **60k indices** (`25×` fewer), and **7.86× smaller** GPU buffers (**10.70× faster CPU / 4.67× faster GPU**).*
+*Single-pass `ForgeShapeType::RoundedRectWithBorder` packs lossless 32-bit RGBA8 border colors into the 32-byte `ForgeDrawVertex` (**10.48× faster CPU / 5.55× faster GPU / 7.86× smaller** on 10k cards). With the persistent **D-GUI `ForgeSceneBuffer`**, updating 1 card out of 10,000 runs in **0.038 ms CPU** (**96.4× faster CPU**, **7.24× faster GPU**, **34.4× smaller** GPU buffer, and **32 B/frame** uploaded).*
 
 ### Cross-Backend Pixel Parity (Fresh HEAD Capture, `1280×720`)
 
@@ -176,9 +184,9 @@ while (!glfwWindowShouldClose(window)) {
 | :--- | :--- |
 | **Initial `ForgeContext` RAM** | `1.20 MiB` |
 | **Warmed `ForgeContext` RAM** | `37.42 MiB` |
-| **Single-Core Layout (100,001 elements)** | `2.642 ms` (`37.84 M elem/sec`) |
+| **Single-Core Layout (100,001 elements)** | `2.823 ms` (`35.42 M elem/sec`) |
 | **Steady-State Allocations** | `0` |
-| **Parallel Vertex Generation** | `2.212 ms` (`400,004` verts / `600,006` idx / `8` chunked cmds) |
+| **Parallel Vertex Generation** | `2.390 ms` (`400,004` verts / `600,006` idx / `8` chunked cmds) |
 
 ---
 
@@ -207,7 +215,7 @@ cmake -B build-gles -DFORGE_ENABLE_GLES=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENA
 cmake -B build-vk -DFORGE_ENABLE_VULKAN=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENABLE_DX11=OFF
 ```
 
-The test suite validates memory allocation invariants, dirty tree cascades, incremental layout, flexbox layouts, clipping stacks, widget interactions, editor widgets (popups, menus, trees, tables, docking, persistence), the hybrid HUD suite (animation table, spatial gamepad nav, draw cache, `RadialMask`/`AddNineSlice`/callbacks, `.forgehud.ini` blueprint loader), parallel work-stealing job systems, shader profile parity, and backend lifecycle checks (**`51/51` OpenGL 3.3**, **`50/50` DX11**, **`51/51` GLES 3.00**).
+The test suite validates memory allocation invariants, dirty tree cascades, incremental layout, flexbox layouts, clipping stacks, widget interactions, editor widgets (popups, menus, trees, tables, docking, persistence), the hybrid HUD suite (animation table, spatial gamepad nav, draw cache, `RadialMask`/`AddNineSlice`/callbacks, `.forgehud.ini` blueprint loader), the D-GUI architecture (reactive signal epochs, idle frame-skip, persistent 32 B `ForgeSceneBuffer` dirty-slot patching, closed-form `ForgeGpuAnimTable`, Unicode LRU glyph cache, opt-in `ForgeSemantics`), parallel work-stealing job systems, shader profile parity, and backend lifecycle checks (**`59/59` OpenGL 3.3**, **`58/58` DX11**, **`59/59` GLES 3.00**).
 
 For full API usage and integration patterns, see the [User Guide](USER_GUIDE.md).
 

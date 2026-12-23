@@ -74,6 +74,7 @@ ForgeDrawList::ForgeDrawList(ForgeDrawList&& other) noexcept
     , m_MaxClips(other.m_MaxClips)
     , m_ClipStackDepth(other.m_ClipStackDepth)
     , m_CallbackCount(other.m_CallbackCount)
+    , m_BatchingMode(other.m_BatchingMode)
     , m_GrowthCb(other.m_GrowthCb)
     , m_GrowthUser(other.m_GrowthUser) {
     std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
@@ -114,6 +115,7 @@ ForgeDrawList& ForgeDrawList::operator=(ForgeDrawList&& other) noexcept {
         m_MaxClips = other.m_MaxClips;
         m_ClipStackDepth = other.m_ClipStackDepth;
         m_CallbackCount = other.m_CallbackCount;
+        m_BatchingMode = other.m_BatchingMode;
         m_GrowthCb = other.m_GrowthCb;
         m_GrowthUser = other.m_GrowthUser;
         std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
@@ -329,10 +331,19 @@ uint32_t ForgeDrawList::GetOrAddClipIndex(ForgeDrawCmd* cmd, const ForgeVec4& cl
 }
 
 ForgeDrawCmd* ForgeDrawList::GetOrAddCommand(uint64_t textureHandle, ForgeShapeType shapeType, const ForgeVec4& clipRect, uint32_t addVerts, uint32_t* outRelClipIdx) {
-    // Both SDF shapes (textureHandle == 0) and font atlas text (shapeType == TextGlyph)
-    // share ForgePipelineType::Unified on texture unit 0, consolidating into 1 draw call.
     const bool isCustomTexture = (shapeType == ForgeShapeType::TexturedQuad && textureHandle != 0);
-    const ForgePipelineType pipe = isCustomTexture ? ForgePipelineType::Textured_Quad : ForgePipelineType::Unified;
+    ForgePipelineType pipe = ForgePipelineType::Unified;
+    if (isCustomTexture) {
+        pipe = ForgePipelineType::Textured_Quad;
+    } else if (m_BatchingMode == ForgeBatchingMode::SpecializedFastPath) {
+        if (shapeType == ForgeShapeType::TextGlyph) {
+            pipe = ForgePipelineType::MSDF_Text;
+        } else if (shapeType == ForgeShapeType::RadialMask) {
+            pipe = ForgePipelineType::Unified;
+        } else {
+            pipe = ForgePipelineType::SDF_Shapes;
+        }
+    }
 
     if (m_CommandCount > 0) {
         ForgeDrawCmd* last = &m_Commands[m_CommandCount - 1];

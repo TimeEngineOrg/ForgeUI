@@ -46,6 +46,13 @@ public:
     virtual void RenderDrawList(const ForgeDrawList* drawList) override;
     virtual void EndFrame() override;
 
+    virtual bool SupportsSceneBuffer() const noexcept override { return true; }
+    virtual void SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
+                                 const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) override;
+    virtual void RenderSceneBuffer(uint32_t count) override;
+    virtual void SetGpuTime(float timeSeconds) override { m_GpuTime = timeSeconds; }
+    virtual void SyncGpuAnimSlots(const void* slots, uint32_t slotCount) override;
+
     virtual uint64_t CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA = true) override;
     virtual void UpdateTexture(uint64_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t* pixels) override;
     virtual void DestroyTexture(uint64_t handle) override;
@@ -59,8 +66,14 @@ private:
     ID3D11DeviceContext* m_Context;
 
     ID3D11VertexShader* m_VertexShader;
-    ID3D11PixelShader* m_PixelShader;
+    ID3D11PixelShader* m_PixelShaders[static_cast<size_t>(ForgePipelineType::Count)];
     ID3D11InputLayout* m_InputLayout;
+    ID3D11VertexShader* m_SceneVS;
+    ID3D11InputLayout* m_SceneInputLayout;
+    ID3D11Buffer* m_SceneBuffer;
+    ID3D11Buffer* m_AnimCB;
+    uint32_t m_SceneCapacity;
+    float m_GpuTime;
     ID3D11Buffer* m_FrameCB;
     ID3D11Buffer* m_ClipCB;
     ID3D11Buffer* m_VertexBuffer;

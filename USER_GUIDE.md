@@ -321,10 +321,69 @@ bp.Render(&ctx, bindings);
 
 ---
 
-## 11. Performance Best Practices
+## 11. Differential GPU-Resident UI (D-GUI) Architecture
+
+For workloads that demand **0% idle CPU** (desktop editors/tools) or **minimal-bandwidth 240 FPS updates** (game HUDs with thousands of indicators):
+
+### Reactive Signals & Idle Frame-Skip (`ForgeSignal.h`)
+```cpp
+const auto hpSig = forge::HashString("player.hp");
+const auto regionId = forge::HashString("hud.vitals");
+
+// Only bumps version if the bytes actually changed
+forge::UpdateSignalValue(hpSig, &hp, sizeof(hp), &ctx);
+
+// Tooling event loop: skip BeginFrame/EndFrame when nothing changed
+if (ctx.HasPendingFrameWork()) {
+    ctx.SetTime(elapsedSeconds);
+    ctx.BeginFrame();
+    if (forge::BeginSignalRegion(regionId, &hpSig, 1, &ctx)) {
+        // Rebuild only when hpSig changed
+    }
+    ctx.EndFrame();
+    backend.RenderDrawList(&ctx.GetDrawList());
+    ctx.MarkFramePresented();
+}
+```
+
+### Persistent 32 B/Primitive GPU Scene Buffer (`ForgeSceneBuffer.h`) & GPU Animation Slots (`ForgeGpuAnim.h`)
+```cpp
+forge::ForgeSceneBuffer scene(1024);
+uint32_t barSlot = scene.AllocSlot();
+
+// Trigger a GPU-evaluated critically damped spring (0 CPU work after trigger)
+uint16_t animSlot = ctx.GetGpuAnimTable().TriggerScalar(
+    forge::HashString("hud.hp.fill"), 1.0f, hp / maxHp,
+    static_cast<float>(ctx.GetTime()), 14.0f,
+    forge::ForgeGpuAnimCurve::CritDampedSpring,
+    forge::ForgeGpuAnimField::WidthFrac);
+
+auto bar = forge::ForgeGpuPrimitive::MakeRoundedRect(24, 24, 240, 18, 6.0f, 0x22C55EFF);
+bar.SetAnimSlot(animSlot);
+scene.WriteSlot(barSlot, bar); // marks only 1 slot (32 B) dirty
+
+// Sync only dirty ranges + render in 1 instanced draw call (0 index buffer)
+backend.SetGpuTime(static_cast<float>(ctx.GetTime()));
+if (ctx.GetGpuAnimTable().IsDirty()) {
+    backend.SyncGpuAnimSlots(ctx.GetGpuAnimTable().Slots(), ctx.GetGpuAnimTable().SlotCount());
+    ctx.GetGpuAnimTable().ClearDirty();
+}
+backend.SyncSceneBuffer(scene.Data(), scene.ActiveSpan(), scene.DirtyRanges(), scene.DirtyRangeCount());
+scene.ClearDirty();
+backend.RenderSceneBuffer(scene.ActiveSpan());
+```
+
+### Dynamic LRU Unicode MSDF Cache & Opt-In Semantics Sidecar (`ForgeSemantics.h`)
+- `ForgeFont_MSDF::InsertDynamicGlyph(codepoint, metrics)` caches up to `1,024` non-ASCII glyphs with zero-heap LRU eviction alongside the O(1) ASCII table; `MeasureText` and `AppendTextToDrawList` decode UTF-8 natively, and `SetTextShaper(const IForgeTextShaper*)` hooks into custom/HarfBuzz shapers.
+- `ctx.EnableSemantics(true)` activates the flat AccessKit-style `ForgeSemantics` tree for OS screen readers and IME hosts. Disabled by default (**0 bytes allocated, 0 writes** in game builds).
+
+---
+
+## 12. Performance Best Practices
 
 - Keep per-frame code allocation-free; check `ctx.GetFrameAllocCount()` in tests/profilers.
 - Prefer fused `AddRoundedRectWithBorder` / `AddRoundedRectWithBorderGradient` (single 32-byte quad, lossless RGBA8 border color packed with zero extra vertex bytes) over separate fill + border calls.
+- Use `ForgeDrawList::SetBatchingMode(ForgeBatchingMode::SpecializedFastPath)` to reduce fragment register pressure on small/medium UIs, or `SingleDrawCall` for strict 1-DC batching.
 - Wrap loop-generated widgets with `ctx.PushID(i)` / `ctx.PopID()`.
 - Use `CollapsingHeader(label, defaultOpen)` without manual static booleans — ForgeUI tracks open state per ID inside a fixed-capacity table.
 - Reuse registered `ForgeFontHandle`s so text stays batched in the minimum number of draw calls.
@@ -333,12 +392,14 @@ bp.Render(&ctx, bindings);
 
 | Workload | ForgeUI | Dear ImGui v1.91.8 | Speedup / Delta |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI** | `1 DC` / `0.089 ms` CPU / `0.851 ms` GPU / `64.7 KiB` | `6 DC` / `0.113 ms` CPU / `0.470 ms` GPU / `67.3 KiB` | `1.27×` CPU, `0.55×` GPU, `1.04×` smaller |
-| **10,000 Rounded Cards + Borders** | `1 DC` / `0.343 ms` CPU / `0.783 ms` GPU / `1,367.2 KiB` | `7 DC` / `3.676 ms` CPU / `3.657 ms` GPU / `10,742.2 KiB` | **`10.70×` CPU, `4.67×` GPU, `7.86×` smaller** |
-| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.460 ms` CPU / `0.066 ms` GPU / `17.1 KiB` | `2 DC` / `1.889 ms` CPU / `0.102 ms` GPU / `12.9 KiB` | **`4.11×` CPU, `1.53×` GPU**, fewer V/I (`500/750` vs `568/930`) |
-| **50,000 Raw Unclipped Buttons** | `4 DC` / `1.581 ms` CPU / `0.832 ms` GPU / `6,835.9 KiB` | `7 DC` / `3.703 ms` CPU / `4.097 ms` GPU / `10,742.2 KiB` | **`2.34×` CPU, `4.92×` GPU, `1.57×` smaller** |
+| **Showcase 2-Window UI (`SingleDrawCall`)** | `1 DC` / `0.074 ms` CPU / `0.852 ms` GPU / `64.7 KiB` | `6 DC` / `0.074 ms` CPU / `0.470 ms` GPU / `67.3 KiB` | `1.00×` CPU, `0.55×` GPU, `1.04×` smaller |
+| **Showcase 2-Window UI (`SpecializedFastPath`)** | `25 DC` / `0.069 ms` CPU / `0.689 ms` GPU / `64.7 KiB` | `6 DC` / `0.061 ms` CPU / `0.364 ms` GPU / `67.3 KiB` | `0.88×` CPU, `0.53×` GPU, `1.04×` smaller |
+| **10,000 Rounded Cards + Borders (DrawList)** | `1 DC` / `0.350 ms` CPU / `0.681 ms` GPU / `1,367.2 KiB` | `7 DC` / `3.662 ms` CPU / `3.779 ms` GPU / `10,742.2 KiB` | **`10.48×` CPU, `5.55×` GPU, `7.86×` smaller** |
+| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | `1 DC` / `0.038 ms` CPU / `0.522 ms` GPU / `32 B/frame` (`312.5 KiB`) | `7 DC` / `3.662 ms` CPU / `3.779 ms` GPU / `10,742.2 KiB` | **`96.4×` CPU, `7.24×` GPU, `34.4×` smaller, `343,750×` less upload** |
+| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.449 ms` CPU / `0.072 ms` GPU / `17.1 KiB` | `2 DC` / `1.623 ms` CPU / `0.105 ms` GPU / `12.9 KiB` | **`3.62×` CPU, `1.47×` GPU**, fewer V/I (`500/750` vs `568/930`) |
+| **50,000 Raw Unclipped Buttons** | `4 DC` / `1.521 ms` CPU / `0.819 ms` GPU / `6,835.9 KiB` | `7 DC` / `3.565 ms` CPU / `4.066 ms` GPU / `10,742.2 KiB` | **`2.34×` CPU, `4.96×` GPU, `1.57×` smaller** |
 
-*Unit tests: OpenGL 3.3 `51/51`, DX11 `50/50`, GLES 3.00 `51/51`. 100k-element stress test: `1.20 MiB` initial RAM, `2.642 ms` (`37.84 M elem/sec`), `0` steady-state allocations, `2.212 ms` parallel vertex gen, `37.42 MiB` warmed RAM.*
+*Unit tests: OpenGL 3.3 `59/59`, DX11 `58/58`, GLES 3.00 `59/59`. 100k-element stress test: `1.20 MiB` initial RAM, `2.823 ms` (`35.42 M elem/sec`), `0` steady-state allocations, `2.390 ms` parallel vertex gen, `37.42 MiB` warmed RAM.*
 
 ### Showcase Demo CLI Flags
 

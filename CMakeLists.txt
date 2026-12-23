@@ -33,6 +33,7 @@ option(FORGE_ENABLE_DX11 "Build DirectX 11 backend (Windows)" ${FORGE_DEFAULT_DX
 option(FORGE_ENABLE_METAL "Build Metal backend (macOS)" ${FORGE_DEFAULT_METAL})
 option(FORGE_ENABLE_VULKAN "Build Vulkan backend (requires Vulkan SDK)" OFF)
 option(FORGE_ENABLE_MULTI_VIEWPORT "Enable opt-in multi-viewport OS window interface" OFF)
+option(FORGE_ENABLE_HARFBUZZ "Enable optional HarfBuzz text shaping hook" OFF)
 
 if(APPLE)
     if(FORGE_ENABLE_OPENGL OR FORGE_ENABLE_GLES)
@@ -72,11 +73,15 @@ set(FORGE_SOURCES
     src/Core/ForgeContext.cpp
     src/Core/ForgeDirty.cpp
     src/Core/ForgeAnim.cpp
+    src/Core/ForgeGpuAnim.cpp
     src/Core/ForgeNav.cpp
+    src/Core/ForgeSignal.cpp
+    src/Core/ForgeSemantics.cpp
     src/Core/ForgeJobSystem.cpp
     src/Layout/ForgeLayoutEngine.cpp
     src/Render/ForgeDrawList.cpp
     src/Render/ForgeDrawCache.cpp
+    src/Render/ForgeSceneBuffer.cpp
     src/Render/ForgePipelines.cpp
     src/Font/ForgeFont_MSDF.cpp
     src/Font/ForgeDefaultFontData.cpp

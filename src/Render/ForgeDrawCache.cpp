@@ -2,6 +2,9 @@
 #include "ForgeUI/Core/ForgeContext.h"
 #include <cstdlib>
 #include <cstring>
+#if defined(_WIN32) || defined(_MSC_VER)
+#include <malloc.h>
+#endif
 
 namespace forge {
 
@@ -36,13 +39,37 @@ static uint64_t ComputeContextKey(uint64_t contentHash, const ForgeContext* ctx)
     return k;
 }
 
+static inline void* CacheAlignedAlloc(size_t bytes) noexcept {
+    if (bytes == 0) return nullptr;
+#if defined(_WIN32) || defined(_MSC_VER)
+    return _aligned_malloc(bytes, FORGE_CACHE_LINE);
+#else
+    void* ptr = nullptr;
+    if (posix_memalign(&ptr, FORGE_CACHE_LINE, bytes) == 0) return ptr;
+    return nullptr;
+#endif
+}
+
+static inline void CacheAlignedFree(void* ptr) noexcept {
+    if (!ptr) return;
+#if defined(_WIN32) || defined(_MSC_VER)
+    _aligned_free(ptr);
+#else
+    free(ptr);
+#endif
+}
+
 template <typename T>
 static bool EnsureRegionBuffer(T*& ptr, uint32_t& capacity, uint32_t needed) noexcept {
     if (needed <= capacity) return true;
     uint32_t next = capacity ? capacity : 64u;
     while (next < needed) next *= 2u;
-    T* mem = static_cast<T*>(std::realloc(ptr, static_cast<size_t>(next) * sizeof(T)));
+    T* mem = static_cast<T*>(CacheAlignedAlloc(static_cast<size_t>(next) * sizeof(T)));
     if (!mem) return false;
+    if (ptr && capacity > 0) {
+        std::memcpy(mem, ptr, static_cast<size_t>(capacity) * sizeof(T));
+        CacheAlignedFree(ptr);
+    }
     ptr = mem;
     capacity = next;
     return true;
@@ -98,9 +125,9 @@ ForgeDrawCache& ForgeDrawCache::operator=(ForgeDrawCache&& other) noexcept {
 }
 
 void ForgeDrawCache::FreeRegionBuffers(ForgeCachedRegion& r) noexcept {
-    std::free(r.vertices);
-    std::free(r.indices);
-    std::free(r.clips);
+    CacheAlignedFree(r.vertices);
+    CacheAlignedFree(r.indices);
+    CacheAlignedFree(r.clips);
     r.vertices = nullptr;
     r.indices = nullptr;
     r.clips = nullptr;

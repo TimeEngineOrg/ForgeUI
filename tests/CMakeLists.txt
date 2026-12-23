@@ -16,6 +16,9 @@ set(TEST_SOURCES
     test_nav.cpp
     test_drawcache.cpp
     test_hudblueprint.cpp
+    test_signal.cpp
+    test_scenebuffer.cpp
+    test_semantics.cpp
 )
 
 add_executable(ForgeCoreTests ${TEST_SOURCES})

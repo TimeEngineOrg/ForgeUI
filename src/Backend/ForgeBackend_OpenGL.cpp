@@ -1,4 +1,5 @@
 #include "ForgeUI/Backend/ForgeBackend_OpenGL.h"
+#include "ForgeUI/Core/ForgeGpuAnim.h"
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -29,6 +30,7 @@ namespace forge {
 #define GL_DEPTH_TEST                     0x0B71
 #define GL_SCISSOR_TEST                   0x0C11
 #define GL_TRIANGLES                      0x0004
+#define GL_TRIANGLE_STRIP                 0x0005
 #define GL_FLOAT                          0x1406
 #define GL_UNSIGNED_BYTE                  0x1401
 #define GL_UNSIGNED_SHORT                 0x1403
@@ -121,6 +123,8 @@ typedef void (GL_APIENTRY *PFNGLBLENDFUNCPROC)(GLenum sfactor, GLenum dfactor);
 typedef void (GL_APIENTRY *PFNGLSCISSORPROC)(GLint x, GLint y, GLsizei width, GLsizei height);
 typedef void (GL_APIENTRY *PFNGLDRAWELEMENTSPROC)(GLenum mode, GLsizei count, GLenum type, const void *indices);
 typedef void (GL_APIENTRY *PFNGLDRAWELEMENTSBASEVERTEXPROC)(GLenum mode, GLsizei count, GLenum type, const void *indices, GLint basevertex);
+typedef void (GL_APIENTRY *PFNGLDRAWARRAYSINSTANCEDPROC)(GLenum mode, GLint first, GLsizei count, GLsizei instancecount);
+typedef void (GL_APIENTRY *PFNGLVERTEXATTRIBDIVISORPROC)(GLuint index, GLuint divisor);
 typedef void (GL_APIENTRY *PFNGLGENTEXTURESPROC)(GLsizei n, GLuint *textures);
 typedef void (GL_APIENTRY *PFNGLBINDTEXTUREPROC)(GLenum target, GLuint texture);
 typedef void (GL_APIENTRY *PFNGLDELETETEXTURESPROC)(GLsizei n, const GLuint *textures);
@@ -176,6 +180,8 @@ static PFNGLBLENDFUNCPROC                glBlendFunc_ = nullptr;
 static PFNGLSCISSORPROC                  glScissor_ = nullptr;
 static PFNGLDRAWELEMENTSPROC             glDrawElements_ = nullptr;
 static PFNGLDRAWELEMENTSBASEVERTEXPROC   glDrawElementsBaseVertex_ = nullptr;
+static PFNGLDRAWARRAYSINSTANCEDPROC      glDrawArraysInstanced_ = nullptr;
+static PFNGLVERTEXATTRIBDIVISORPROC      glVertexAttribDivisor_ = nullptr;
 static PFNGLGENTEXTURESPROC              glGenTextures_ = nullptr;
 static PFNGLBINDTEXTUREPROC              glBindTexture_ = nullptr;
 static PFNGLDELETETEXTURESPROC           glDeleteTextures_ = nullptr;
@@ -326,6 +332,8 @@ bool ForgeBackend_OpenGL::LoadGLFunctions() {
     glScissor_ = (PFNGLSCISSORPROC)GetGLProc("glScissor");
     glDrawElements_ = (PFNGLDRAWELEMENTSPROC)GetGLProc("glDrawElements");
     glDrawElementsBaseVertex_ = (PFNGLDRAWELEMENTSBASEVERTEXPROC)GetGLProc("glDrawElementsBaseVertex");
+    glDrawArraysInstanced_ = (PFNGLDRAWARRAYSINSTANCEDPROC)GetGLProc("glDrawArraysInstanced");
+    glVertexAttribDivisor_ = (PFNGLVERTEXATTRIBDIVISORPROC)GetGLProc("glVertexAttribDivisor");
     glGenTextures_ = (PFNGLGENTEXTURESPROC)GetGLProc("glGenTextures");
     glBindTexture_ = (PFNGLBINDTEXTUREPROC)GetGLProc("glBindTexture");
     glDeleteTextures_ = (PFNGLDELETETEXTURESPROC)GetGLProc("glDeleteTextures");
@@ -530,6 +538,64 @@ bool ForgeBackend_OpenGL::CreatePipelineShaders() {
     glBindBuffer_(GL_ARRAY_BUFFER, 0);
     glBindBuffer_(GL_ELEMENT_ARRAY_BUFFER, 0);
 
+    // Optional persistent GPU-resident scene buffer + AnimBlock UBO (GL 3.3 / GLES 3.00 core)
+    if (glDrawArraysInstanced_ && glVertexAttribDivisor_) {
+        ForgeShaderSource sceneSrc = ForgePipelines::GetSceneShaderSource(m_ShaderProfile);
+        GLuint svs = CompileShader(GL_VERTEX_SHADER, sceneSrc.vertexSource);
+        GLuint sfs = CompileShader(GL_FRAGMENT_SHADER, sceneSrc.fragmentSource);
+        if (svs && sfs) {
+            m_SceneProgram = LinkProgram(svs, sfs);
+        }
+        if (svs) glDeleteShader_(svs);
+        if (sfs) glDeleteShader_(sfs);
+
+        if (m_SceneProgram) {
+            m_SceneLocProj = glGetUniformLocation_(m_SceneProgram, "u_Proj");
+            m_SceneLocTime = glGetUniformLocation_(m_SceneProgram, "u_Time");
+            if (glGetUniformBlockIndex_ && glUniformBlockBinding_) {
+                GLuint clipIdx = glGetUniformBlockIndex_(m_SceneProgram, "ClipBlock");
+                if (clipIdx != GL_INVALID_INDEX) glUniformBlockBinding_(m_SceneProgram, clipIdx, 0);
+                GLuint animIdx = glGetUniformBlockIndex_(m_SceneProgram, "AnimBlock");
+                if (animIdx != GL_INVALID_INDEX) glUniformBlockBinding_(m_SceneProgram, animIdx, 1);
+            }
+
+            glGenVertexArrays_(1, &m_SceneVAO);
+            glGenBuffers_(1, &m_SceneVBO);
+            glGenBuffers_(1, &m_AnimUBO);
+
+            glBindBuffer_(GL_UNIFORM_BUFFER, m_AnimUBO);
+            glBufferData_(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(FORGE_MAX_GPU_ANIMS * sizeof(ForgeGpuAnimSlot)), nullptr, GL_DYNAMIC_DRAW);
+            glBindBuffer_(GL_UNIFORM_BUFFER, 0);
+
+            glBindVertexArray_(m_SceneVAO);
+            glBindBuffer_(GL_ARRAY_BUFFER, m_SceneVBO);
+            const GLsizei pStride = static_cast<GLsizei>(sizeof(ForgeGpuPrimitive));
+
+            glEnableVertexAttribArray_(0);
+            glVertexAttribPointer_(0, 4, GL_FLOAT, GL_FALSE, pStride, (void*)offsetof(ForgeGpuPrimitive, x));
+            glVertexAttribDivisor_(0, 1);
+
+            glEnableVertexAttribArray_(1);
+            glVertexAttribIPointer_(1, 1, GL_UNSIGNED_INT, pStride, (void*)offsetof(ForgeGpuPrimitive, colorRGBA));
+            glVertexAttribDivisor_(1, 1);
+
+            glEnableVertexAttribArray_(2);
+            glVertexAttribIPointer_(2, 1, GL_UNSIGNED_INT, pStride, (void*)offsetof(ForgeGpuPrimitive, borderRGBAndClip));
+            glVertexAttribDivisor_(2, 1);
+
+            glEnableVertexAttribArray_(3);
+            glVertexAttribIPointer_(3, 1, GL_UNSIGNED_INT, pStride, (void*)offsetof(ForgeGpuPrimitive, shapePacked));
+            glVertexAttribDivisor_(3, 1);
+
+            glEnableVertexAttribArray_(4);
+            glVertexAttribIPointer_(4, 1, GL_UNSIGNED_INT, pStride, (void*)offsetof(ForgeGpuPrimitive, animAndAux));
+            glVertexAttribDivisor_(4, 1);
+
+            glBindVertexArray_(0);
+            glBindBuffer_(GL_ARRAY_BUFFER, 0);
+        }
+    }
+
     return true;
 }
 
@@ -542,6 +608,12 @@ void ForgeBackend_OpenGL::DestroyPipelineShaders() {
             m_Programs[i] = 0;
         }
     }
+
+    if (m_SceneProgram) { glDeleteProgram_(m_SceneProgram); m_SceneProgram = 0; }
+    if (m_SceneVAO) { glDeleteVertexArrays_(1, &m_SceneVAO); m_SceneVAO = 0; }
+    if (m_SceneVBO) { glDeleteBuffers_(1, &m_SceneVBO); m_SceneVBO = 0; }
+    if (m_AnimUBO) { glDeleteBuffers_(1, &m_AnimUBO); m_AnimUBO = 0; }
+    m_SceneCapacity = 0;
 
     if (m_VAO) { glDeleteVertexArrays_(1, &m_VAO); m_VAO = 0; }
     if (m_VBO) { glDeleteBuffers_(1, &m_VBO); m_VBO = 0; }
@@ -680,7 +752,7 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
             }
         }
 
-        if (cmd.pipeline == ForgePipelineType::Unified && m_ClipUBO && clipRects && cmd.clipCount > 1) {
+        if (m_ClipUBO && clipRects && cmd.clipCount > 1) {
             if (cmd.clipBase != uploadedClipBase || cmd.clipCount != uploadedClipCount) {
                 uint32_t count = cmd.clipCount;
                 if (count > FORGE_MAX_CLIP_RECTS_PER_BATCH) count = FORGE_MAX_CLIP_RECTS_PER_BATCH;
@@ -713,6 +785,99 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
 }
 
 void ForgeBackend_OpenGL::EndFrame() {}
+
+void ForgeBackend_OpenGL::SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
+                                          const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) {
+    m_Stats.sceneUploadBytes = 0;
+    if (!m_GLLoaded || !m_SceneVBO || !data || count == 0) return;
+
+    glBindBuffer_(GL_ARRAY_BUFFER, m_SceneVBO);
+    if (count > m_SceneCapacity) {
+        m_SceneCapacity = count + 256u;
+        glBufferData_(GL_ARRAY_BUFFER,
+                      static_cast<GLsizeiptr>(m_SceneCapacity) * static_cast<GLsizeiptr>(sizeof(ForgeGpuPrimitive)),
+                      nullptr, GL_DYNAMIC_DRAW);
+        const GLsizeiptr fullBytes = static_cast<GLsizeiptr>(count) * static_cast<GLsizeiptr>(sizeof(ForgeGpuPrimitive));
+        glBufferSubData_(GL_ARRAY_BUFFER, 0, fullBytes, data);
+        m_Stats.sceneUploadBytes = static_cast<uint32_t>(fullBytes);
+    } else if (dirtyRanges && rangeCount > 0) {
+        for (uint32_t i = 0; i < rangeCount; ++i) {
+            uint32_t first = dirtyRanges[i].first;
+            uint32_t cnt = dirtyRanges[i].count;
+            if (first >= count) continue;
+            if (first + cnt > count) cnt = count - first;
+            const GLintptr off = static_cast<GLintptr>(first) * static_cast<GLintptr>(sizeof(ForgeGpuPrimitive));
+            const GLsizeiptr sz = static_cast<GLsizeiptr>(cnt) * static_cast<GLsizeiptr>(sizeof(ForgeGpuPrimitive));
+            glBufferSubData_(GL_ARRAY_BUFFER, off, sz, data + first);
+            m_Stats.sceneUploadBytes += static_cast<uint32_t>(sz);
+        }
+    }
+    glBindBuffer_(GL_ARRAY_BUFFER, 0);
+}
+
+void ForgeBackend_OpenGL::SyncGpuAnimSlots(const void* slots, uint32_t slotCount) {
+    if (!m_GLLoaded || !m_AnimUBO || !slots || slotCount == 0) return;
+    uint32_t n = slotCount > FORGE_MAX_GPU_ANIMS ? FORGE_MAX_GPU_ANIMS : slotCount;
+    glBindBuffer_(GL_UNIFORM_BUFFER, m_AnimUBO);
+    glBufferSubData_(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(n * sizeof(ForgeGpuAnimSlot)), slots);
+    glBindBuffer_(GL_UNIFORM_BUFFER, 0);
+}
+
+void ForgeBackend_OpenGL::RenderSceneBuffer(uint32_t count) {
+    if (!m_GLLoaded || !m_SceneProgram || !m_SceneVAO || !glDrawArraysInstanced_ || count == 0) return;
+
+    BackupGLState();
+
+    float scaleX = (m_ScaleX > 0.0f) ? m_ScaleX : 1.0f;
+    float scaleY = (m_ScaleY > 0.0f) ? m_ScaleY : 1.0f;
+    float L = 0.0f;
+    float R = static_cast<float>(m_DisplayWidth) / scaleX;
+    float T = 0.0f;
+    float B = static_cast<float>(m_DisplayHeight) / scaleY;
+    float orthoProj[4][4] = {
+        { 2.0f / (R - L),    0.0f,              0.0f,  0.0f },
+        { 0.0f,              2.0f / (T - B),    0.0f,  0.0f },
+        { 0.0f,              0.0f,             -1.0f,  0.0f },
+        { (R + L) / (L - R), (T + B) / (B - T), 0.0f,  1.0f },
+    };
+
+    if (glViewport_) {
+        glViewport_(0, 0, static_cast<GLsizei>(m_DisplayWidth), static_cast<GLsizei>(m_DisplayHeight));
+    }
+    if (m_AutoClear && glClearColor_ && glClear_) {
+        glClearColor_(m_ClearColor.r, m_ClearColor.g, m_ClearColor.b, m_ClearColor.a);
+        glClear_(GL_COLOR_BUFFER_BIT);
+    }
+
+    glEnable_(GL_BLEND);
+    glBlendFunc_(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable_(GL_CULL_FACE);
+    glDisable_(GL_DEPTH_TEST);
+    glDisable_(GL_SCISSOR_TEST);
+
+    if (glBindBufferBase_) {
+        if (m_ClipUBO) glBindBufferBase_(GL_UNIFORM_BUFFER, 0, m_ClipUBO);
+        if (m_AnimUBO) glBindBufferBase_(GL_UNIFORM_BUFFER, 1, m_AnimUBO);
+    }
+
+    glUseProgram_(m_SceneProgram);
+    if (m_SceneLocProj != -1) {
+        glUniformMatrix4fv_(m_SceneLocProj, 1, GL_FALSE, &orthoProj[0][0]);
+    }
+    if (m_SceneLocTime != -1) {
+        glUniform1f_(m_SceneLocTime, m_GpuTime);
+    }
+
+    glBindVertexArray_(m_SceneVAO);
+    glDrawArraysInstanced_(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(count));
+    m_Stats.drawCallCount = 1;
+    m_Stats.vertexCount = count * 4;
+    m_Stats.indexCount = 0;
+
+    glBindVertexArray_(0);
+    glUseProgram_(0);
+    RestoreGLState();
+}
 
 uint64_t ForgeBackend_OpenGL::CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA) {
     if (!LoadGLFunctions() || !glGenTextures_ || !glBindTexture_ || !glTexParameteri_ || !glTexImage2D_) return 0;

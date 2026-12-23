@@ -141,9 +141,113 @@ void ForgeFont_MSDF::LoadCustomAtlasMetrics(const ForgeGlyphMetrics* glyphs128, 
     m_AtlasTextureHandle = atlasTextureHandle;
 }
 
+namespace {
+
+static inline uint32_t DecodeUTF8(const char*& ptr) noexcept {
+    const unsigned char c0 = static_cast<unsigned char>(*ptr);
+    if (c0 < 0x80u) {
+        ptr += 1;
+        return c0;
+    }
+    if ((c0 & 0xE0u) == 0xC0u && ptr[1]) {
+        uint32_t cp = ((c0 & 0x1Fu) << 6) | (static_cast<unsigned char>(ptr[1]) & 0x3Fu);
+        ptr += 2;
+        return cp;
+    }
+    if ((c0 & 0xF0u) == 0xE0u && ptr[1] && ptr[2]) {
+        uint32_t cp = ((c0 & 0x0Fu) << 12) |
+                      ((static_cast<unsigned char>(ptr[1]) & 0x3Fu) << 6) |
+                      (static_cast<unsigned char>(ptr[2]) & 0x3Fu);
+        ptr += 3;
+        return cp;
+    }
+    if ((c0 & 0xF8u) == 0xF0u && ptr[1] && ptr[2] && ptr[3]) {
+        uint32_t cp = ((c0 & 0x07u) << 18) |
+                      ((static_cast<unsigned char>(ptr[1]) & 0x3Fu) << 12) |
+                      ((static_cast<unsigned char>(ptr[2]) & 0x3Fu) << 6) |
+                      (static_cast<unsigned char>(ptr[3]) & 0x3Fu);
+        ptr += 4;
+        return cp;
+    }
+    ptr += 1;
+    return c0;
+}
+
+} // namespace
+
+bool ForgeFont_MSDF::InsertDynamicGlyph(uint32_t codepoint, const ForgeGlyphMetrics& metrics) noexcept {
+    if (codepoint < 128) {
+        m_StaticGlyphs[codepoint] = metrics;
+        m_StaticGlyphLoaded[codepoint] = true;
+        return true;
+    }
+
+    const size_t mask = FORGE_DYNAMIC_GLYPH_CACHE_SIZE - 1;
+    size_t start = static_cast<size_t>(codepoint * 2654435761u) & mask;
+    DynamicGlyphEntry* lru = &m_DynamicGlyphs[start];
+
+    for (size_t probe = 0; probe < FORGE_DYNAMIC_GLYPH_CACHE_SIZE; ++probe) {
+        DynamicGlyphEntry& e = m_DynamicGlyphs[(start + probe) & mask];
+        if (!e.occupied) {
+            e.codepoint = codepoint;
+            e.metrics = metrics;
+            e.lastUsed = ++m_LruClock;
+            e.occupied = true;
+            m_DynamicGlyphCount++;
+            return true;
+        }
+        if (e.codepoint == codepoint) {
+            e.metrics = metrics;
+            e.lastUsed = ++m_LruClock;
+            return true;
+        }
+        if (e.lastUsed < lru->lastUsed) {
+            lru = &e;
+        }
+    }
+
+    // Cache full: evict least-recently-used slot (zero heap allocations).
+    lru->codepoint = codepoint;
+    lru->metrics = metrics;
+    lru->lastUsed = ++m_LruClock;
+    lru->occupied = true;
+    return true;
+}
+
+const ForgeGlyphMetrics* ForgeFont_MSDF::FindDynamicGlyph(uint32_t codepoint) const noexcept {
+    if (codepoint < 128) {
+        return m_StaticGlyphLoaded[codepoint] ? &m_StaticGlyphs[codepoint] : nullptr;
+    }
+    const size_t mask = FORGE_DYNAMIC_GLYPH_CACHE_SIZE - 1;
+    size_t start = static_cast<size_t>(codepoint * 2654435761u) & mask;
+    for (size_t probe = 0; probe < FORGE_DYNAMIC_GLYPH_CACHE_SIZE; ++probe) {
+        DynamicGlyphEntry& e = m_DynamicGlyphs[(start + probe) & mask];
+        if (!e.occupied) return nullptr;
+        if (e.codepoint == codepoint) {
+            e.lastUsed = ++m_LruClock;
+            return &e.metrics;
+        }
+    }
+    return nullptr;
+}
+
+void ForgeFont_MSDF::ClearDynamicGlyphs() noexcept {
+    for (size_t i = 0; i < FORGE_DYNAMIC_GLYPH_CACHE_SIZE; ++i) {
+        m_DynamicGlyphs[i] = {};
+    }
+    m_DynamicGlyphCount = 0;
+    m_LruClock = 0;
+}
+
 bool ForgeFont_MSDF::GetGlyphMetrics(uint32_t codepoint, ForgeGlyphMetrics* outMetrics) {
+    if (!outMetrics) return false;
     if (codepoint < 128 && m_StaticGlyphLoaded[codepoint]) {
         *outMetrics = m_StaticGlyphs[codepoint];
+        return true;
+    }
+    const ForgeGlyphMetrics* dyn = FindDynamicGlyph(codepoint);
+    if (dyn) {
+        *outMetrics = *dyn;
         return true;
     }
     return false;
@@ -172,13 +276,15 @@ ForgeVec2 ForgeFont_MSDF::MeasureText(const char* text, float fontSize) const {
             continue;
         }
 
-        uint32_t cp = static_cast<uint8_t>(*ptr);
-        if (cp < 128 && m_StaticGlyphLoaded[cp]) {
-            currentLineWidth += m_StaticGlyphs[cp].advanceX * scale;
+        uint32_t cp = DecodeUTF8(ptr);
+        const ForgeGlyphMetrics* gm = (cp < 128 && m_StaticGlyphLoaded[cp])
+                                      ? &m_StaticGlyphs[cp]
+                                      : FindDynamicGlyph(cp);
+        if (gm) {
+            currentLineWidth += gm->advanceX * scale;
         } else {
             currentLineWidth += 7.0f * scale;
         }
-        ptr++;
     }
 
     if (currentLineWidth > maxLineWidth) {
@@ -222,9 +328,12 @@ void ForgeFont_MSDF::AppendTextToDrawList(ForgeDrawList* drawList, const char* t
             continue;
         }
 
-        uint32_t cp = static_cast<uint8_t>(*ptr);
-        if (cp < 128 && m_StaticGlyphLoaded[cp]) {
-            const ForgeGlyphMetrics& m = m_StaticGlyphs[cp];
+        uint32_t cp = DecodeUTF8(ptr);
+        const ForgeGlyphMetrics* gm = (cp < 128 && m_StaticGlyphLoaded[cp])
+                                      ? &m_StaticGlyphs[cp]
+                                      : FindDynamicGlyph(cp);
+        if (gm) {
+            const ForgeGlyphMetrics& m = *gm;
             if (cp != ' ' && m.width > 0.0f && m.height > 0.0f) {
                 ForgeVec2 minPos(curX + m.bearingX * scale, curY + (m_Ascent - m.bearingY) * scale);
                 ForgeVec2 maxPos(minPos.x + m.width * scale, minPos.y + m.height * scale);
@@ -236,7 +345,6 @@ void ForgeFont_MSDF::AppendTextToDrawList(ForgeDrawList* drawList, const char* t
         } else {
             curX += 7.0f * scale;
         }
-        ptr++;
     }
 }
 

@@ -31,6 +31,9 @@ extern void RegisterAnimTests();
 extern void RegisterNavTests();
 extern void RegisterDrawCacheTests();
 extern void RegisterHUDBlueprintTests();
+extern void RegisterSignalTests();
+extern void RegisterSceneBufferTests();
+extern void RegisterSemanticsTests();
 
 int main() {
     GetTestRegistry().clear();
@@ -48,6 +51,9 @@ int main() {
     RegisterNavTests();
     RegisterDrawCacheTests();
     RegisterHUDBlueprintTests();
+    RegisterSignalTests();
+    RegisterSceneBufferTests();
+    RegisterSemanticsTests();
 
     size_t passed = 0;
     size_t failed = 0;

@@ -19,6 +19,7 @@ class ForgePipelines {
 public:
     static ForgeShaderSource GetShaderSource(ForgePipelineType pipeline,
                                              ForgeShaderProfile profile = ForgeShaderProfile::GLSL_330_Core);
+    static ForgeShaderSource GetSceneShaderSource(ForgeShaderProfile profile = ForgeShaderProfile::GLSL_330_Core);
 };
 
 }

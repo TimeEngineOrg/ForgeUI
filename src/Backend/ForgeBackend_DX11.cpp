@@ -1,4 +1,5 @@
 #include "ForgeUI/Backend/ForgeBackend_DX11.h"
+#include "ForgeUI/Core/ForgeGpuAnim.h"
 
 #if defined(_WIN32) && defined(FORGE_HAS_DX11) && FORGE_HAS_DX11
 
@@ -27,9 +28,11 @@ struct alignas(16) DX11FrameConstants {
     int32_t textMode;
     float pxRange;
     float atlasInvSize[2];
+    float gpuTime;
+    float _pad[3];
 };
 
-static_assert(sizeof(DX11FrameConstants) == 80, "DX11FrameConstants must be 16-byte aligned");
+static_assert(sizeof(DX11FrameConstants) == 96, "DX11FrameConstants must be 16-byte aligned");
 
 struct DX11StateBackup {
     UINT scissorRectsCount = 0;
@@ -113,10 +116,22 @@ cbuffer FrameConstants : register(b0) {
     int u_TextMode;
     float u_PxRange;
     float2 u_AtlasInvSize;
+    float u_Time;
+    float3 u_Pad;
 };
 
 cbuffer ClipBlock : register(b1) {
     float4 u_ClipRects[128];
+};
+
+struct GpuAnimSlot {
+    float4 startVal;
+    float4 targetVal;
+    float4 meta;
+};
+
+cbuffer AnimBlock : register(b2) {
+    GpuAnimSlot u_Anims[256];
 };
 
 Texture2D u_Texture : register(t0);
@@ -287,6 +302,188 @@ float4 PSMain(PSInput input) : SV_TARGET {
 
     return float4(input.v_Color.rgb, input.v_Color.a * alpha * clipMask);
 }
+
+float4 PS_SDF(PSInput input) : SV_TARGET {
+    float clipMask = 1.0;
+    if (input.v_Clip != 0u) {
+        float4 clip = u_ClipRects[input.v_Clip];
+        float2 cMin = step(clip.xy, input.v_Pos);
+        float2 cMax = step(input.v_Pos, clip.zw);
+        clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    }
+
+    if (input.v_Shape == 0u) {
+        return float4(input.v_Color.rgb, input.v_Color.a * clipMask);
+    }
+
+    float2 uvDeriv = fwidth(input.v_UV);
+    float alpha = 1.0;
+
+    if (input.v_Shape == 1u) {
+        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
+        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+    } else if (input.v_Shape == 2u) {
+        float d = length(input.v_UV) - input.v_Param.x;
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+    } else if (input.v_Shape == 3u) {
+        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
+        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
+        float w = max(input.v_Param.y, 0.5);
+        float aa = max(max(uvDeriv.x, uvDeriv.y), 0.7);
+        float outer = clamp(0.5 - d / aa, 0.0, 1.0);
+        float inner = clamp(0.5 - (d + w) / aa, 0.0, 1.0);
+        alpha = outer * (1.0 - inner);
+    } else if (input.v_Shape == 4u) {
+        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
+        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
+        float blur = max(input.v_Param.y, 1.0);
+        alpha = 1.0 - smoothstep(-blur * 0.25, blur, d);
+        alpha *= alpha;
+    } else if (input.v_Shape == 7u) {
+        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
+        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+        float w = max(input.v_Param.y, 0.5);
+        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
+        float bA = input.v_BorderColor.a * (1.0 - innerAlpha);
+        float fA = input.v_Color.a * innerAlpha;
+        float outA = bA + fA * (1.0 - bA);
+        float3 outRGB = (outA > 1e-5) ? (input.v_BorderColor.rgb * bA + input.v_Color.rgb * fA * (1.0 - bA)) / outA : input.v_Color.rgb;
+        return float4(outRGB, outA * outerAlpha * clipMask);
+    }
+
+    return float4(input.v_Color.rgb, input.v_Color.a * alpha * clipMask);
+}
+
+float4 PS_Text(PSInput input) : SV_TARGET {
+    float clipMask = 1.0;
+    if (input.v_Clip != 0u) {
+        float4 clip = u_ClipRects[input.v_Clip];
+        float2 cMin = step(clip.xy, input.v_Pos);
+        float2 cMax = step(input.v_Pos, clip.zw);
+        clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    }
+
+    float4 s = u_Texture.Sample(u_Sampler, input.v_UV);
+    float alpha;
+    if (u_TextMode == 1) {
+        float2 uvDeriv = fwidth(input.v_UV);
+        float sd = Median(s.r, s.g, s.b);
+        float2 unitRange = float2(u_PxRange, u_PxRange) * u_AtlasInvSize;
+        float2 screenTexSize = float2(1.0, 1.0) / max(uvDeriv, float2(1e-6, 1e-6));
+        float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
+        float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
+        alpha = t * (1.14 - 0.14 * t);
+    } else {
+        alpha = s.a;
+    }
+    return float4(input.v_Color.rgb, input.v_Color.a * alpha * clipMask);
+}
+
+float4 PS_Textured(PSInput input) : SV_TARGET {
+    float clipMask = 1.0;
+    if (input.v_Clip != 0u) {
+        float4 clip = u_ClipRects[input.v_Clip];
+        float2 cMin = step(clip.xy, input.v_Pos);
+        float2 cMax = step(input.v_Pos, clip.zw);
+        clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
+    }
+    float4 tex = u_Texture.Sample(u_Sampler, input.v_UV);
+    return float4(tex.rgb * input.v_Color.rgb, tex.a * input.v_Color.a * clipMask);
+}
+
+struct SceneVSInput {
+    float4 rect             : RECT0;
+    uint colorRGBA          : COLOR0;
+    uint borderRGBAndClip   : BORDERCLIP0;
+    uint shapePacked        : SHAPEPACKED0;
+    uint animAndAux         : ANIMAUX0;
+    uint vertexId           : SV_VertexID;
+};
+
+float EvalAnimFactor(float4 meta, float now) {
+    float elapsed = now - meta.x;
+    if (elapsed <= 0.0) return 0.0;
+    uint curve = asuint(meta.z);
+    float dur = max(meta.y, 1e-5);
+    if (curve == 1u) {
+        return saturate(elapsed / dur);
+    } else if (curve == 2u) {
+        float u = saturate(elapsed / dur);
+        float inv = 1.0 - u;
+        return 1.0 - inv * inv * inv;
+    } else if (curve == 3u) {
+        float f = 1.0 - exp(-dur * elapsed);
+        return (f >= 0.9995) ? 1.0 : f;
+    } else if (curve == 4u) {
+        float wt = dur * elapsed;
+        float f = 1.0 - (1.0 + wt) * exp(-wt);
+        return (f >= 0.9995) ? 1.0 : f;
+    }
+    return 1.0;
+}
+
+PSInput VSSceneMain(SceneVSInput input) {
+    float4 rect = input.rect;
+    float4 col = float4(
+        float((input.colorRGBA >>  0u) & 0xFFu) / 255.0,
+        float((input.colorRGBA >>  8u) & 0xFFu) / 255.0,
+        float((input.colorRGBA >> 16u) & 0xFFu) / 255.0,
+        float((input.colorRGBA >> 24u) & 0xFFu) / 255.0
+    );
+    uint shapePacked = input.shapePacked;
+
+    uint animSlot = input.animAndAux & 0xFFFFu;
+    if (animSlot > 0u && animSlot <= 256u) {
+        GpuAnimSlot slot = u_Anims[animSlot - 1u];
+        uint curve = asuint(slot.meta.z);
+        if (curve != 0u) {
+            float f = EvalAnimFactor(slot.meta, u_Time);
+            float4 val = lerp(slot.startVal, slot.targetVal, f);
+            uint field = asuint(slot.meta.w);
+            if (field == 0u) {
+                col.a = saturate(val.x);
+            } else if (field == 1u) {
+                col = saturate(val);
+            } else if (field == 2u) {
+                rect.z *= saturate(val.x);
+            } else if (field == 3u) {
+                uint prQ = (uint)(saturate(val.x) * 255.0 + 0.5);
+                shapePacked = (shapePacked & 0xFFFFFF00u) | (prQ & 0xFFu);
+            } else if (field == 4u) {
+                rect.xy += val.xy;
+            }
+        }
+    }
+
+    float2 corner = float2(float(input.vertexId & 1u), float((input.vertexId >> 1u) & 1u));
+    float2 pos = rect.xy + corner * rect.zw;
+
+    PSInput o;
+    o.v_Pos = pos;
+    o.v_UV = (corner - float2(0.5, 0.5)) * rect.zw;
+    o.v_Color = col;
+    o.v_BorderColor = float4(
+        float((input.borderRGBAndClip >>  7u) & 0xFFu) / 255.0,
+        float((input.borderRGBAndClip >> 15u) & 0xFFu) / 255.0,
+        float((input.borderRGBAndClip >> 23u) & 0xFFu) / 255.0,
+        float((shapePacked >> 24u) & 0xFFu) / 255.0
+    );
+    o.v_Half = rect.zw * 0.5;
+    o.v_Param = float2(
+        float(shapePacked & 0xFFu) * 0.5,
+        float((shapePacked >> 8u) & 0xFFu) * 0.5
+    );
+    o.v_Shape = (shapePacked >> 16u) & 0xFu;
+    o.v_Mask  = (shapePacked >> 20u) & 0xFu;
+    o.v_Clip  = input.borderRGBAndClip & 0x7Fu;
+    o.position = mul(u_Proj, float4(pos, 0.0, 1.0));
+    return o;
+}
 )";
 
 static void ExpandRGBToRGBA(uint32_t width, uint32_t height, const uint8_t* rgb, std::vector<uint8_t>& outRgba) {
@@ -306,8 +503,14 @@ ForgeBackend_DX11::ForgeBackend_DX11()
     : m_Device(nullptr)
     , m_Context(nullptr)
     , m_VertexShader(nullptr)
-    , m_PixelShader(nullptr)
+    , m_PixelShaders{}
     , m_InputLayout(nullptr)
+    , m_SceneVS(nullptr)
+    , m_SceneInputLayout(nullptr)
+    , m_SceneBuffer(nullptr)
+    , m_AnimCB(nullptr)
+    , m_SceneCapacity(0)
+    , m_GpuTime(0.0f)
     , m_FrameCB(nullptr)
     , m_ClipCB(nullptr)
     , m_VertexBuffer(nullptr)
@@ -378,22 +581,9 @@ bool ForgeBackend_DX11::CreateDeviceObjects() {
         return false;
     }
 
-    hr = D3DCompile(s_DX11UnifiedHLSL, hlslLen, "ForgeUI_DX11", nullptr, nullptr,
-                    "PSMain", "ps_5_0", 0, 0, &psBlob, &errBlob);
-    if (FAILED(hr)) {
-        if (errBlob) {
-            printf("[ForgeUI DX11 Error] PS compilation failed:\n%s\n",
-                   static_cast<const char*>(errBlob->GetBufferPointer()));
-            SafeRelease(errBlob);
-        }
-        SafeRelease(vsBlob);
-        return false;
-    }
-
     hr = m_Device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &m_VertexShader);
     if (FAILED(hr)) {
         SafeRelease(vsBlob);
-        SafeRelease(psBlob);
         return false;
     }
 
@@ -410,16 +600,36 @@ bool ForgeBackend_DX11::CreateDeviceObjects() {
                                      vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), &m_InputLayout);
     SafeRelease(vsBlob);
     if (FAILED(hr)) {
-        SafeRelease(psBlob);
         InvalidateDeviceObjects();
         return false;
     }
 
-    hr = m_Device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &m_PixelShader);
-    SafeRelease(psBlob);
-    if (FAILED(hr)) {
-        InvalidateDeviceObjects();
-        return false;
+    static const char* kPSEntries[static_cast<size_t>(ForgePipelineType::Count)] = {
+        "PS_SDF",
+        "PS_Text",
+        "PS_Textured",
+        "PSMain"
+    };
+    for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
+        psBlob = nullptr;
+        errBlob = nullptr;
+        hr = D3DCompile(s_DX11UnifiedHLSL, hlslLen, "ForgeUI_DX11", nullptr, nullptr,
+                        kPSEntries[i], "ps_5_0", 0, 0, &psBlob, &errBlob);
+        if (FAILED(hr)) {
+            if (errBlob) {
+                printf("[ForgeUI DX11 Error] PS (%s) compilation failed:\n%s\n",
+                       kPSEntries[i], static_cast<const char*>(errBlob->GetBufferPointer()));
+                SafeRelease(errBlob);
+            }
+            InvalidateDeviceObjects();
+            return false;
+        }
+        hr = m_Device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &m_PixelShaders[i]);
+        SafeRelease(psBlob);
+        if (FAILED(hr)) {
+            InvalidateDeviceObjects();
+            return false;
+        }
     }
 
     // Constant buffer: frame uniforms
@@ -438,6 +648,37 @@ bool ForgeBackend_DX11::CreateDeviceObjects() {
     if (FAILED(m_Device->CreateBuffer(&cbDesc, nullptr, &m_ClipCB))) {
         InvalidateDeviceObjects();
         return false;
+    }
+
+    // Constant buffer: GPU closed-form animation slots (12 KiB)
+    cbDesc.ByteWidth = FORGE_MAX_GPU_ANIMS * sizeof(ForgeGpuAnimSlot);
+    if (FAILED(m_Device->CreateBuffer(&cbDesc, nullptr, &m_AnimCB))) {
+        InvalidateDeviceObjects();
+        return false;
+    }
+
+    // Instanced scene-buffer vertex shader & per-instance input layout
+    ID3DBlob* sceneVsBlob = nullptr;
+    errBlob = nullptr;
+    hr = D3DCompile(s_DX11UnifiedHLSL, hlslLen, "ForgeUI_DX11_Scene", nullptr, nullptr,
+                    "VSSceneMain", "vs_5_0", 0, 0, &sceneVsBlob, &errBlob);
+    if (SUCCEEDED(hr) && sceneVsBlob) {
+        if (SUCCEEDED(m_Device->CreateVertexShader(sceneVsBlob->GetBufferPointer(), sceneVsBlob->GetBufferSize(), nullptr, &m_SceneVS))) {
+            D3D11_INPUT_ELEMENT_DESC sceneDesc[] = {
+                { "RECT",        0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(ForgeGpuPrimitive, x),                D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                { "COLOR",       0, DXGI_FORMAT_R32_UINT,           0, offsetof(ForgeGpuPrimitive, colorRGBA),        D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                { "BORDERCLIP",  0, DXGI_FORMAT_R32_UINT,           0, offsetof(ForgeGpuPrimitive, borderRGBAndClip), D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                { "SHAPEPACKED", 0, DXGI_FORMAT_R32_UINT,           0, offsetof(ForgeGpuPrimitive, shapePacked),      D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                { "ANIMAUX",     0, DXGI_FORMAT_R32_UINT,           0, offsetof(ForgeGpuPrimitive, animAndAux),       D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+            };
+            m_Device->CreateInputLayout(sceneDesc, ARRAYSIZE(sceneDesc),
+                                        sceneVsBlob->GetBufferPointer(), sceneVsBlob->GetBufferSize(), &m_SceneInputLayout);
+        }
+        SafeRelease(sceneVsBlob);
+    } else if (errBlob) {
+        printf("[ForgeUI DX11 Error] Scene VS compilation failed:\n%s\n",
+               static_cast<const char*>(errBlob->GetBufferPointer()));
+        SafeRelease(errBlob);
     }
 
     // Blend state (standard straight alpha blending matching OpenGL GL_SRC_ALPHA / GL_ONE_MINUS_SRC_ALPHA)
@@ -496,8 +737,15 @@ bool ForgeBackend_DX11::CreateDeviceObjects() {
 
 void ForgeBackend_DX11::InvalidateDeviceObjects() {
     SafeRelease(m_VertexShader);
-    SafeRelease(m_PixelShader);
+    for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
+        SafeRelease(m_PixelShaders[i]);
+    }
     SafeRelease(m_InputLayout);
+    SafeRelease(m_SceneVS);
+    SafeRelease(m_SceneInputLayout);
+    SafeRelease(m_SceneBuffer);
+    SafeRelease(m_AnimCB);
+    m_SceneCapacity = 0;
     SafeRelease(m_FrameCB);
     SafeRelease(m_ClipCB);
     SafeRelease(m_VertexBuffer);
@@ -651,7 +899,6 @@ void ForgeBackend_DX11::RenderDrawList(const ForgeDrawList* drawList) {
 
     m_Context->VSSetShader(m_VertexShader, nullptr, 0);
     m_Context->VSSetConstantBuffers(0, 1, &m_FrameCB);
-    m_Context->PSSetShader(m_PixelShader, nullptr, 0);
     ID3D11Buffer* psCBs[2] = { m_FrameCB, m_ClipCB };
     m_Context->PSSetConstantBuffers(0, 2, psCBs);
     m_Context->PSSetSamplers(0, 1, &m_SamplerState);
@@ -661,6 +908,7 @@ void ForgeBackend_DX11::RenderDrawList(const ForgeDrawList* drawList) {
     uint32_t uploadedClipBase = 0xFFFFFFFFu;
     uint32_t uploadedClipCount = 0;
     uint64_t currentTexture = static_cast<uint64_t>(-1);
+    uint32_t currentPipe = 0xFFFFFFFFu;
 
     const uint32_t cmdCount = drawList->GetCommandCount();
     const ForgeDrawCmd* cmds = drawList->GetCommands();
@@ -670,9 +918,19 @@ void ForgeBackend_DX11::RenderDrawList(const ForgeDrawList* drawList) {
         if (cmd.reserved != 0) {
             drawList->InvokeCallback(cmd);
             currentTexture = static_cast<uint64_t>(-1);
+            currentPipe = 0xFFFFFFFFu;
             continue;
         }
         if (cmd.elemCount == 0) continue;
+
+        uint32_t pipeIdx = static_cast<uint32_t>(cmd.pipeline);
+        if (pipeIdx >= static_cast<uint32_t>(ForgePipelineType::Count)) {
+            pipeIdx = static_cast<uint32_t>(ForgePipelineType::Unified);
+        }
+        if (pipeIdx != currentPipe) {
+            m_Context->PSSetShader(m_PixelShaders[pipeIdx], nullptr, 0);
+            currentPipe = pipeIdx;
+        }
 
         if (clipRects && cmd.clipCount > 0 &&
             (cmd.clipBase != uploadedClipBase || cmd.clipCount != uploadedClipCount)) {
@@ -702,6 +960,126 @@ void ForgeBackend_DX11::RenderDrawList(const ForgeDrawList* drawList) {
 }
 
 void ForgeBackend_DX11::EndFrame() {}
+
+void ForgeBackend_DX11::SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
+                                        const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) {
+    m_Stats.sceneUploadBytes = 0;
+    if (!m_Device || !m_Context || !data || count == 0) return;
+    if (!m_SceneVS && !CreateDeviceObjects()) return;
+
+    if (!m_SceneBuffer || count > m_SceneCapacity) {
+        SafeRelease(m_SceneBuffer);
+        m_SceneCapacity = count + 256u;
+        D3D11_BUFFER_DESC desc{};
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.ByteWidth = m_SceneCapacity * static_cast<UINT>(sizeof(ForgeGpuPrimitive));
+        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        if (FAILED(m_Device->CreateBuffer(&desc, nullptr, &m_SceneBuffer))) {
+            m_SceneCapacity = 0;
+            return;
+        }
+        D3D11_BOX box{};
+        box.left = 0;
+        box.right = count * static_cast<UINT>(sizeof(ForgeGpuPrimitive));
+        box.top = 0; box.bottom = 1; box.front = 0; box.back = 1;
+        m_Context->UpdateSubresource(m_SceneBuffer, 0, &box, data, 0, 0);
+        m_Stats.sceneUploadBytes = box.right;
+    } else if (dirtyRanges && rangeCount > 0) {
+        for (uint32_t i = 0; i < rangeCount; ++i) {
+            uint32_t first = dirtyRanges[i].first;
+            uint32_t cnt = dirtyRanges[i].count;
+            if (first >= count) continue;
+            if (first + cnt > count) cnt = count - first;
+            D3D11_BOX box{};
+            box.left = first * static_cast<UINT>(sizeof(ForgeGpuPrimitive));
+            box.right = (first + cnt) * static_cast<UINT>(sizeof(ForgeGpuPrimitive));
+            box.top = 0; box.bottom = 1; box.front = 0; box.back = 1;
+            m_Context->UpdateSubresource(m_SceneBuffer, 0, &box, data + first, 0, 0);
+            m_Stats.sceneUploadBytes += (box.right - box.left);
+        }
+    }
+}
+
+void ForgeBackend_DX11::SyncGpuAnimSlots(const void* slots, uint32_t slotCount) {
+    if (!m_Context || !m_AnimCB || !slots || slotCount == 0) return;
+    uint32_t n = slotCount > FORGE_MAX_GPU_ANIMS ? FORGE_MAX_GPU_ANIMS : slotCount;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(m_Context->Map(m_AnimCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, slots, static_cast<size_t>(n) * sizeof(ForgeGpuAnimSlot));
+        m_Context->Unmap(m_AnimCB, 0);
+    }
+}
+
+void ForgeBackend_DX11::RenderSceneBuffer(uint32_t count) {
+    if (!m_Device || !m_Context || !m_SceneVS || !m_SceneInputLayout || !m_SceneBuffer || count == 0) return;
+
+    DX11StateBackup backup;
+    backup.Capture(m_Context);
+
+    if (m_AutoClear) {
+        ID3D11RenderTargetView* rtv = nullptr;
+        m_Context->OMGetRenderTargets(1, &rtv, nullptr);
+        if (rtv) {
+            const float clearRGBA[4] = { m_ClearColor.r, m_ClearColor.g, m_ClearColor.b, m_ClearColor.a };
+            m_Context->ClearRenderTargetView(rtv, clearRGBA);
+            SafeRelease(rtv);
+        }
+    }
+
+    const float scaleX = (m_ScaleX > 0.0f) ? m_ScaleX : 1.0f;
+    const float scaleY = (m_ScaleY > 0.0f) ? m_ScaleY : 1.0f;
+    const float L = 0.0f;
+    const float R = static_cast<float>(m_DisplayWidth) / scaleX;
+    const float T = 0.0f;
+    const float B = static_cast<float>(m_DisplayHeight) / scaleY;
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(m_Context->Map(m_FrameCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        auto* cb = static_cast<DX11FrameConstants*>(mapped.pData);
+        cb->proj[0][0] = 2.0f / (R - L);     cb->proj[0][1] = 0.0f;               cb->proj[0][2] = 0.0f; cb->proj[0][3] = (R + L) / (L - R);
+        cb->proj[1][0] = 0.0f;               cb->proj[1][1] = 2.0f / (T - B);     cb->proj[1][2] = 0.0f; cb->proj[1][3] = (T + B) / (B - T);
+        cb->proj[2][0] = 0.0f;               cb->proj[2][1] = 0.0f;               cb->proj[2][2] = 0.5f; cb->proj[2][3] = 0.5f;
+        cb->proj[3][0] = 0.0f;               cb->proj[3][1] = 0.0f;               cb->proj[3][2] = 0.0f; cb->proj[3][3] = 1.0f;
+        cb->textMode = m_TextMode;
+        cb->pxRange = m_PxRange;
+        cb->atlasInvSize[0] = m_AtlasInvSize;
+        cb->atlasInvSize[1] = m_AtlasInvSize;
+        cb->gpuTime = m_GpuTime;
+        m_Context->Unmap(m_FrameCB, 0);
+    }
+
+    D3D11_VIEWPORT vp{};
+    vp.Width = static_cast<float>(m_DisplayWidth);
+    vp.Height = static_cast<float>(m_DisplayHeight);
+    vp.MinDepth = 0.0f;
+    vp.MaxDepth = 1.0f;
+    m_Context->RSSetViewports(1, &vp);
+    m_Context->RSSetState(m_RasterizerState);
+
+    const float blendFactor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    m_Context->OMSetBlendState(m_BlendState, blendFactor, 0xFFFFFFFFu);
+    m_Context->OMSetDepthStencilState(m_DepthStencilState, 0);
+
+    UINT stride = sizeof(ForgeGpuPrimitive);
+    UINT offset = 0;
+    m_Context->IASetInputLayout(m_SceneInputLayout);
+    m_Context->IASetVertexBuffers(0, 1, &m_SceneBuffer, &stride, &offset);
+    m_Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+    ID3D11Buffer* vsCBs[3] = { m_FrameCB, m_ClipCB, m_AnimCB };
+    m_Context->VSSetShader(m_SceneVS, nullptr, 0);
+    m_Context->VSSetConstantBuffers(0, 3, vsCBs);
+    m_Context->PSSetShader(m_PixelShaders[static_cast<size_t>(ForgePipelineType::Unified)], nullptr, 0);
+    ID3D11Buffer* psCBs[2] = { m_FrameCB, m_ClipCB };
+    m_Context->PSSetConstantBuffers(0, 2, psCBs);
+
+    m_Context->DrawInstanced(4, count, 0, 0);
+    m_Stats.drawCallCount = 1;
+    m_Stats.vertexCount = count * 4;
+    m_Stats.indexCount = 0;
+
+    backup.Restore(m_Context);
+}
 
 uint64_t ForgeBackend_DX11::CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA) {
     if (!m_Device || width == 0 || height == 0) return 0;

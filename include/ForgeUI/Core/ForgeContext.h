@@ -6,7 +6,10 @@
 #include "ForgeStorage.h"
 #include "ForgeInput.h"
 #include "ForgeAnim.h"
+#include "ForgeGpuAnim.h"
 #include "ForgeNav.h"
+#include "ForgeSignal.h"
+#include "ForgeSemantics.h"
 #include "ForgeTheme.h"
 #include "../Render/ForgeDrawList.h"
 #include "../Render/ForgeDrawCache.h"
@@ -40,8 +43,11 @@ public:
     void EndFrame() noexcept;
 
     void SetRootDimensions(float width, float height) noexcept {
-        m_rootWidth = width;
-        m_rootHeight = height;
+        if (m_rootWidth != width || m_rootHeight != height) {
+            m_rootWidth = width;
+            m_rootHeight = height;
+            m_dirtyVisual = true;
+        }
     }
 
     void ComputeLayout(float rootWidth, float rootHeight) noexcept;
@@ -88,9 +94,27 @@ public:
     ForgeDrawCache& GetDrawCache() noexcept { return m_drawCache; }
     const ForgeDrawCache& GetDrawCache() const noexcept { return m_drawCache; }
 
+    ForgeSignalTable& GetSignals() noexcept { return m_signals; }
+    const ForgeSignalTable& GetSignals() const noexcept { return m_signals; }
+
+    ForgeGpuAnimTable& GetGpuAnimTable() noexcept { return m_gpuAnims; }
+    const ForgeGpuAnimTable& GetGpuAnimTable() const noexcept { return m_gpuAnims; }
+
+    ForgeSemantics& GetSemantics() noexcept { return m_semantics; }
+    const ForgeSemantics& GetSemantics() const noexcept { return m_semantics; }
+    void EnableSemantics(bool enable) noexcept { m_semantics.SetEnabled(enable); }
+    bool IsSemanticsEnabled() const noexcept { return m_semantics.IsEnabled(); }
+
+    void SetTime(double seconds) noexcept { m_timeSeconds = seconds; }
+    double GetTime() const noexcept { return m_timeSeconds; }
+
+    bool HasPendingFrameWork() const noexcept;
+    void MarkFramePresented() noexcept;
+    void RequestRedraw() noexcept { m_dirtyVisual = true; }
+
     ForgeTheme& GetTheme() noexcept { return m_theme; }
     const ForgeTheme& GetTheme() const noexcept { return m_theme; }
-    void SetTheme(const ForgeTheme& theme) noexcept { m_theme = theme; }
+    void SetTheme(const ForgeTheme& theme) noexcept { m_theme = theme; m_dirtyVisual = true; }
 
     void SetDeltaTime(float dt) noexcept { m_deltaTime = dt > 0.0f ? dt : 0.0f; }
     float GetDeltaTime() const noexcept { return m_deltaTime; }
@@ -183,9 +207,14 @@ private:
     ForgeAnimTable m_animTable;
     ForgeNavSystem m_nav;
     ForgeDrawCache m_drawCache;
+    ForgeSignalTable m_signals;
+    ForgeGpuAnimTable m_gpuAnims;
+    ForgeSemantics m_semantics;
     ForgeTheme m_theme;
     ForgeDrawList m_drawList;
     float m_deltaTime = 1.0f / 60.0f;
+    double m_timeSeconds = 0.0;
+    bool m_dirtyVisual = true;
     ForgeFont_MSDF m_font;
     ForgeFont_MSDF* m_registeredFonts[FORGE_MAX_REGISTERED_FONTS] = {nullptr};
     size_t m_registeredFontCount = 1; // slot 0 is always m_font

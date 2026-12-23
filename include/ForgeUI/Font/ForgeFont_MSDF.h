@@ -60,9 +60,26 @@ public:
     bool IsMSDF() const { return m_IsMSDF; }
     float GetPxRange() const { return m_PxRange; }
 
+    // Fixed-capacity dynamic LRU cache for non-ASCII / Unicode codepoints (>= 128).
+    static constexpr size_t FORGE_DYNAMIC_GLYPH_CACHE_SIZE = 1024;
+    bool InsertDynamicGlyph(uint32_t codepoint, const ForgeGlyphMetrics& metrics) noexcept;
+    const ForgeGlyphMetrics* FindDynamicGlyph(uint32_t codepoint) const noexcept;
+    void ClearDynamicGlyphs() noexcept;
+    size_t GetDynamicGlyphCount() const noexcept { return m_DynamicGlyphCount; }
+
+    void SetTextShaper(const IForgeTextShaper* shaper) noexcept { m_Shaper = shaper; }
+    const IForgeTextShaper* GetTextShaper() const noexcept { return m_Shaper; }
+
     ForgeAtlasAllocator* GetDynamicAtlasAllocator() { return &m_AtlasAllocator; }
 
 private:
+    struct DynamicGlyphEntry {
+        uint32_t codepoint = 0;
+        uint64_t lastUsed = 0;
+        ForgeGlyphMetrics metrics{};
+        bool occupied = false;
+    };
+
     ForgeArena* m_Arena;
     uint64_t m_AtlasTextureHandle;
     float m_LineHeight;
@@ -73,6 +90,11 @@ private:
 
     ForgeGlyphMetrics m_StaticGlyphs[128];
     bool m_StaticGlyphLoaded[128];
+
+    mutable DynamicGlyphEntry m_DynamicGlyphs[FORGE_DYNAMIC_GLYPH_CACHE_SIZE]{};
+    mutable uint64_t m_LruClock = 0;
+    size_t m_DynamicGlyphCount = 0;
+    const IForgeTextShaper* m_Shaper = nullptr;
 
     ForgeAtlasAllocator m_AtlasAllocator;
 };

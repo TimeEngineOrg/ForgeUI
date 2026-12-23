@@ -14,6 +14,11 @@ enum class ForgePipelineType : uint8_t {
     Count
 };
 
+enum class ForgeBatchingMode : uint8_t {
+    SingleDrawCall = 0,
+    SpecializedFastPath = 1
+};
+
 enum class ForgeShapeType : uint8_t {
     Rectangle = 0,
     RoundedRect = 1,
@@ -160,6 +165,9 @@ public:
     void Reset();
     bool Reserve(uint32_t maxVertices, uint32_t maxIndices, uint32_t maxCommands = 0, uint32_t maxClips = 0);
 
+    void SetBatchingMode(ForgeBatchingMode mode) noexcept { m_BatchingMode = mode; }
+    ForgeBatchingMode GetBatchingMode() const noexcept { return m_BatchingMode; }
+
     void PushClipRect(const ForgeVec4& clipRect);
     void PopClipRect();
     ForgeVec4 CurrentClipRect() const;
@@ -250,6 +258,8 @@ private:
 
     ForgeDrawCallbackEntry m_Callbacks[FORGE_MAX_DRAW_CALLBACKS]{};
     uint32_t m_CallbackCount = 0;
+
+    ForgeBatchingMode m_BatchingMode = ForgeBatchingMode::SingleDrawCall;
 
     void (*m_GrowthCb)(void*) = nullptr;
     void* m_GrowthUser = nullptr;

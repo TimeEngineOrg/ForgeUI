@@ -31,7 +31,7 @@ ForgeBackend_Vulkan::ForgeBackend_Vulkan()
     , m_TextureSetLayout(VK_NULL_HANDLE)
     , m_DescriptorPool(VK_NULL_HANDLE)
     , m_PipelineLayout(VK_NULL_HANDLE)
-    , m_Pipeline(VK_NULL_HANDLE)
+    , m_Pipelines{}
     , m_Sampler(VK_NULL_HANDLE)
     , m_Frames{}
     , m_DisplayWidth(1920)
@@ -323,13 +323,41 @@ bool ForgeBackend_Vulkan::CreatePipeline() {
     gpInfo.renderPass = m_Info.renderPass;
     gpInfo.subpass = m_Info.subpass;
 
-    VkResult res = vkCreateGraphicsPipelines(m_Info.device, VK_NULL_HANDLE, 1, &gpInfo, nullptr, &m_Pipeline);
-    vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
+    VkResult res = vkCreateGraphicsPipelines(m_Info.device, VK_NULL_HANDLE, 1, &gpInfo, nullptr,
+                                             &m_Pipelines[static_cast<size_t>(ForgePipelineType::Unified)]);
     vkDestroyShaderModule(m_Info.device, fsMod, nullptr);
     if (res != VK_SUCCESS) {
+        vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
         DestroyPipeline();
         return false;
     }
+
+    for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
+        if (i == static_cast<size_t>(ForgePipelineType::Unified)) continue;
+        if (m_Info.fragSpirvPerPipeline[i] && m_Info.fragSpirvSizesPerPipeline[i] > 0) {
+            VkShaderModuleCreateInfo subFsInfo{};
+            subFsInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+            subFsInfo.codeSize = m_Info.fragSpirvSizesPerPipeline[i];
+            subFsInfo.pCode = m_Info.fragSpirvPerPipeline[i];
+            VkShaderModule subFsMod = VK_NULL_HANDLE;
+            if (vkCreateShaderModule(m_Info.device, &subFsInfo, nullptr, &subFsMod) != VK_SUCCESS) {
+                vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
+                DestroyPipeline();
+                return false;
+            }
+            stages[1].module = subFsMod;
+            VkResult subRes = vkCreateGraphicsPipelines(m_Info.device, VK_NULL_HANDLE, 1, &gpInfo, nullptr, &m_Pipelines[i]);
+            vkDestroyShaderModule(m_Info.device, subFsMod, nullptr);
+            if (subRes != VK_SUCCESS) {
+                vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
+                DestroyPipeline();
+                return false;
+            }
+        } else {
+            m_Pipelines[i] = VK_NULL_HANDLE;
+        }
+    }
+    vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
 
     VkSamplerCreateInfo sInfo{};
     sInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -415,15 +443,23 @@ void ForgeBackend_Vulkan::DestroyPipeline() {
         frame = {};
     }
 
+    if (m_SceneBuffer) { vkDestroyBuffer(m_Info.device, m_SceneBuffer, nullptr); m_SceneBuffer = VK_NULL_HANDLE; }
+    if (m_SceneMemory) { vkFreeMemory(m_Info.device, m_SceneMemory, nullptr); m_SceneMemory = VK_NULL_HANDLE; }
+    m_SceneCapacity = 0;
+
     if (m_Sampler) vkDestroySampler(m_Info.device, m_Sampler, nullptr);
-    if (m_Pipeline) vkDestroyPipeline(m_Info.device, m_Pipeline, nullptr);
+    for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
+        if (m_Pipelines[i]) {
+            vkDestroyPipeline(m_Info.device, m_Pipelines[i], nullptr);
+            m_Pipelines[i] = VK_NULL_HANDLE;
+        }
+    }
     if (m_PipelineLayout) vkDestroyPipelineLayout(m_Info.device, m_PipelineLayout, nullptr);
     if (m_DescriptorPool) vkDestroyDescriptorPool(m_Info.device, m_DescriptorPool, nullptr);
     if (m_TextureSetLayout) vkDestroyDescriptorSetLayout(m_Info.device, m_TextureSetLayout, nullptr);
     if (m_ClipSetLayout) vkDestroyDescriptorSetLayout(m_Info.device, m_ClipSetLayout, nullptr);
 
     m_Sampler = VK_NULL_HANDLE;
-    m_Pipeline = VK_NULL_HANDLE;
     m_PipelineLayout = VK_NULL_HANDLE;
     m_DescriptorPool = VK_NULL_HANDLE;
     m_TextureSetLayout = VK_NULL_HANDLE;
@@ -444,8 +480,9 @@ void ForgeBackend_Vulkan::BeginFrame(uint32_t displayWidth, uint32_t displayHeig
 }
 
 void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
+    VkPipeline unifiedPipe = m_Pipelines[static_cast<size_t>(ForgePipelineType::Unified)];
     if (!drawList || drawList->GetCommandCount() == 0 || m_Info.device == VK_NULL_HANDLE ||
-        m_Cmd == VK_NULL_HANDLE || m_Pipeline == VK_NULL_HANDLE) {
+        m_Cmd == VK_NULL_HANDLE || unifiedPipe == VK_NULL_HANDLE) {
         return;
     }
 
@@ -509,7 +546,6 @@ void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
     scissor.extent = { m_DisplayWidth, m_DisplayHeight };
     vkCmdSetScissor(m_Cmd, 0, 1, &scissor);
 
-    vkCmdBindPipeline(m_Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_Pipeline);
     vkCmdPushConstants(m_Cmd, m_PipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(pc), &pc);
 
@@ -526,6 +562,7 @@ void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
     uint32_t uploadedClipBase = 0xFFFFFFFFu;
     uint32_t uploadedClipCount = 0;
     uint64_t currentTexture = static_cast<uint64_t>(-1);
+    VkPipeline currentPipeline = VK_NULL_HANDLE;
 
     const uint32_t cmdCount = drawList->GetCommandCount();
     const ForgeDrawCmd* cmds = drawList->GetCommands();
@@ -535,9 +572,19 @@ void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
         if (cmd.reserved != 0) {
             drawList->InvokeCallback(cmd);
             currentTexture = static_cast<uint64_t>(-1);
+            currentPipeline = VK_NULL_HANDLE;
             continue;
         }
         if (cmd.elemCount == 0) continue;
+
+        uint32_t pipeIdx = static_cast<uint32_t>(cmd.pipeline);
+        VkPipeline targetPipe = (pipeIdx < static_cast<uint32_t>(ForgePipelineType::Count) && m_Pipelines[pipeIdx] != VK_NULL_HANDLE)
+                                ? m_Pipelines[pipeIdx]
+                                : unifiedPipe;
+        if (targetPipe != currentPipeline) {
+            vkCmdBindPipeline(m_Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, targetPipe);
+            currentPipeline = targetPipe;
+        }
 
         if (clipRects && cmd.clipCount > 0 &&
             (cmd.clipBase != uploadedClipBase || cmd.clipCount != uploadedClipCount)) {
@@ -567,6 +614,60 @@ void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
 }
 
 void ForgeBackend_Vulkan::EndFrame() {}
+
+void ForgeBackend_Vulkan::SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
+                                          const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) {
+    m_Stats.sceneUploadBytes = 0;
+    if (m_Info.device == VK_NULL_HANDLE || !data || count == 0) return;
+
+    if (!m_SceneBuffer || count > m_SceneCapacity) {
+        if (m_SceneBuffer) { vkDestroyBuffer(m_Info.device, m_SceneBuffer, nullptr); m_SceneBuffer = VK_NULL_HANDLE; }
+        if (m_SceneMemory) { vkFreeMemory(m_Info.device, m_SceneMemory, nullptr); m_SceneMemory = VK_NULL_HANDLE; }
+        m_SceneCapacity = count + 256u;
+        const VkDeviceSize totalSize = static_cast<VkDeviceSize>(m_SceneCapacity) * sizeof(ForgeGpuPrimitive);
+        if (!CreateBuffer(totalSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          m_SceneBuffer, m_SceneMemory)) {
+            m_SceneCapacity = 0;
+            return;
+        }
+        void* mapped = nullptr;
+        const VkDeviceSize fullBytes = static_cast<VkDeviceSize>(count) * sizeof(ForgeGpuPrimitive);
+        if (vkMapMemory(m_Info.device, m_SceneMemory, 0, fullBytes, 0, &mapped) == VK_SUCCESS) {
+            std::memcpy(mapped, data, static_cast<size_t>(fullBytes));
+            vkUnmapMemory(m_Info.device, m_SceneMemory);
+            m_Stats.sceneUploadBytes = static_cast<uint32_t>(fullBytes);
+        }
+    } else if (dirtyRanges && rangeCount > 0) {
+        void* mapped = nullptr;
+        const VkDeviceSize totalSize = static_cast<VkDeviceSize>(m_SceneCapacity) * sizeof(ForgeGpuPrimitive);
+        if (vkMapMemory(m_Info.device, m_SceneMemory, 0, totalSize, 0, &mapped) == VK_SUCCESS) {
+            auto* dst = static_cast<ForgeGpuPrimitive*>(mapped);
+            for (uint32_t i = 0; i < rangeCount; ++i) {
+                uint32_t first = dirtyRanges[i].first;
+                uint32_t cnt = dirtyRanges[i].count;
+                if (first >= count) continue;
+                if (first + cnt > count) cnt = count - first;
+                const size_t sz = static_cast<size_t>(cnt) * sizeof(ForgeGpuPrimitive);
+                std::memcpy(dst + first, data + first, sz);
+                m_Stats.sceneUploadBytes += static_cast<uint32_t>(sz);
+            }
+            vkUnmapMemory(m_Info.device, m_SceneMemory);
+        }
+    }
+}
+
+void ForgeBackend_Vulkan::RenderSceneBuffer(uint32_t count) {
+    if (m_Info.device == VK_NULL_HANDLE || m_Cmd == VK_NULL_HANDLE || m_SceneBuffer == VK_NULL_HANDLE || count == 0) {
+        return;
+    }
+    VkDeviceSize offset = 0;
+    vkCmdBindVertexBuffers(m_Cmd, 0, 1, &m_SceneBuffer, &offset);
+    vkCmdDraw(m_Cmd, 4, count, 0, 0);
+    m_Stats.drawCallCount = 1;
+    m_Stats.vertexCount = count * 4;
+    m_Stats.indexCount = 0;
+}
 
 uint64_t ForgeBackend_Vulkan::CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA) {
     (void)width; (void)height; (void)pixels; (void)isRGBA;

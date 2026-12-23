@@ -362,12 +362,26 @@ int main() {
                fr.drawCalls, ir.drawCalls);
     };
 
-    // 1. Exact Showcase 2-Window UI
+    // 1. Exact Showcase 2-Window UI (SingleDrawCall)
     runWorkload(
-        "Showcase 2-Window UI (1280x720)",
-        [&]() { RunForgeShowcase(forgeCtx, forgeBackend, W, H); },
+        "Showcase 2-Window UI (SingleDrawCall, 1280x720)",
+        [&]() {
+            forgeCtx.GetDrawList().SetBatchingMode(forge::ForgeBatchingMode::SingleDrawCall);
+            RunForgeShowcase(forgeCtx, forgeBackend, W, H);
+        },
         [&]() { RunImGuiShowcase(W, H); }
     );
+
+    // 1b. Exact Showcase 2-Window UI (SpecializedFastPath)
+    runWorkload(
+        "Showcase 2-Window UI (SpecializedFastPath, 1280x720)",
+        [&]() {
+            forgeCtx.GetDrawList().SetBatchingMode(forge::ForgeBatchingMode::SpecializedFastPath);
+            RunForgeShowcase(forgeCtx, forgeBackend, W, H);
+        },
+        [&]() { RunImGuiShowcase(W, H); }
+    );
+    forgeCtx.GetDrawList().SetBatchingMode(forge::ForgeBatchingMode::SingleDrawCall);
 
     // 2. 10,000 Rounded Cards + Borders (100x100 grid, all visible)
     runWorkload(
@@ -444,6 +458,69 @@ int main() {
             }
         }
     );
+
+    // 5. D-GUI Persistent Scene Buffer (10,000 Rounded Cards + Borders, 1 HUD card updating/frame)
+    {
+        printf("Workload: D-GUI Persistent Scene Buffer (10,000 Cards, 1 Dirty Slot/Frame) (%d frames, %d warmup)\n", FRAMES, WARMUP);
+        forge::ForgeSceneBuffer sb(10000);
+        const uint32_t bg = forge::ForgeColor::FromHex(0x1E2530FF).ToRGBA8();
+        const uint32_t bd = forge::ForgeColor::FromHex(0x3D495CFF).ToRGBA8();
+        for (int y = 0; y < 100; ++y) {
+            for (int x = 0; x < 100; ++x) {
+                uint32_t slot = sb.AllocSlot();
+                float px = x * 12.6f, py = y * 7.0f;
+                sb.WriteSlot(slot, forge::ForgeGpuPrimitive::MakeRoundedRectWithBorder(px, py, 10.6f, 5.0f, 2.0f, bg, 1.0f, bd));
+            }
+        }
+        // Initial upload once before benchmark loop
+        forgeBackend.BeginFrame(W, H);
+        forgeBackend.SyncSceneBuffer(sb.Data(), sb.ActiveSpan(), sb.DirtyRanges(), sb.DirtyRangeCount());
+        sb.ClearDirty();
+        forgeBackend.EndFrame();
+
+        for (int f = 0; f < WARMUP; ++f) {
+            glClear(GL_COLOR_BUFFER_BIT);
+            uint32_t col = (f & 1) ? forge::ForgeColor::FromHex(0x22C55EFF).ToRGBA8() : forge::ForgeColor::FromHex(0xF59E0BFF).ToRGBA8();
+            sb.WriteSlot(0, forge::ForgeGpuPrimitive::MakeRoundedRectWithBorder(0.0f, 0.0f, 10.6f, 5.0f, 2.0f, col, 1.0f, bd));
+            forgeBackend.BeginFrame(W, H);
+            forgeBackend.SyncSceneBuffer(sb.Data(), sb.ActiveSpan(), sb.DirtyRanges(), sb.DirtyRangeCount());
+            sb.ClearDirty();
+            forgeBackend.RenderSceneBuffer(sb.ActiveSpan());
+            forgeBackend.EndFrame();
+            glfwSwapBuffers(window);
+        }
+        glFinish();
+
+        double totalCpuMs = 0.0, totalGpuMs = 0.0;
+        uint32_t lastUploadBytes = 0;
+        for (int f = 0; f < FRAMES; ++f) {
+            glClear(GL_COLOR_BUFFER_BIT);
+            if (hasQueries) pfnBeginQuery(GL_TIME_ELAPSED, query);
+            auto t0 = std::chrono::high_resolution_clock::now();
+            uint32_t col = (f & 1) ? forge::ForgeColor::FromHex(0x22C55EFF).ToRGBA8() : forge::ForgeColor::FromHex(0xF59E0BFF).ToRGBA8();
+            sb.WriteSlot(0, forge::ForgeGpuPrimitive::MakeRoundedRectWithBorder(0.0f, 0.0f, 10.6f, 5.0f, 2.0f, col, 1.0f, bd));
+            forgeBackend.BeginFrame(W, H);
+            forgeBackend.SyncSceneBuffer(sb.Data(), sb.ActiveSpan(), sb.DirtyRanges(), sb.DirtyRangeCount());
+            sb.ClearDirty();
+            forgeBackend.RenderSceneBuffer(sb.ActiveSpan());
+            forgeBackend.EndFrame();
+            auto t1 = std::chrono::high_resolution_clock::now();
+            if (hasQueries) {
+                pfnEndQuery(GL_TIME_ELAPSED);
+                uint64_t ns = 0;
+                pfnGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
+                totalGpuMs += static_cast<double>(ns) / 1e6;
+            }
+            totalCpuMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
+            lastUploadBytes = forgeBackend.GetBackendStats().sceneUploadBytes;
+        }
+        printf("  D-GUI SB  | CPU %6.3f ms | GPU %6.3f ms | DC   1 | Prim %7u | Upload %4u B/frame | SceneBuf %6.1f KiB\n\n",
+               totalCpuMs / FRAMES,
+               hasQueries ? (totalGpuMs / FRAMES) : 0.0,
+               sb.ActiveSpan(),
+               lastUploadBytes,
+               static_cast<double>(sb.ActiveSpan() * sizeof(forge::ForgeGpuPrimitive)) / 1024.0);
+    }
 
     if (hasQueries) pfnDeleteQueries(1, &query);
     forgeBackend.DestroyTexture(fontAtlas);
