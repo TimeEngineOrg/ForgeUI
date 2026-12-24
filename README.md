@@ -153,20 +153,21 @@ while (!glfwWindowShouldClose(window)) {
 
 ---
 
-### Hardware OpenGL 3.3 Core Benchmark
+### Hardware OpenGL 3.3 Core Benchmark (CPU, GPU & Memory)
 
-*Measured on `1280×720`, 13th Gen Intel Core i5-13500HX / Intel UHD Graphics 770, Release build, 60 frames (20 warmup), GPU `GL_TIME_ELAPSED` queries, 0 dropped items.*
+*Measured on `1280×720`, 13th Gen Intel Core i5-13500HX / Intel UHD Graphics 770, Release build, 60 frames (20 warmup), GPU `GL_TIME_ELAPSED` queries, tracked ImGui heap allocator (`ImGui::SetAllocatorFunctions`), 0 dropped items.*
 
-| Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** |
-| :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI (`SingleDrawCall`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.074 ms** / 0.852 ms / **64.7 KiB** | 6 DC / 0.074 ms / **0.470 ms** / 67.3 KiB |
-| **Showcase 2-Window UI (`SpecializedFastPath`)** | Draw Calls / CPU / GPU / Buffer | 25 DC / 0.069 ms / 0.689 ms / **64.7 KiB** | 6 DC / **0.061 ms** / **0.364 ms** / 67.3 KiB |
-| **10,000 Rounded Cards + Borders (DrawList)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.350 ms** / **0.681 ms** / **1,367.2 KiB** | 7 DC / 3.662 ms / 3.779 ms / 10,742.2 KiB |
-| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | Draw Calls / CPU / GPU / Upload | **1 DC** / **0.038 ms** / **0.522 ms** / **32 B/frame** (`312.5 KiB` persistent) | 7 DC / 3.662 ms / 3.779 ms / 10,742.2 KiB/frame |
-| **50,000 Clipped Buttons (`PushID`)** | Draw Calls / CPU / GPU / Buffer | **1 DC** / **0.449 ms** / **0.072 ms** / 17.1 KiB | 2 DC / 1.623 ms / 0.105 ms / **12.9 KiB** |
-| **50,000 Raw Unclipped Buttons** | Draw Calls / CPU / GPU / Buffer | **4 DC** / **1.521 ms** / **0.819 ms** / **6,835.9 KiB** | 7 DC / 3.565 ms / 4.066 ms / 10,742.2 KiB |
+| Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** | **Delta / Speedup** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Matching Showcase UI (`SingleDrawCall`)** | DC / CPU / GPU / Buf / RAM | **1 DC** / 0.086 ms / 0.741 ms / **108.0 KiB** / 1.20 MiB | 9 DC / **0.077 ms** / **0.291 ms** / 121.6 KiB / **0.40 MiB** | **1 vs 9 DC**, **1.13×** smaller buf |
+| **Matching Showcase UI (`SpecializedFastPath`)** | DC / CPU / GPU / Buf / RAM | 46 DC / **0.042 ms** / 0.522 ms / **108.0 KiB** / 1.20 MiB | 9 DC / 0.077 ms / **0.293 ms** / 121.6 KiB / **0.40 MiB** | **1.85× CPU**, **1.13×** smaller buf |
+| **10,000 Rounded Cards + Borders (DrawList)** | DC / CPU / GPU / Buf / RAM | **1 DC** / **0.356 ms** / **0.523 ms** / **1,367.2 KiB** / **3.25 MiB** | 7 DC / 3.484 ms / 3.625 ms / 10,742.2 KiB / 13.11 MiB (18.00 peak) | **9.80× CPU**, **6.93× GPU**, **7.86×** buf, **4.03×** less RAM |
+| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | DC / CPU / GPU / Upload / RAM | **1 DC** / **0.051 ms** / **0.522 ms** / **32 B/frame** (`312.5 KiB`) / **0.34 MiB** | 7 DC / 3.484 ms / 3.625 ms / 10,742.2 KiB/frame / 13.11 MiB (18.00 peak) | **68.3× CPU**, **6.94× GPU**, **34.4×** buf, **38.6×** less RAM (`52.9×` vs peak) |
+| **50,000 Clipped Buttons (`PushID`)** | DC / CPU / GPU / Buf / RAM | **1 DC** / **0.445 ms** / **0.064 ms** / 17.1 KiB / **3.25 MiB** | 2 DC / 1.769 ms / 0.096 ms / **12.9 KiB** / 13.13 MiB (18.00 peak) | **3.97× CPU**, **1.49× GPU**, **4.04×** less RAM |
+| **50,000 Raw Unclipped Buttons** | DC / CPU / GPU / Buf / RAM | **4 DC** / **1.496 ms** / **0.861 ms** / **6,835.9 KiB** / **9.81 MiB** | 7 DC / 3.376 ms / 4.067 ms / 10,742.2 KiB / 13.13 MiB (18.00 peak) | **2.26× CPU**, **4.72× GPU**, **1.57×** buf, **1.34×** less RAM |
+| **100,000 Stress Elements (raw rounded quads)** | DC / CPU / GPU / Buf / RAM | **7 DC** / **3.108 ms** / **1.216 ms** / **13,671.9 KiB** / **18.56 MiB** | 13 DC / 6.900 ms / 8.244 ms / 21,484.4 KiB / 29.02 MiB (40.01 peak) | **2.22× CPU**, **6.78× GPU**, **1.57×** buf, **1.56×** less RAM (`2.16×` vs peak) |
 
-*Single-pass `ForgeShapeType::RoundedRectWithBorder` packs lossless 32-bit RGBA8 border colors into the 32-byte `ForgeDrawVertex` (**10.48× faster CPU / 5.55× faster GPU / 7.86× smaller** on 10k cards). With the persistent **D-GUI `ForgeSceneBuffer`**, updating 1 card out of 10,000 runs in **0.038 ms CPU** (**96.4× faster CPU**, **7.24× faster GPU**, **34.4× smaller** GPU buffer, and **32 B/frame** uploaded).*
+*ForgeUI renders the matching upgraded Showcase (including analytical window drop shadows, RGB MSDF Inter text, and 3 `RadialMask` donut gauges) in **1 draw call** with **0** steady-state heap allocations. On heavy workloads and 100k stress elements, ForgeUI wins decisively on **CPU, GPU, draw calls, GPU buffer size, and host RAM** — and with the persistent **D-GUI `ForgeSceneBuffer`**, updating 1 card out of 10,000 uploads **32 bytes/frame** in **0.051 ms CPU** using **0.34 MiB** host RAM.*
 
 ### Cross-Backend Pixel Parity (Fresh HEAD Capture, `1280×720`)
 

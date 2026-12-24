@@ -388,18 +388,19 @@ backend.RenderSceneBuffer(scene.ActiveSpan());
 - Use `CollapsingHeader(label, defaultOpen)` without manual static booleans — ForgeUI tracks open state per ID inside a fixed-capacity table.
 - Reuse registered `ForgeFontHandle`s so text stays batched in the minimum number of draw calls.
 
-### Verified Performance Summary (`ForgeBenchmark`, OpenGL 3.3 Core, `1280×720`, Intel UHD 770)
+### Verified Performance & Memory Summary (`ForgeBenchmark`, OpenGL 3.3 Core, `1280×720`, Intel UHD 770)
 
 | Workload | ForgeUI | Dear ImGui v1.91.8 | Speedup / Delta |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI (`SingleDrawCall`)** | `1 DC` / `0.074 ms` CPU / `0.852 ms` GPU / `64.7 KiB` | `6 DC` / `0.074 ms` CPU / `0.470 ms` GPU / `67.3 KiB` | `1.00×` CPU, `0.55×` GPU, `1.04×` smaller |
-| **Showcase 2-Window UI (`SpecializedFastPath`)** | `25 DC` / `0.069 ms` CPU / `0.689 ms` GPU / `64.7 KiB` | `6 DC` / `0.061 ms` CPU / `0.364 ms` GPU / `67.3 KiB` | `0.88×` CPU, `0.53×` GPU, `1.04×` smaller |
-| **10,000 Rounded Cards + Borders (DrawList)** | `1 DC` / `0.350 ms` CPU / `0.681 ms` GPU / `1,367.2 KiB` | `7 DC` / `3.662 ms` CPU / `3.779 ms` GPU / `10,742.2 KiB` | **`10.48×` CPU, `5.55×` GPU, `7.86×` smaller** |
-| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | `1 DC` / `0.038 ms` CPU / `0.522 ms` GPU / `32 B/frame` (`312.5 KiB`) | `7 DC` / `3.662 ms` CPU / `3.779 ms` GPU / `10,742.2 KiB` | **`96.4×` CPU, `7.24×` GPU, `34.4×` smaller, `343,750×` less upload** |
-| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.449 ms` CPU / `0.072 ms` GPU / `17.1 KiB` | `2 DC` / `1.623 ms` CPU / `0.105 ms` GPU / `12.9 KiB` | **`3.62×` CPU, `1.47×` GPU**, fewer V/I (`500/750` vs `568/930`) |
-| **50,000 Raw Unclipped Buttons** | `4 DC` / `1.521 ms` CPU / `0.819 ms` GPU / `6,835.9 KiB` | `7 DC` / `3.565 ms` CPU / `4.066 ms` GPU / `10,742.2 KiB` | **`2.34×` CPU, `4.96×` GPU, `1.57×` smaller** |
+| **Matching Showcase UI (`SingleDrawCall`)** | `1 DC` / `0.086 ms` CPU / `0.741 ms` GPU / `108.0 KiB` / `1.20 MiB` RAM | `9 DC` / `0.077 ms` CPU / `0.291 ms` GPU / `121.6 KiB` / `0.40 MiB` RAM | `1 vs 9 DC`, `1.13×` smaller buf |
+| **Matching Showcase UI (`SpecializedFastPath`)** | `46 DC` / `0.042 ms` CPU / `0.522 ms` GPU / `108.0 KiB` / `1.20 MiB` RAM | `9 DC` / `0.077 ms` CPU / `0.293 ms` GPU / `121.6 KiB` / `0.40 MiB` RAM | **`1.85×` CPU**, `1.13×` smaller buf |
+| **10,000 Rounded Cards + Borders (DrawList)** | `1 DC` / `0.356 ms` CPU / `0.523 ms` GPU / `1,367.2 KiB` / `3.25 MiB` RAM | `7 DC` / `3.484 ms` CPU / `3.625 ms` GPU / `10,742.2 KiB` / `13.11 MiB` (`18.00` peak) | **`9.80×` CPU, `6.93×` GPU, `7.86×` buf, `4.03×` less RAM** |
+| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | `1 DC` / `0.051 ms` CPU / `0.522 ms` GPU / `32 B/frame` (`312.5 KiB`) / `0.34 MiB` RAM | `7 DC` / `3.484 ms` CPU / `3.625 ms` GPU / `10,742.2 KiB` / `13.11 MiB` (`18.00` peak) | **`68.3×` CPU, `6.94×` GPU, `34.4×` buf, `38.6×` less RAM** |
+| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.445 ms` CPU / `0.064 ms` GPU / `17.1 KiB` / `3.25 MiB` RAM | `2 DC` / `1.769 ms` CPU / `0.096 ms` GPU / `12.9 KiB` / `13.13 MiB` (`18.00` peak) | **`3.97×` CPU, `1.49×` GPU, `4.04×` less RAM** |
+| **50,000 Raw Unclipped Buttons** | `4 DC` / `1.496 ms` CPU / `0.861 ms` GPU / `6,835.9 KiB` / `9.81 MiB` RAM | `7 DC` / `3.376 ms` CPU / `4.067 ms` GPU / `10,742.2 KiB` / `13.13 MiB` (`18.00` peak) | **`2.26×` CPU, `4.72×` GPU, `1.57×` buf, `1.34×` less RAM** |
+| **100,000 Stress Elements (raw rounded quads)** | `7 DC` / `3.108 ms` CPU / `1.216 ms` GPU / `13,671.9 KiB` / `18.56 MiB` RAM | `13 DC` / `6.900 ms` CPU / `8.244 ms` GPU / `21,484.4 KiB` / `29.02 MiB` (`40.01` peak) | **`2.22×` CPU, `6.78×` GPU, `1.57×` buf, `1.56×` less RAM (`2.16×` vs peak)** |
 
-*Unit tests: OpenGL 3.3 `59/59`, DX11 `58/58`, GLES 3.00 `59/59`. 100k-element stress test: `1.20 MiB` initial RAM, `2.823 ms` (`35.42 M elem/sec`), `0` steady-state allocations, `2.390 ms` parallel vertex gen, `37.42 MiB` warmed RAM.*
+*Unit tests: OpenGL 3.3 `59/59`, DX11 `58/58`, GLES 3.00 `59/59`. 100k-element `ForgeStressTest`: `1.20 MiB` initial RAM, `2.823 ms` (`35.42 M elem/sec`), `0` steady-state allocations, `2.390 ms` parallel vertex gen, `37.42 MiB` warmed RAM.*
 
 ### Showcase Demo CLI Flags
 

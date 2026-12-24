@@ -473,7 +473,7 @@ int main(int argc, char** argv) {
                     forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.14f).ToRGBA8(),
                     forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.05f).ToRGBA8());
                 char strip1[128], strip2[128];
-                snprintf(strip1, sizeof(strip1), "PIPELINE:  %u Draw Call  |  0 Heap Allocs  |  32B Vertex", st.drawCallCount);
+                snprintf(strip1, sizeof(strip1), "D-GUI:  %u Draw Call  |  0 Heap Allocs  |  32B Prim / Dirty Patch", st.drawCallCount);
                 snprintf(strip2, sizeof(strip2), "BACKENDS:  DX11  |  OpenGL 3.3  |  GLES 3.0  |  Vulkan  |  Metal");
                 font.AppendTextToDrawList(&dl, strip1, forge::ForgeVec2(cardX + 12.0f, cardY + 8.0f), 11.2f, forge::ForgeColor(0.431f, 0.906f, 0.718f, 1.0f).ToRGBA8());
                 font.AppendTextToDrawList(&dl, strip2, forge::ForgeVec2(cardX + 12.0f, cardY + 24.0f), 10.8f, forge::ForgeColor(0.75f, 0.72f, 0.68f, 1.0f).ToRGBA8());
@@ -689,27 +689,64 @@ int main(int argc, char** argv) {
                 drawList.AddRoundedRectGradient(forge::ForgeVec2(bx, by), forge::ForgeVec2(bx + bandW, eqBarsY + maxBarH), 4.0f, barTop.ToRGBA8(), barBot.ToRGBA8());
             }
 
-            // Compact Scene Hierarchy tree filling the lower right panel cleanly
-            float treeY = eqBarsY + maxBarH + 22.0f;
+            // Lower right split: Scene Hierarchy (left) + Analytical RadialMask HUD Gauges (right)
+            float treeY = eqBarsY + maxBarH + 18.0f;
             float treeCardH = (vpY + vpH - 16.0f) - treeY;
             if (treeCardH > 64.0f) {
+                float splitGap = 10.0f;
+                float leftCardW = canvasW * 0.54f;
+                float rightCardX = canvasX + leftCardW + splitGap;
+                float rightCardW = canvasW - leftCardW - splitGap;
+
+                // Left Card: Scene Hierarchy
                 drawList.AddRoundedRectWithBorderGradient(
-                    forge::ForgeVec2(canvasX, treeY), forge::ForgeVec2(canvasX + canvasW, treeY + treeCardH), 8.0f,
+                    forge::ForgeVec2(canvasX, treeY), forge::ForgeVec2(canvasX + leftCardW, treeY + treeCardH), 8.0f,
                     forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.035f).ToRGBA8(),
                     forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.015f).ToRGBA8(),
                     1.0f,
                     forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.12f).ToRGBA8(),
                     forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.05f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, "Scene Hierarchy & Render Passes", forge::ForgeVec2(canvasX + 12.0f, treeY + 10.0f), 12.0f, forge::ForgeColor(0.965f, 0.722f, 0.376f, 1.0f).ToRGBA8());
-                forge::PushContainerLayout(canvasX + 12.0f, treeY + 32.0f, canvasW - 24.0f, 4.0f, false);
+                font.AppendTextToDrawList(&drawList, "Scene Hierarchy", forge::ForgeVec2(canvasX + 12.0f, treeY + 10.0f), 12.0f, forge::ForgeColor(0.965f, 0.722f, 0.376f, 1.0f).ToRGBA8());
+                forge::PushContainerLayout(canvasX + 12.0f, treeY + 32.0f, leftCardW - 24.0f, 3.0f, false);
                 forge::SetNextItemOpen(true);
                 if (forge::TreeNodeEx("World Root (Active)", true, false)) {
-                    forge::TreeNodeEx("MainCamera  [FOV 90.0]", false, true);
-                    forge::TreeNodeEx("ViewportQuad  [SDF + Specular]", false, true);
-                    forge::TreeNodeEx("AudioSpectrum  [18 Bands]", false, true);
+                    forge::TreeNodeEx("MainCamera [FOV 90]", false, true);
+                    forge::TreeNodeEx("ViewportQuad [SDF]", false, true);
+                    forge::TreeNodeEx("HUDGauges [Radial]", false, true);
                     forge::TreePop();
                 }
                 forge::PopContainerLayout();
+
+                // Right Card: Hybrid HUD Analytical RadialMask Gauges (1 DC)
+                drawList.AddRoundedRectWithBorderGradient(
+                    forge::ForgeVec2(rightCardX, treeY), forge::ForgeVec2(rightCardX + rightCardW, treeY + treeCardH), 8.0f,
+                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.035f).ToRGBA8(),
+                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.015f).ToRGBA8(),
+                    1.0f,
+                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.12f).ToRGBA8(),
+                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.05f).ToRGBA8());
+                font.AppendTextToDrawList(&drawList, "HUD Radial Gauges (SDF)", forge::ForgeVec2(rightCardX + 12.0f, treeY + 10.0f), 12.0f, forge::ForgeColor(0.965f, 0.722f, 0.376f, 1.0f).ToRGBA8());
+
+                const float gaugeR = 23.0f;
+                const float gaugeInner = 16.0f;
+                const float gaugeY = treeY + 58.0f;
+                const float colStep = rightCardW / 3.0f;
+                const uint32_t trackCol = forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.09f).ToRGBA8();
+                struct GaugeSpec { const char* label; const char* pct; float val; uint32_t col; };
+                const GaugeSpec gauges[3] = {
+                    { "HP",  "84%", 0.84f, forge::ForgeColor(0.431f, 0.906f, 0.718f, 1.0f).ToRGBA8() },
+                    { "GPU", "68%", 0.68f, forge::ForgeColor(0.957f, 0.722f, 0.376f, 1.0f).ToRGBA8() },
+                    { "CD",  "52%", 0.52f, forge::ForgeColor(0.898f, 0.451f, 0.251f, 1.0f).ToRGBA8() }
+                };
+                for (int gi = 0; gi < 3; ++gi) {
+                    float gx = rightCardX + colStep * (static_cast<float>(gi) + 0.5f);
+                    drawList.AddRadialGauge(forge::ForgeVec2(gx, gaugeY), gaugeR, gaugeInner, 1.0f, trackCol);
+                    drawList.AddRadialGauge(forge::ForgeVec2(gx, gaugeY), gaugeR, gaugeInner, gauges[gi].val, gauges[gi].col);
+                    forge::ForgeVec2 pSz = font.MeasureText(gauges[gi].pct, 10.5f);
+                    font.AppendTextToDrawList(&drawList, gauges[gi].pct, forge::ForgeVec2(gx - pSz.x * 0.5f, gaugeY - 6.0f), 10.5f, forge::ForgeColor(0.94f, 0.92f, 0.89f, 1.0f).ToRGBA8());
+                    forge::ForgeVec2 lSz = font.MeasureText(gauges[gi].label, 10.5f);
+                    font.AppendTextToDrawList(&drawList, gauges[gi].label, forge::ForgeVec2(gx - lSz.x * 0.5f, gaugeY + gaugeR + 6.0f), 10.5f, forge::ForgeColor(0.75f, 0.72f, 0.68f, 1.0f).ToRGBA8());
+                }
             }
         }
         forge::EndWindow();
