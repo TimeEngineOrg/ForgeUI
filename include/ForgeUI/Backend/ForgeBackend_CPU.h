@@ -17,7 +17,6 @@ public:
     virtual void RenderDrawList(const ForgeDrawList* drawList) override;
     virtual void EndFrame() override;
 
-    virtual bool SupportsSceneBuffer() const noexcept override { return true; }
     virtual void SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
                                  const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) override;
     virtual void RenderSceneBuffer(uint32_t count) override;

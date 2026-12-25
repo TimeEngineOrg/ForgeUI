@@ -6,7 +6,7 @@
 
 namespace forge {
 
-inline constexpr size_t FORGE_DEFAULT_INITIAL_ELEMENTS = 4096;
+inline constexpr size_t FORGE_DEFAULT_INITIAL_ELEMENTS = 256;
 
 struct ForgeLayoutArray {
     float* computedWidth = nullptr;

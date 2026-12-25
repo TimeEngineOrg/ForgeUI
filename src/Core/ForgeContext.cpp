@@ -201,6 +201,7 @@ int32_t* ForgeContext::GetIntState(ForgeID id, int32_t defaultValue) noexcept {
 void ForgeContext::EndFrame() noexcept {
     m_nav.ProcessInput(m_input);
     ComputeLayout(m_rootWidth, m_rootHeight);
+    m_drawList.Finalize();
 }
 
 bool ForgeContext::HasPendingFrameWork() const noexcept {

@@ -13,6 +13,7 @@
 #include "ForgeTheme.h"
 #include "../Render/ForgeDrawList.h"
 #include "../Render/ForgeDrawCache.h"
+#include "../Render/ForgeSceneBuffer.h"
 #include "../Font/ForgeFont_MSDF.h"
 #include <string_view>
 
@@ -20,11 +21,11 @@ namespace forge {
 
 struct ForgeContextConfig {
     size_t initialElements = FORGE_DEFAULT_INITIAL_ELEMENTS;
-    uint32_t initialVertices = 4096;
-    uint32_t initialIndices = 6144;
-    uint32_t initialCommands = 64;
-    size_t frameArenaBytes = 256 * 1024;
-    size_t persistentArenaBytes = 64 * 1024;
+    uint32_t initialVertices = 1024;
+    uint32_t initialIndices = 1536;
+    uint32_t initialCommands = 32;
+    size_t frameArenaBytes = 32 * 1024;
+    size_t persistentArenaBytes = 16 * 1024;
 };
 
 class ForgeContext {
@@ -84,6 +85,9 @@ public:
 
     ForgeDrawList& GetDrawList() noexcept { return m_drawList; }
     const ForgeDrawList& GetDrawList() const noexcept { return m_drawList; }
+
+    ForgeSceneBuffer& GetSceneBuffer() noexcept { return m_sceneBuffer; }
+    const ForgeSceneBuffer& GetSceneBuffer() const noexcept { return m_sceneBuffer; }
 
     ForgeAnimTable& GetAnimTable() noexcept { return m_animTable; }
     const ForgeAnimTable& GetAnimTable() const noexcept { return m_animTable; }
@@ -181,7 +185,8 @@ public:
         return m_storage.AllocatedBytes() +
                m_frameArena.Capacity() +
                m_persistentArena.Capacity() +
-               m_drawList.GetAllocatedBytes();
+               m_drawList.GetAllocatedBytes() +
+               m_sceneBuffer.AllocatedBytes();
     }
 
 private:
@@ -212,6 +217,7 @@ private:
     ForgeSemantics m_semantics;
     ForgeTheme m_theme;
     ForgeDrawList m_drawList;
+    ForgeSceneBuffer m_sceneBuffer;
     float m_deltaTime = 1.0f / 60.0f;
     double m_timeSeconds = 0.0;
     bool m_dirtyVisual = true;

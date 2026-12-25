@@ -333,7 +333,7 @@ int main(int argc, char** argv) {
 
     uint64_t fontAtlas = CreateDefaultFontAtlas(g_Backend);
     g_Context.GetFont().SetAtlasTextureHandle(fontAtlas);
-    g_Backend.SetTextMode(forge::kDefaultFontIsMSDF ? 1 : 0, forge::kDefaultFontPxRange);
+    g_Backend.SetMSDFParams(forge::kDefaultFontPxRange, static_cast<float>(forge::kDefaultFontAtlasSize));
 
     AmbientBackdrop backdrop;
     backdrop.Init();

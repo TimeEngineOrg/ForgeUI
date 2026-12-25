@@ -27,17 +27,14 @@ public:
     virtual void RenderDrawList(const ForgeDrawList* drawList) = 0;
     virtual void EndFrame() = 0;
 
-    // Optional persistent GPU-resident scene buffer (32 B/primitive + dirty-slot patching).
-    virtual bool SupportsSceneBuffer() const noexcept { return false; }
+    // Persistent GPU-resident scene buffer (32 B/primitive + dirty-slot patching).
     virtual void SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
-                                 const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) {
-        (void)data; (void)count; (void)dirtyRanges; (void)rangeCount;
-    }
-    virtual void RenderSceneBuffer(uint32_t count) { (void)count; }
+                                 const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) = 0;
+    virtual void RenderSceneBuffer(uint32_t count) = 0;
 
-    // Optional GPU closed-form animation slots & time (Phase 4).
-    virtual void SetGpuTime(float timeSeconds) { (void)timeSeconds; }
-    virtual void SyncGpuAnimSlots(const void* slots, uint32_t slotCount) { (void)slots; (void)slotCount; }
+    // GPU closed-form animation slots & time.
+    virtual void SetGpuTime(float timeSeconds) = 0;
+    virtual void SyncGpuAnimSlots(const void* slots, uint32_t slotCount) = 0;
 
     virtual uint64_t CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA = true) = 0;
     virtual void UpdateTexture(uint64_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t* pixels) = 0;

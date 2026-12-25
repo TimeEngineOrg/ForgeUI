@@ -491,7 +491,7 @@ int main(int argc, char** argv) {
     forge::UnpackDefaultFontAtlas(fontPixels.data(), forge::kDefaultFontAtlasSize);
     uint64_t fontAtlas = forgeBackend.CreateTexture(forge::kDefaultFontAtlasSize, forge::kDefaultFontAtlasSize, fontPixels.data(), true);
     forgeCtx.GetFont().SetAtlasTextureHandle(fontAtlas);
-    forgeBackend.SetTextMode(forge::kDefaultFontIsMSDF ? 1 : 0, forge::kDefaultFontPxRange);
+    forgeBackend.SetMSDFParams(forge::kDefaultFontPxRange, static_cast<float>(forge::kDefaultFontAtlasSize));
 
     printf("========================================================================================================\n");
     printf("     ForgeUI vs Dear ImGui v1.91.8 — Hardware OpenGL 3.3 Core Benchmark (1280x720)\n");
@@ -619,26 +619,31 @@ int main(int argc, char** argv) {
                static_cast<double>(g_ImGuiAlloc.peakBytes) / (1024.0 * 1024.0));
     };
 
-    // 1. Exact Matching Upgraded Showcase 2-Window UI (SingleDrawCall)
+    // 1. Exact Matching Upgraded Showcase 2-Window UI (Multi-Bucket Specialized, 1280x720)
     runWorkload(
-        "Matching Upgraded Showcase 2-Window UI (SingleDrawCall, 1280x720)",
+        "Matching Upgraded Showcase 2-Window UI (Multi-Bucket Specialized, 1280x720)",
         [&]() {
-            forgeCtx.GetDrawList().SetBatchingMode(forge::ForgeBatchingMode::SingleDrawCall);
             RunForgeShowcase(forgeCtx, forgeBackend, W, H);
         },
         [&]() { RunImGuiShowcase(W, H); }
     );
 
-    // 1b. Exact Matching Upgraded Showcase 2-Window UI (SpecializedFastPath)
+    // 1b. Static Retained Subtree Cache (BeginRetainedPanel / ForgeDrawCache O(1) replay)
+    forge::ForgeID staticSigId = forgeCtx.GetID("StaticShowcaseSignal");
+    forgeCtx.GetSignals().UpdateScalar(staticSigId, 1u);
+    forgeCtx.GetDrawCache().InvalidateAll();
     runWorkload(
-        "Matching Upgraded Showcase 2-Window UI (SpecializedFastPath, 1280x720)",
+        "Static Showcase UI (Retained Subtree Cache vs ImGui Rebuild, 1280x720)",
         [&]() {
-            forgeCtx.GetDrawList().SetBatchingMode(forge::ForgeBatchingMode::SpecializedFastPath);
-            RunForgeShowcase(forgeCtx, forgeBackend, W, H);
+            forgeCtx.GetInput().ResetFrameDeltas();
+            forgeCtx.GetInput().mouseDelta = {0.0f, 0.0f};
+            if (forge::BeginRetainedPanel("Retained Showcase", forge::ForgeDimension::Px(1248.0f), forge::ForgeDimension::Px(688.0f), &staticSigId, 1, {}, &forgeCtx)) {
+                RunForgeShowcase(forgeCtx, forgeBackend, W, H);
+                forge::EndRetainedPanel(&forgeCtx);
+            }
         },
         [&]() { RunImGuiShowcase(W, H); }
     );
-    forgeCtx.GetDrawList().SetBatchingMode(forge::ForgeBatchingMode::SingleDrawCall);
 
     // 2. 10,000 Rounded Cards + Borders (100x100 grid, all visible)
     runWorkload(

@@ -45,8 +45,8 @@ public:
     void SetDisplayScale(float scaleX, float scaleY);
     void GetDisplayScale(float& outScaleX, float& outScaleY) const { outScaleX = m_ScaleX; outScaleY = m_ScaleY; }
 
-    // Configure font atlas decoding mode: 0 = smooth alpha, 1 = RGB MSDF with pxRange.
-    void SetTextMode(int32_t mode, float pxRange = 4.0f, float atlasSize = 256.0f);
+    // Configure MSDF font atlas parameters.
+    void SetMSDFParams(float pxRange = 4.0f, float atlasSize = 256.0f);
 
     // Select GLSL 330 core (desktop OpenGL) or GLSL ES 3.00 (OpenGL ES 3.0 / WebGL2).
     void SetShaderProfile(ForgeShaderProfile profile);
@@ -64,7 +64,6 @@ public:
     virtual void RenderDrawList(const ForgeDrawList* drawList) override;
     virtual void EndFrame() override;
 
-    virtual bool SupportsSceneBuffer() const noexcept override { return true; }
     virtual void SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
                                  const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) override;
     virtual void RenderSceneBuffer(uint32_t count) override;
@@ -87,7 +86,6 @@ private:
     float m_ScaleX;
     float m_ScaleY;
 
-    int32_t m_TextMode;
     float m_PxRange;
     float m_AtlasInvSize;
 
@@ -100,7 +98,6 @@ private:
     uint32_t m_Programs[(size_t)ForgePipelineType::Count];
     int32_t m_LocProj[(size_t)ForgePipelineType::Count];
     int32_t m_LocTexture[(size_t)ForgePipelineType::Count];
-    int32_t m_LocTextMode[(size_t)ForgePipelineType::Count];
     int32_t m_LocPxRange[(size_t)ForgePipelineType::Count];
     int32_t m_LocAtlasInvSize[(size_t)ForgePipelineType::Count];
 

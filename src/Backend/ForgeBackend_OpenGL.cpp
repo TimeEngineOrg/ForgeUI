@@ -224,7 +224,6 @@ ForgeBackend_OpenGL::ForgeBackend_OpenGL()
     , m_DisplayHeight(1080)
     , m_ScaleX(1.0f)
     , m_ScaleY(1.0f)
-    , m_TextMode(0)
     , m_PxRange(4.0f)
     , m_AtlasInvSize(1.0f / 256.0f)
     , m_AutoClear(false)
@@ -246,7 +245,6 @@ ForgeBackend_OpenGL::ForgeBackend_OpenGL()
         m_Programs[i] = 0;
         m_LocProj[i] = -1;
         m_LocTexture[i] = -1;
-        m_LocTextMode[i] = -1;
         m_LocPxRange[i] = -1;
         m_LocAtlasInvSize[i] = -1;
     }
@@ -274,8 +272,7 @@ void ForgeBackend_OpenGL::SetDisplayScale(float scaleX, float scaleY) {
     m_ScaleY = (scaleY > 0.0f) ? scaleY : 1.0f;
 }
 
-void ForgeBackend_OpenGL::SetTextMode(int32_t mode, float pxRange, float atlasSize) {
-    m_TextMode = mode;
+void ForgeBackend_OpenGL::SetMSDFParams(float pxRange, float atlasSize) {
     m_PxRange = (pxRange > 0.0f) ? pxRange : 4.0f;
     m_AtlasInvSize = (atlasSize > 0.0f) ? (1.0f / atlasSize) : (1.0f / 256.0f);
 }
@@ -489,7 +486,6 @@ bool ForgeBackend_OpenGL::CreatePipelineShaders() {
         m_Programs[i] = program;
         m_LocProj[i] = glGetUniformLocation_(program, "u_Proj");
         m_LocTexture[i] = glGetUniformLocation_(program, "u_Texture");
-        m_LocTextMode[i] = glGetUniformLocation_(program, "u_TextMode");
         m_LocPxRange[i] = glGetUniformLocation_(program, "u_PxRange");
         m_LocAtlasInvSize[i] = glGetUniformLocation_(program, "u_AtlasInvSize");
 
@@ -712,6 +708,7 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
     uint32_t uploadedClipCount = 0;
 
     uint32_t currentProgram = 0;
+    uint32_t uploadedUniformMask = 0;
     uint64_t currentTexture = static_cast<uint64_t>(-1);
 
     const uint32_t cmdCount = drawList->GetCommandCount();
@@ -722,6 +719,7 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
         if (cmd.reserved != 0) {
             drawList->InvokeCallback(cmd);
             currentProgram = 0;
+            uploadedUniformMask = 0;
             currentTexture = static_cast<uint64_t>(-1);
             glBindVertexArray_(m_VAO);
             continue;
@@ -735,20 +733,21 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
         if (prog != currentProgram) {
             glUseProgram_(prog);
             currentProgram = prog;
-            if (m_LocProj[pipeIdx] != -1) {
-                glUniformMatrix4fv_(m_LocProj[pipeIdx], 1, GL_FALSE, &orthoProj[0][0]);
-            }
-            if (m_LocTexture[pipeIdx] != -1) {
-                glUniform1i_(m_LocTexture[pipeIdx], 0);
-            }
-            if (m_LocTextMode[pipeIdx] != -1) {
-                glUniform1i_(m_LocTextMode[pipeIdx], m_TextMode);
-            }
-            if (m_LocPxRange[pipeIdx] != -1) {
-                glUniform1f_(m_LocPxRange[pipeIdx], m_PxRange);
-            }
-            if (m_LocAtlasInvSize[pipeIdx] != -1 && glUniform2f_) {
-                glUniform2f_(m_LocAtlasInvSize[pipeIdx], m_AtlasInvSize, m_AtlasInvSize);
+            const uint32_t bit = 1u << pipeIdx;
+            if ((uploadedUniformMask & bit) == 0u) {
+                uploadedUniformMask |= bit;
+                if (m_LocProj[pipeIdx] != -1) {
+                    glUniformMatrix4fv_(m_LocProj[pipeIdx], 1, GL_FALSE, &orthoProj[0][0]);
+                }
+                if (m_LocTexture[pipeIdx] != -1) {
+                    glUniform1i_(m_LocTexture[pipeIdx], 0);
+                }
+                if (m_LocPxRange[pipeIdx] != -1) {
+                    glUniform1f_(m_LocPxRange[pipeIdx], m_PxRange);
+                }
+                if (m_LocAtlasInvSize[pipeIdx] != -1 && glUniform2f_) {
+                    glUniform2f_(m_LocAtlasInvSize[pipeIdx], m_AtlasInvSize, m_AtlasInvSize);
+                }
             }
         }
 

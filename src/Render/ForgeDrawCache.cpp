@@ -274,23 +274,46 @@ void ForgeDrawCache::EndRegion(ForgeDrawList& drawList) noexcept {
             if (lv < minLocalV) minLocalV = lv;
             if (lv > maxLocalV) maxLocalV = lv;
         }
-        const uint32_t countV = static_cast<uint32_t>(maxLocalV - minLocalV + 1);
+        const uint32_t spanV = static_cast<uint32_t>(maxLocalV - minLocalV + 1);
         const uint32_t absStartV = cmd.baseVertex + minLocalV;
-        if (absStartV + countV > end.vertexCount) {
+        if (absStartV + spanV > end.vertexCount) {
             r->valid = false;
             return;
         }
 
-        if (!EnsureRegionBuffer(r->vertices, r->vertCapacity, writeV + countV) ||
+        // Compact only vertices actually referenced by this command's indices.
+        // Multi-bucket batching interleaves vertices across pipelines, so [minLocalV..maxLocalV]
+        // spans other buckets' vertices; compacting avoids duplicating vertices on cache replay.
+        uint16_t stackRemap[4096];
+        uint16_t* remap = stackRemap;
+        if (spanV > 4096u) {
+            remap = static_cast<uint16_t*>(CacheAlignedAlloc(static_cast<size_t>(spanV) * sizeof(uint16_t)));
+            if (!remap) {
+                r->valid = false;
+                return;
+            }
+        }
+        std::memset(remap, 0xFF, static_cast<size_t>(spanV) * sizeof(uint16_t));
+
+        if (!EnsureRegionBuffer(r->vertices, r->vertCapacity, writeV + spanV) ||
             !EnsureRegionBuffer(r->indices, r->idxCapacity, writeI + countI)) {
+            if (remap != stackRemap) CacheAlignedFree(remap);
             r->valid = false;
             return;
         }
 
-        std::memcpy(r->vertices + writeV, srcVerts + absStartV, static_cast<size_t>(countV) * sizeof(ForgeDrawVertex));
+        uint32_t countV = 0;
         for (uint32_t ii = 0; ii < countI; ++ii) {
-            r->indices[writeI + ii] = static_cast<uint16_t>(srcIdxs[sliceIdxStart + ii] - minLocalV);
+            const uint16_t rel = static_cast<uint16_t>(srcIdxs[sliceIdxStart + ii] - minLocalV);
+            uint16_t mapped = remap[rel];
+            if (mapped == 0xFFFFu) {
+                mapped = static_cast<uint16_t>(countV++);
+                remap[rel] = mapped;
+                r->vertices[writeV + mapped] = srcVerts[absStartV + rel];
+            }
+            r->indices[writeI + ii] = mapped;
         }
+        if (remap != stackRemap) CacheAlignedFree(remap);
 
         uint32_t sliceClips = 0;
         if (srcClips && cmd.clipCount > 0 && cmd.clipBase < totalClipsAvailable) {

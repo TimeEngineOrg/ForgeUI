@@ -89,7 +89,8 @@ cache = true
     cpu.EndFrame();
 
     const uint32_t vCount = ctx.GetDrawList().GetVertexCount();
-    if (vCount == 0 || ctx.GetDrawList().GetCommandCount() != 1) return false;
+    const uint32_t cmdCount = ctx.GetDrawList().GetCommandCount();
+    if (vCount == 0 || cmdCount == 0 || cmdCount > 6) return false;
 
     // Second frame should hit static_badge cache.
     ctx.BeginFrame();

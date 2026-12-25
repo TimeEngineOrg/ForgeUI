@@ -234,6 +234,17 @@ forge::ForgeColor tint = forge::AnimateColor("dmg_flash", targetColor, 14.0f);
 ```
 Stored in a fixed 512-slot open-addressed table (`FORGE_ANIM_TABLE_SIZE`) with backward-shift removal and stale-entry eviction (>2 frames untouched under load).
 
+### Retained Subtree Panels (`BeginRetainedPanel` / `EndRetainedPanel`)
+Combine `ForgeSignalTable` versions with `ForgeDrawCache` so unchanged panels replay their compacted draw slices in O(1) without re-running layout or widget vertex generation:
+```cpp
+const uint64_t deps[] = { hpSignalId, ammoSignalId };
+if (forge::BeginRetainedPanel("StatusPanel", deps, 2)) {
+    forge::Label("Health & Telemetry");
+    forge::ProgressBar(hp, 200.0f, 12.0f);
+    forge::EndRetainedPanel();
+}
+```
+
 ### Spatial Gamepad / D-Pad Navigation (`ForgeNav.h`)
 ```cpp
 // Feed GLFW gamepad state each frame after BeginFrame()

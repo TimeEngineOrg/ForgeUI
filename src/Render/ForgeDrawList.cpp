@@ -74,11 +74,18 @@ ForgeDrawList::ForgeDrawList(ForgeDrawList&& other) noexcept
     , m_MaxClips(other.m_MaxClips)
     , m_ClipStackDepth(other.m_ClipStackDepth)
     , m_CallbackCount(other.m_CallbackCount)
-    , m_BatchingMode(other.m_BatchingMode)
+    , m_EpochBaseVertex(other.m_EpochBaseVertex)
+    , m_BucketsDirty(other.m_BucketsDirty)
     , m_GrowthCb(other.m_GrowthCb)
     , m_GrowthUser(other.m_GrowthUser) {
     std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
     std::memcpy(m_Callbacks, other.m_Callbacks, sizeof(m_Callbacks));
+    for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+        m_Buckets[i] = other.m_Buckets[i];
+        other.m_Buckets[i] = {};
+    }
+    other.m_EpochBaseVertex = 0;
+    other.m_BucketsDirty = false;
     other.m_Arena = nullptr;
     other.m_OwnsMemory = false;
     other.m_Vertices = nullptr;
@@ -115,11 +122,18 @@ ForgeDrawList& ForgeDrawList::operator=(ForgeDrawList&& other) noexcept {
         m_MaxClips = other.m_MaxClips;
         m_ClipStackDepth = other.m_ClipStackDepth;
         m_CallbackCount = other.m_CallbackCount;
-        m_BatchingMode = other.m_BatchingMode;
+        m_EpochBaseVertex = other.m_EpochBaseVertex;
+        m_BucketsDirty = other.m_BucketsDirty;
         m_GrowthCb = other.m_GrowthCb;
         m_GrowthUser = other.m_GrowthUser;
         std::memcpy(m_ClipStack, other.m_ClipStack, sizeof(m_ClipStack));
         std::memcpy(m_Callbacks, other.m_Callbacks, sizeof(m_Callbacks));
+        for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+            m_Buckets[i] = other.m_Buckets[i];
+            other.m_Buckets[i] = {};
+        }
+        other.m_EpochBaseVertex = 0;
+        other.m_BucketsDirty = false;
 
         other.m_Arena = nullptr;
         other.m_OwnsMemory = false;
@@ -146,6 +160,10 @@ void ForgeDrawList::FreeOwned() {
         DLAlignedFree(m_Indices);
         DLAlignedFree(m_Commands);
         DLAlignedFree(m_ClipRects);
+        for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+            DLAlignedFree(m_Buckets[i].indices);
+            m_Buckets[i] = {};
+        }
     }
     m_Vertices = nullptr;
     m_Indices = nullptr;
@@ -156,14 +174,21 @@ void ForgeDrawList::FreeOwned() {
     m_MaxIndices = 0;
     m_MaxCommands = 0;
     m_MaxClips = 0;
+    m_EpochBaseVertex = 0;
+    m_BucketsDirty = false;
 }
 
 size_t ForgeDrawList::GetAllocatedBytes() const noexcept {
     if (!m_OwnsMemory) return 0;
+    size_t bucketBytes = 0;
+    for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+        bucketBytes += static_cast<size_t>(m_Buckets[i].indexCap) * sizeof(uint16_t);
+    }
     return static_cast<size_t>(m_MaxVertices) * sizeof(ForgeDrawVertex)
          + static_cast<size_t>(m_MaxIndices) * sizeof(uint16_t)
          + static_cast<size_t>(m_MaxCommands) * sizeof(ForgeDrawCmd)
-         + static_cast<size_t>(m_MaxClips) * sizeof(ForgeVec4);
+         + static_cast<size_t>(m_MaxClips) * sizeof(ForgeVec4)
+         + bucketBytes;
 }
 
 void ForgeDrawList::InitializeOwned(uint32_t initialVertices, uint32_t initialIndices, uint32_t initialCommands, uint32_t initialClips) {
@@ -232,7 +257,7 @@ bool ForgeDrawList::Reserve(uint32_t maxVertices, uint32_t maxIndices, uint32_t 
     return true;
 }
 
-bool ForgeDrawList::EnsureSpace(uint32_t addVerts, uint32_t addIndices, uint32_t addCmds, uint32_t addClips) {
+bool ForgeDrawList::EnsureSpace(uint32_t addVerts, uint32_t addIndices, uint32_t addCmds, uint32_t addClips) const {
     uint32_t needV = m_VertexCount + addVerts;
     uint32_t needI = m_IndexCount + addIndices;
     uint32_t needC = m_CommandCount + addCmds;
@@ -248,12 +273,12 @@ bool ForgeDrawList::EnsureSpace(uint32_t addVerts, uint32_t addIndices, uint32_t
     uint32_t nextC = m_MaxCommands;
     uint32_t nextCl = m_MaxClips;
 
-    if (needV > nextV) { nextV = nextV ? nextV : 4096; while (nextV < needV) nextV *= 2; }
-    if (needI > nextI) { nextI = nextI ? nextI : 6144; while (nextI < needI) nextI *= 2; }
-    if (needC > nextC) { nextC = nextC ? nextC : 64;   while (nextC < needC) nextC *= 2; }
-    if (needCl > nextCl) { nextCl = nextCl ? nextCl : 128; while (nextCl < needCl) nextCl *= 2; }
+    if (needV > nextV) { nextV = nextV ? nextV : 1024; while (nextV < needV) nextV *= 2; }
+    if (needI > nextI) { nextI = nextI ? nextI : 1536; while (nextI < needI) nextI *= 2; }
+    if (needC > nextC) { nextC = nextC ? nextC : 32;   while (nextC < needC) nextC *= 2; }
+    if (needCl > nextCl) { nextCl = nextCl ? nextCl : 64; while (nextCl < needCl) nextCl *= 2; }
 
-    return Reserve(nextV, nextI, nextC, nextCl);
+    return const_cast<ForgeDrawList*>(this)->Reserve(nextV, nextI, nextC, nextCl);
 }
 
 void ForgeDrawList::Reset() {
@@ -267,6 +292,22 @@ void ForgeDrawList::Reset() {
     if (m_ClipRects && m_MaxClips > 0) {
         m_ClipRects[0] = kUnclippedRect;
         m_ClipCount = 1;
+    }
+    for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+        m_Buckets[i].indexCount = 0;
+        m_Buckets[i].textureHandle = 0;
+        m_Buckets[i].shapeType = 0;
+        m_Buckets[i].clipCount = 0;
+        m_Buckets[i].aabbCount = 0;
+        m_Buckets[i].aabbOverflow = false;
+    }
+    m_EpochBaseVertex = 0;
+    m_BucketsDirty = false;
+}
+
+void ForgeDrawList::Finalize() const noexcept {
+    if (m_BucketsDirty) {
+        FlushBuckets();
     }
 }
 
@@ -299,7 +340,166 @@ const ForgeVec4& ForgeDrawList::GetClipRect(uint32_t index) const {
     return kUnclippedRect;
 }
 
-uint32_t ForgeDrawList::GetOrAddClipIndex(ForgeDrawCmd* cmd, const ForgeVec4& clipRect, bool* outNeedsSplit) {
+static inline ForgePipelineType PipelineForShape(ForgeShapeType shapeType, uint64_t textureHandle) noexcept {
+    if (shapeType == ForgeShapeType::TexturedQuad && textureHandle != 0) {
+        return ForgePipelineType::Textured_Quad;
+    }
+    if (shapeType == ForgeShapeType::TextGlyph) {
+        return ForgePipelineType::MSDF_Text;
+    }
+    if (shapeType == ForgeShapeType::RadialMask) {
+        return ForgePipelineType::Radial_SDF;
+    }
+    return ForgePipelineType::SDF_Shapes;
+}
+
+static inline bool AABBsOverlap(const ForgeVec4& a, const ForgeVec4& b) noexcept {
+    return (a.x < b.z) && (a.z > b.x) && (a.y < b.w) && (a.w > b.y);
+}
+
+bool ForgeDrawList::EnsureBucketIndexSpace(PipelineBucket& bucket, uint32_t addIndices) {
+    const uint32_t need = bucket.indexCount + addIndices;
+    if (need <= bucket.indexCap) return true;
+    uint32_t nextCap = bucket.indexCap ? bucket.indexCap : 512;
+    while (nextCap < need) nextCap *= 2;
+    auto* buf = static_cast<uint16_t*>(DLAlignedAlloc(static_cast<size_t>(nextCap) * sizeof(uint16_t)));
+    if (!buf) return false;
+    if (bucket.indices && bucket.indexCount > 0) {
+        std::memcpy(buf, bucket.indices, static_cast<size_t>(bucket.indexCount) * sizeof(uint16_t));
+    }
+    DLAlignedFree(bucket.indices);
+    bucket.indices = buf;
+    bucket.indexCap = nextCap;
+    if (m_GrowthCb) m_GrowthCb(m_GrowthUser);
+    return true;
+}
+
+uint32_t ForgeDrawList::GetOrAddBucketClip(PipelineBucket& bucket, const ForgeVec4& clipRect, bool* outNeedsFlush) {
+    *outNeedsFlush = false;
+    if (bucket.clipCount == 0) {
+        bucket.clips[0] = kUnclippedRect;
+        bucket.clipCount = 1;
+    }
+    for (uint32_t i = bucket.clipCount; i > 0; --i) {
+        if (ClipEquals(bucket.clips[i - 1], clipRect)) {
+            return i - 1;
+        }
+    }
+    if (bucket.clipCount >= FORGE_MAX_CLIP_RECTS_PER_BATCH) {
+        *outNeedsFlush = true;
+        return 0;
+    }
+    uint32_t relIdx = bucket.clipCount++;
+    bucket.clips[relIdx] = clipRect;
+    return relIdx;
+}
+
+bool ForgeDrawList::BucketOverlapsHigher(uint32_t pipeIdx, const ForgeVec4& aabb) const noexcept {
+    for (uint32_t q = pipeIdx + 1; q < FORGE_BUCKET_COUNT; ++q) {
+        const PipelineBucket& higher = m_Buckets[q];
+        if (higher.indexCount == 0) continue;
+        if (!AABBsOverlap(aabb, higher.unionAABB)) continue;
+        if (higher.aabbOverflow) return true;
+        for (uint32_t i = 0; i < higher.aabbCount; ++i) {
+            if (AABBsOverlap(aabb, higher.aabbs[i])) return true;
+        }
+    }
+    return false;
+}
+
+void ForgeDrawList::RecordBucketAABB(PipelineBucket& bucket, const ForgeVec4& aabb) noexcept {
+    if (bucket.aabbCount == 0 && !bucket.aabbOverflow) {
+        bucket.unionAABB = aabb;
+        bucket.aabbs[0] = aabb;
+        bucket.aabbCount = 1;
+        return;
+    }
+    if (aabb.x < bucket.unionAABB.x) bucket.unionAABB.x = aabb.x;
+    if (aabb.y < bucket.unionAABB.y) bucket.unionAABB.y = aabb.y;
+    if (aabb.z > bucket.unionAABB.z) bucket.unionAABB.z = aabb.z;
+    if (aabb.w > bucket.unionAABB.w) bucket.unionAABB.w = aabb.w;
+
+    if (bucket.aabbOverflow) return;
+
+    // Coalesce adjacent same-line AABBs (e.g. consecutive glyphs of a text string).
+    ForgeVec4& prev = bucket.aabbs[bucket.aabbCount - 1];
+    const bool sameLine = (aabb.y >= prev.y - 4.0f && aabb.w <= prev.w + 4.0f &&
+                           prev.y >= aabb.y - 4.0f && prev.w <= aabb.w + 4.0f);
+    const bool adjacentX = (aabb.x >= prev.x - 4.0f && aabb.x <= prev.z + 20.0f);
+    if (sameLine && adjacentX) {
+        if (aabb.x < prev.x) prev.x = aabb.x;
+        if (aabb.y < prev.y) prev.y = aabb.y;
+        if (aabb.z > prev.z) prev.z = aabb.z;
+        if (aabb.w > prev.w) prev.w = aabb.w;
+        return;
+    }
+
+    if (bucket.aabbCount < FORGE_BUCKET_MAX_AABBS) {
+        bucket.aabbs[bucket.aabbCount++] = aabb;
+    } else {
+        bucket.aabbOverflow = true;
+    }
+}
+
+void ForgeDrawList::FlushBuckets() const noexcept {
+    if (!m_BucketsDirty) return;
+
+    uint32_t totalAddIdx = 0;
+    uint32_t totalAddCmds = 0;
+    uint32_t totalAddClips = 0;
+    for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+        if (m_Buckets[i].indexCount > 0) {
+            totalAddIdx += m_Buckets[i].indexCount;
+            totalAddCmds++;
+            totalAddClips += (m_Buckets[i].clipCount > 0 ? m_Buckets[i].clipCount : 1u);
+        }
+    }
+
+    if (totalAddIdx > 0 && EnsureSpace(0, totalAddIdx, totalAddCmds, totalAddClips)) {
+        for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+            PipelineBucket& b = m_Buckets[i];
+            if (b.indexCount == 0) continue;
+
+            ForgeDrawCmd* cmd = &m_Commands[m_CommandCount++];
+            cmd->pipeline = static_cast<ForgePipelineType>(i);
+            cmd->shapeType = b.shapeType;
+            cmd->reserved = 0;
+            cmd->textureHandle = b.textureHandle;
+            cmd->elemOffset = m_IndexCount;
+            cmd->elemCount = b.indexCount;
+            cmd->baseVertex = m_EpochBaseVertex;
+            cmd->clipBase = m_ClipCount;
+            const uint32_t cCount = (b.clipCount > 0) ? b.clipCount : 1u;
+            cmd->clipCount = cCount;
+            cmd->clipRect = (cCount > 1) ? b.clips[1] : kUnclippedRect;
+
+            if (m_ClipRects) {
+                if (b.clipCount > 0) {
+                    std::memcpy(m_ClipRects + m_ClipCount, b.clips, static_cast<size_t>(b.clipCount) * sizeof(ForgeVec4));
+                } else {
+                    m_ClipRects[m_ClipCount] = kUnclippedRect;
+                }
+                m_ClipCount += cCount;
+            }
+
+            std::memcpy(m_Indices + m_IndexCount, b.indices, static_cast<size_t>(b.indexCount) * sizeof(uint16_t));
+            m_IndexCount += b.indexCount;
+        }
+    }
+
+    for (uint32_t i = 0; i < FORGE_BUCKET_COUNT; ++i) {
+        m_Buckets[i].indexCount = 0;
+        m_Buckets[i].textureHandle = 0;
+        m_Buckets[i].shapeType = 0;
+        m_Buckets[i].clipCount = 0;
+        m_Buckets[i].aabbCount = 0;
+        m_Buckets[i].aabbOverflow = false;
+    }
+    m_EpochBaseVertex = m_VertexCount;
+    m_BucketsDirty = false;
+}
+
+uint32_t ForgeDrawList::GetOrAddClipIndex(ForgeDrawCmd* cmd, const ForgeVec4& clipRect, bool* outNeedsSplit) const {
     *outNeedsSplit = false;
     if (!cmd || !m_ClipRects) return 0;
 
@@ -331,19 +531,9 @@ uint32_t ForgeDrawList::GetOrAddClipIndex(ForgeDrawCmd* cmd, const ForgeVec4& cl
 }
 
 ForgeDrawCmd* ForgeDrawList::GetOrAddCommand(uint64_t textureHandle, ForgeShapeType shapeType, const ForgeVec4& clipRect, uint32_t addVerts, uint32_t* outRelClipIdx) {
+    FlushBuckets();
     const bool isCustomTexture = (shapeType == ForgeShapeType::TexturedQuad && textureHandle != 0);
-    ForgePipelineType pipe = ForgePipelineType::Unified;
-    if (isCustomTexture) {
-        pipe = ForgePipelineType::Textured_Quad;
-    } else if (m_BatchingMode == ForgeBatchingMode::SpecializedFastPath) {
-        if (shapeType == ForgeShapeType::TextGlyph) {
-            pipe = ForgePipelineType::MSDF_Text;
-        } else if (shapeType == ForgeShapeType::RadialMask) {
-            pipe = ForgePipelineType::Unified;
-        } else {
-            pipe = ForgePipelineType::SDF_Shapes;
-        }
-    }
+    const ForgePipelineType pipe = PipelineForShape(shapeType, textureHandle);
 
     if (m_CommandCount > 0) {
         ForgeDrawCmd* last = &m_Commands[m_CommandCount - 1];
@@ -381,7 +571,6 @@ ForgeDrawCmd* ForgeDrawList::GetOrAddCommand(uint64_t textureHandle, ForgeShapeT
     cmd->clipBase = m_ClipCount;
     cmd->clipRect = clipRect;
 
-    // Slot 0 of each new batch is always the unclipped rect.
     if (m_ClipRects) {
         m_ClipRects[cmd->clipBase] = kUnclippedRect;
         m_ClipCount = cmd->clipBase + 1;
@@ -415,15 +604,37 @@ void ForgeDrawList::AddSDFQuad(const ForgeVec2& min, const ForgeVec2& max, const
 void ForgeDrawList::AddSDFQuadGradient(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
                                        uint32_t colTL, uint32_t colTR, uint32_t colBR, uint32_t colBL,
                                        uint32_t halfSizeQ, uint32_t shapePacked, ForgeShapeType shapeType, uint64_t textureHandle) {
-    if (!EnsureSpace(4, 6, 1, 2)) return;
+    const ForgePipelineType pipe = PipelineForShape(shapeType, textureHandle);
+    const uint32_t pipeIdx = static_cast<uint32_t>(pipe);
+    const ForgeVec4 currentClip = CurrentClipRect();
+    const ForgeVec4 aabb(min.x, min.y, max.x, max.y);
 
-    ForgeVec4 currentClip = CurrentClipRect();
-    uint32_t relClipIdx = 0;
-    ForgeDrawCmd* cmd = GetOrAddCommand(textureHandle, shapeType, currentClip, 4, &relClipIdx);
-    if (!cmd) return;
+    if (!m_BucketsDirty) {
+        m_EpochBaseVertex = m_VertexCount;
+    } else {
+        const bool texConflict = (textureHandle != 0 && m_Buckets[pipeIdx].textureHandle != 0 &&
+                                  m_Buckets[pipeIdx].textureHandle != textureHandle);
+        const bool vertOverflow = (m_VertexCount - m_EpochBaseVertex + 4u) > FORGE_MAX_BATCH_VERTICES;
+        if (texConflict || vertOverflow || BucketOverlapsHigher(pipeIdx, aabb)) {
+            FlushBuckets();
+        }
+    }
 
-    uint32_t vIdx = m_VertexCount;
-    uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
+    PipelineBucket& bucket = m_Buckets[pipeIdx];
+    bool needsFlush = false;
+    uint32_t relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    if (needsFlush) {
+        FlushBuckets();
+        relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    }
+
+    if (!EnsureSpace(4, 0, 0, 0) || !EnsureBucketIndexSpace(bucket, 6)) return;
+
+    if (textureHandle != 0) bucket.textureHandle = textureHandle;
+    bucket.shapeType = static_cast<uint8_t>(shapeType);
+
+    const uint32_t vIdx = m_VertexCount;
+    const uint16_t localBase = static_cast<uint16_t>(vIdx - m_EpochBaseVertex);
 
     ForgeDrawVertex* v = &m_Vertices[vIdx];
     v[0] = { ForgeVec2(min.x, min.y), ForgeVec2(uvMin.x, uvMin.y), colTL, halfSizeQ, shapePacked, relClipIdx };
@@ -431,7 +642,7 @@ void ForgeDrawList::AddSDFQuadGradient(const ForgeVec2& min, const ForgeVec2& ma
     v[2] = { ForgeVec2(max.x, max.y), ForgeVec2(uvMax.x, uvMax.y), colBR, halfSizeQ, shapePacked, relClipIdx };
     v[3] = { ForgeVec2(min.x, max.y), ForgeVec2(uvMin.x, uvMax.y), colBL, halfSizeQ, shapePacked, relClipIdx };
 
-    uint16_t* idx = &m_Indices[m_IndexCount];
+    uint16_t* idx = &bucket.indices[bucket.indexCount];
     idx[0] = static_cast<uint16_t>(localBase + 0);
     idx[1] = static_cast<uint16_t>(localBase + 1);
     idx[2] = static_cast<uint16_t>(localBase + 2);
@@ -440,8 +651,9 @@ void ForgeDrawList::AddSDFQuadGradient(const ForgeVec2& min, const ForgeVec2& ma
     idx[5] = static_cast<uint16_t>(localBase + 3);
 
     m_VertexCount += 4;
-    m_IndexCount += 6;
-    cmd->elemCount += 6;
+    bucket.indexCount += 6;
+    RecordBucketAABB(bucket, aabb);
+    m_BucketsDirty = true;
 }
 
 void ForgeDrawList::AddRect(const ForgeVec2& min, const ForgeVec2& max, uint32_t color) {
@@ -537,42 +749,15 @@ void ForgeDrawList::AddRoundedRectWithBorderGradient(const ForgeVec2& min, const
     const float hh = h * 0.5f;
     const uint32_t hsQ = ForgePackHalfSize(hw, hh);
 
-    // Split large bordered rounded rects so the interior runs the zero-SDF Rectangle path with zero border overdraw.
+    // Split large bordered rounded rects so the interior runs the zero-SDF Solid_Rect pipeline with zero border overdraw.
     const float band = std::max(cornerRadius, borderWidth) + 1.5f;
     if (hw > 40.0f && hh > 40.0f && hh > band * 3.0f && h > 0.001f && w > borderWidth * 4.0f) {
-        if (!EnsureSpace(20, 30, 1, 2)) return;
         const float t1 = band / h;
         const float t2 = (h - band) / h;
         const uint32_t f1 = LerpRGBA8(fillTop, fillBottom, t1);
         const uint32_t f2 = LerpRGBA8(fillTop, fillBottom, t2);
         const uint32_t b1 = LerpRGBA8(borderTop, borderBottom, t1);
         const uint32_t b2 = LerpRGBA8(borderTop, borderBottom, t2);
-
-        ForgeVec4 currentClip = CurrentClipRect();
-        uint32_t relClipIdx = 0;
-        ForgeDrawCmd* cmd = GetOrAddCommand(0, ForgeShapeType::RoundedRectWithBorder, currentClip, 20, &relClipIdx);
-        if (!cmd) return;
-
-        auto emitQuad = [&](const ForgeVec2& qMin, const ForgeVec2& qMax, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
-                            uint32_t cTop, uint32_t cBot, uint32_t spTop, uint32_t spBot, uint32_t clTop, uint32_t clBot) {
-            const uint32_t vIdx = m_VertexCount;
-            const uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
-            ForgeDrawVertex* v = &m_Vertices[vIdx];
-            v[0] = { ForgeVec2(qMin.x, qMin.y), ForgeVec2(uvMin.x, uvMin.y), cTop, hsQ, spTop, clTop };
-            v[1] = { ForgeVec2(qMax.x, qMin.y), ForgeVec2(uvMax.x, uvMin.y), cTop, hsQ, spTop, clTop };
-            v[2] = { ForgeVec2(qMax.x, qMax.y), ForgeVec2(uvMax.x, uvMax.y), cBot, hsQ, spBot, clBot };
-            v[3] = { ForgeVec2(qMin.x, qMax.y), ForgeVec2(uvMin.x, uvMax.y), cBot, hsQ, spBot, clBot };
-            uint16_t* idx = &m_Indices[m_IndexCount];
-            idx[0] = static_cast<uint16_t>(localBase + 0);
-            idx[1] = static_cast<uint16_t>(localBase + 1);
-            idx[2] = static_cast<uint16_t>(localBase + 2);
-            idx[3] = static_cast<uint16_t>(localBase + 0);
-            idx[4] = static_cast<uint16_t>(localBase + 2);
-            idx[5] = static_cast<uint16_t>(localBase + 3);
-            m_VertexCount += 4;
-            m_IndexCount += 6;
-            cmd->elemCount += 6;
-        };
 
         const uint8_t topMask = static_cast<uint8_t>(cornerMask & FORGE_CORNER_TOP);
         const uint8_t botMask = static_cast<uint8_t>(cornerMask & FORGE_CORNER_BOTTOM);
@@ -581,11 +766,6 @@ void ForgeDrawList::AddRoundedRectWithBorderGradient(const ForgeVec2& min, const
         const uint32_t spBot0 = ForgePackShapeWithBorder(cornerRadius, borderWidth, botMask, b2);
         const uint32_t spBot1 = ForgePackShapeWithBorder(cornerRadius, borderWidth, botMask, borderBottom);
         const uint32_t spRect = ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE);
-
-        const uint32_t clTop = ForgePackBorderColorToClip(relClipIdx, borderTop);
-        const uint32_t clB1  = ForgePackBorderColorToClip(relClipIdx, b1);
-        const uint32_t clB2  = ForgePackBorderColorToClip(relClipIdx, b2);
-        const uint32_t clBot = ForgePackBorderColorToClip(relClipIdx, borderBottom);
 
         auto overRGBA8 = [](uint32_t src, uint32_t dst) noexcept -> uint32_t {
             const float sr = static_cast<float>((src >>  0) & 0xFFu) / 255.0f;
@@ -607,43 +787,92 @@ void ForgeDrawList::AddRoundedRectWithBorderGradient(const ForgeVec2& min, const
         const uint32_t side1 = overRGBA8(b1, f1);
         const uint32_t side2 = overRGBA8(b2, f2);
 
-        // Top rounded band (fill + border)
-        emitQuad(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band),
-                 ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + band),
-                 fillTop, f1, spTop0, spTop1, clTop, clB1);
-        // Flat middle interior (zero SDF math)
-        emitQuad(ForgeVec2(min.x + borderWidth, min.y + band), ForgeVec2(max.x - borderWidth, max.y - band),
-                 ForgeVec2(-hw + borderWidth, -hh + band), ForgeVec2(hw - borderWidth, hh - band),
-                 f1, f2, spRect, spRect, relClipIdx, relClipIdx);
-        // Left & right side borders (zero SDF math, pre-composited over fill)
-        emitQuad(ForgeVec2(min.x, min.y + band), ForgeVec2(min.x + borderWidth, max.y - band),
-                 ForgeVec2(-hw, -hh + band), ForgeVec2(-hw + borderWidth, hh - band),
-                 side1, side2, spRect, spRect, relClipIdx, relClipIdx);
-        emitQuad(ForgeVec2(max.x - borderWidth, min.y + band), ForgeVec2(max.x, max.y - band),
-                 ForgeVec2(hw - borderWidth, -hh + band), ForgeVec2(hw, hh - band),
-                 side1, side2, spRect, spRect, relClipIdx, relClipIdx);
-        // Bottom rounded band (fill + border)
-        emitQuad(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y),
-                 ForgeVec2(-hw, hh - band), ForgeVec2(hw, hh),
-                 f2, fillBottom, spBot0, spBot1, clB2, clBot);
+        auto emitBorderBand = [&](const ForgeVec2& qMin, const ForgeVec2& qMax, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
+                                  uint32_t cTop, uint32_t cBot, uint32_t spT, uint32_t spB, uint32_t bTop, uint32_t bBot) {
+            constexpr uint32_t pipeIdx = static_cast<uint32_t>(ForgePipelineType::SDF_Shapes);
+            const ForgeVec4 currentClip = CurrentClipRect();
+            const ForgeVec4 aabb(qMin.x, qMin.y, qMax.x, qMax.y);
+            if (!m_BucketsDirty) {
+                m_EpochBaseVertex = m_VertexCount;
+            } else if ((m_VertexCount - m_EpochBaseVertex + 4u) > FORGE_MAX_BATCH_VERTICES || BucketOverlapsHigher(pipeIdx, aabb)) {
+                FlushBuckets();
+            }
+            PipelineBucket& bucket = m_Buckets[pipeIdx];
+            bool needsFlush = false;
+            uint32_t relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+            if (needsFlush) {
+                FlushBuckets();
+                relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+            }
+            if (!EnsureSpace(4, 0, 0, 0) || !EnsureBucketIndexSpace(bucket, 6)) return;
+            bucket.shapeType = static_cast<uint8_t>(ForgeShapeType::RoundedRectWithBorder);
+            const uint32_t clT = ForgePackBorderColorToClip(relClipIdx, bTop);
+            const uint32_t clB = ForgePackBorderColorToClip(relClipIdx, bBot);
+            const uint32_t vIdx = m_VertexCount;
+            const uint16_t localBase = static_cast<uint16_t>(vIdx - m_EpochBaseVertex);
+            ForgeDrawVertex* v = &m_Vertices[vIdx];
+            v[0] = { ForgeVec2(qMin.x, qMin.y), ForgeVec2(uvMin.x, uvMin.y), cTop, hsQ, spT, clT };
+            v[1] = { ForgeVec2(qMax.x, qMin.y), ForgeVec2(uvMax.x, uvMin.y), cTop, hsQ, spT, clT };
+            v[2] = { ForgeVec2(qMax.x, qMax.y), ForgeVec2(uvMax.x, uvMax.y), cBot, hsQ, spB, clB };
+            v[3] = { ForgeVec2(qMin.x, qMax.y), ForgeVec2(uvMin.x, uvMax.y), cBot, hsQ, spB, clB };
+            uint16_t* idx = &bucket.indices[bucket.indexCount];
+            idx[0] = static_cast<uint16_t>(localBase + 0);
+            idx[1] = static_cast<uint16_t>(localBase + 1);
+            idx[2] = static_cast<uint16_t>(localBase + 2);
+            idx[3] = static_cast<uint16_t>(localBase + 0);
+            idx[4] = static_cast<uint16_t>(localBase + 2);
+            idx[5] = static_cast<uint16_t>(localBase + 3);
+            m_VertexCount += 4;
+            bucket.indexCount += 6;
+            RecordBucketAABB(bucket, aabb);
+            m_BucketsDirty = true;
+        };
+
+        // Flat middle interior + left/right borders -> Solid_Rect (3-instruction shader)
+        AddSDFQuadGradient(ForgeVec2(min.x + borderWidth, min.y + band), ForgeVec2(max.x - borderWidth, max.y - band),
+                           ForgeVec2(-hw + borderWidth, -hh + band), ForgeVec2(hw - borderWidth, hh - band),
+                           f1, f1, f2, f2, hsQ, spRect, ForgeShapeType::Rectangle, 0);
+        AddSDFQuadGradient(ForgeVec2(min.x, min.y + band), ForgeVec2(min.x + borderWidth, max.y - band),
+                           ForgeVec2(-hw, -hh + band), ForgeVec2(-hw + borderWidth, hh - band),
+                           side1, side1, side2, side2, hsQ, spRect, ForgeShapeType::Rectangle, 0);
+        AddSDFQuadGradient(ForgeVec2(max.x - borderWidth, min.y + band), ForgeVec2(max.x, max.y - band),
+                           ForgeVec2(hw - borderWidth, -hh + band), ForgeVec2(hw, hh - band),
+                           side1, side1, side2, side2, hsQ, spRect, ForgeShapeType::Rectangle, 0);
+        // Top & bottom rounded bands -> SDF_Shapes
+        emitBorderBand(ForgeVec2(min.x, min.y), ForgeVec2(max.x, min.y + band),
+                       ForgeVec2(-hw, -hh), ForgeVec2(hw, -hh + band),
+                       fillTop, f1, spTop0, spTop1, borderTop, b1);
+        emitBorderBand(ForgeVec2(min.x, max.y - band), ForgeVec2(max.x, max.y),
+                       ForgeVec2(-hw, hh - band), ForgeVec2(hw, hh),
+                       f2, fillBottom, spBot0, spBot1, b2, borderBottom);
         return;
     }
 
-    if (!EnsureSpace(4, 6, 1, 2)) return;
+    constexpr uint32_t pipeIdx = static_cast<uint32_t>(ForgePipelineType::SDF_Shapes);
+    const ForgeVec4 currentClip = CurrentClipRect();
+    const ForgeVec4 aabb(min.x, min.y, max.x, max.y);
+    if (!m_BucketsDirty) {
+        m_EpochBaseVertex = m_VertexCount;
+    } else if ((m_VertexCount - m_EpochBaseVertex + 4u) > FORGE_MAX_BATCH_VERTICES || BucketOverlapsHigher(pipeIdx, aabb)) {
+        FlushBuckets();
+    }
+    PipelineBucket& bucket = m_Buckets[pipeIdx];
+    bool needsFlush = false;
+    uint32_t relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    if (needsFlush) {
+        FlushBuckets();
+        relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    }
+    if (!EnsureSpace(4, 0, 0, 0) || !EnsureBucketIndexSpace(bucket, 6)) return;
+    bucket.shapeType = static_cast<uint8_t>(ForgeShapeType::RoundedRectWithBorder);
 
     const uint32_t spTop = ForgePackShapeWithBorder(cornerRadius, borderWidth, cornerMask, borderTop);
     const uint32_t spBot = ForgePackShapeWithBorder(cornerRadius, borderWidth, cornerMask, borderBottom);
-
-    ForgeVec4 currentClip = CurrentClipRect();
-    uint32_t relClipIdx = 0;
-    ForgeDrawCmd* cmd = GetOrAddCommand(0, ForgeShapeType::RoundedRectWithBorder, currentClip, 4, &relClipIdx);
-    if (!cmd) return;
-
     const uint32_t clipTop = ForgePackBorderColorToClip(relClipIdx, borderTop);
     const uint32_t clipBot = ForgePackBorderColorToClip(relClipIdx, borderBottom);
 
     const uint32_t vIdx = m_VertexCount;
-    const uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
+    const uint16_t localBase = static_cast<uint16_t>(vIdx - m_EpochBaseVertex);
 
     ForgeDrawVertex* v = &m_Vertices[vIdx];
     v[0] = { ForgeVec2(min.x, min.y), ForgeVec2(-hw, -hh), fillTop,    hsQ, spTop, clipTop };
@@ -651,7 +880,7 @@ void ForgeDrawList::AddRoundedRectWithBorderGradient(const ForgeVec2& min, const
     v[2] = { ForgeVec2(max.x, max.y), ForgeVec2( hw,  hh), fillBottom, hsQ, spBot, clipBot };
     v[3] = { ForgeVec2(min.x, max.y), ForgeVec2(-hw,  hh), fillBottom, hsQ, spBot, clipBot };
 
-    uint16_t* idx = &m_Indices[m_IndexCount];
+    uint16_t* idx = &bucket.indices[bucket.indexCount];
     idx[0] = static_cast<uint16_t>(localBase + 0);
     idx[1] = static_cast<uint16_t>(localBase + 1);
     idx[2] = static_cast<uint16_t>(localBase + 2);
@@ -660,8 +889,9 @@ void ForgeDrawList::AddRoundedRectWithBorderGradient(const ForgeVec2& min, const
     idx[5] = static_cast<uint16_t>(localBase + 3);
 
     m_VertexCount += 4;
-    m_IndexCount += 6;
-    cmd->elemCount += 6;
+    bucket.indexCount += 6;
+    RecordBucketAABB(bucket, aabb);
+    m_BucketsDirty = true;
 }
 
 void ForgeDrawList::AddBorder(const ForgeVec2& min, const ForgeVec2& max, float cornerRadius, float borderWidth, uint32_t borderColor, uint8_t cornerMask) {
@@ -750,15 +980,31 @@ void ForgeDrawList::AddShadow(const ForgeVec2& min, const ForgeVec2& max, float 
 }
 
 void ForgeDrawList::AddQuadFilled(const ForgeVec2& p0, const ForgeVec2& p1, const ForgeVec2& p2, const ForgeVec2& p3, uint32_t color) {
-    if (!EnsureSpace(4, 6, 1, 2)) return;
+    const float minX = std::min(std::min(p0.x, p1.x), std::min(p2.x, p3.x));
+    const float minY = std::min(std::min(p0.y, p1.y), std::min(p2.y, p3.y));
+    const float maxX = std::max(std::max(p0.x, p1.x), std::max(p2.x, p3.x));
+    const float maxY = std::max(std::max(p0.y, p1.y), std::max(p2.y, p3.y));
+    const ForgeVec4 aabb(minX, minY, maxX, maxY);
+    constexpr uint32_t pipeIdx = static_cast<uint32_t>(ForgePipelineType::SDF_Shapes);
+    const ForgeVec4 currentClip = CurrentClipRect();
 
-    ForgeVec4 currentClip = CurrentClipRect();
-    uint32_t relClipIdx = 0;
-    ForgeDrawCmd* cmd = GetOrAddCommand(0, ForgeShapeType::Rectangle, currentClip, 4, &relClipIdx);
-    if (!cmd) return;
+    if (!m_BucketsDirty) {
+        m_EpochBaseVertex = m_VertexCount;
+    } else if ((m_VertexCount - m_EpochBaseVertex + 4u) > FORGE_MAX_BATCH_VERTICES || BucketOverlapsHigher(pipeIdx, aabb)) {
+        FlushBuckets();
+    }
+    PipelineBucket& bucket = m_Buckets[pipeIdx];
+    bool needsFlush = false;
+    uint32_t relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    if (needsFlush) {
+        FlushBuckets();
+        relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    }
+    if (!EnsureSpace(4, 0, 0, 0) || !EnsureBucketIndexSpace(bucket, 6)) return;
+    bucket.shapeType = static_cast<uint8_t>(ForgeShapeType::Rectangle);
 
     uint32_t vIdx = m_VertexCount;
-    uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
+    uint16_t localBase = static_cast<uint16_t>(vIdx - m_EpochBaseVertex);
     uint32_t shapePacked = ForgePackShape(0.0f, 0.0f, ForgeShapeType::Rectangle, FORGE_CORNER_NONE);
 
     ForgeDrawVertex* v = &m_Vertices[vIdx];
@@ -767,7 +1013,7 @@ void ForgeDrawList::AddQuadFilled(const ForgeVec2& p0, const ForgeVec2& p1, cons
     v[2] = { p2, ForgeVec2(0.0f, 0.0f), color, 0, shapePacked, relClipIdx };
     v[3] = { p3, ForgeVec2(0.0f, 0.0f), color, 0, shapePacked, relClipIdx };
 
-    uint16_t* idx = &m_Indices[m_IndexCount];
+    uint16_t* idx = &bucket.indices[bucket.indexCount];
     idx[0] = static_cast<uint16_t>(localBase + 0);
     idx[1] = static_cast<uint16_t>(localBase + 1);
     idx[2] = static_cast<uint16_t>(localBase + 2);
@@ -776,8 +1022,9 @@ void ForgeDrawList::AddQuadFilled(const ForgeVec2& p0, const ForgeVec2& p1, cons
     idx[5] = static_cast<uint16_t>(localBase + 3);
 
     m_VertexCount += 4;
-    m_IndexCount += 6;
-    cmd->elemCount += 6;
+    bucket.indexCount += 6;
+    RecordBucketAABB(bucket, aabb);
+    m_BucketsDirty = true;
 }
 
 void ForgeDrawList::AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickness, uint32_t color) {
@@ -785,7 +1032,6 @@ void ForgeDrawList::AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickn
     float dy = b.y - a.y;
     float len = std::sqrt(dx * dx + dy * dy);
     if (len < 0.001f || thickness <= 0.0f) return;
-    if (!EnsureSpace(4, 6, 1, 2)) return;
 
     float ux = dx / len;
     float uy = dy / len;
@@ -805,13 +1051,31 @@ void ForgeDrawList::AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickn
     ForgeVec2 p2(cx + ux * ex + nx * ey, cy + uy * ex + ny * ey);
     ForgeVec2 p3(cx - ux * ex + nx * ey, cy - uy * ex + ny * ey);
 
-    ForgeVec4 currentClip = CurrentClipRect();
-    uint32_t relClipIdx = 0;
-    ForgeDrawCmd* cmd = GetOrAddCommand(0, ForgeShapeType::RoundedRect, currentClip, 4, &relClipIdx);
-    if (!cmd) return;
+    const float minX = std::min(std::min(p0.x, p1.x), std::min(p2.x, p3.x));
+    const float minY = std::min(std::min(p0.y, p1.y), std::min(p2.y, p3.y));
+    const float maxX = std::max(std::max(p0.x, p1.x), std::max(p2.x, p3.x));
+    const float maxY = std::max(std::max(p0.y, p1.y), std::max(p2.y, p3.y));
+    const ForgeVec4 aabb(minX, minY, maxX, maxY);
+    constexpr uint32_t pipeIdx = static_cast<uint32_t>(ForgePipelineType::SDF_Shapes);
+    const ForgeVec4 currentClip = CurrentClipRect();
+
+    if (!m_BucketsDirty) {
+        m_EpochBaseVertex = m_VertexCount;
+    } else if ((m_VertexCount - m_EpochBaseVertex + 4u) > FORGE_MAX_BATCH_VERTICES || BucketOverlapsHigher(pipeIdx, aabb)) {
+        FlushBuckets();
+    }
+    PipelineBucket& bucket = m_Buckets[pipeIdx];
+    bool needsFlush = false;
+    uint32_t relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    if (needsFlush) {
+        FlushBuckets();
+        relClipIdx = GetOrAddBucketClip(bucket, currentClip, &needsFlush);
+    }
+    if (!EnsureSpace(4, 0, 0, 0) || !EnsureBucketIndexSpace(bucket, 6)) return;
+    bucket.shapeType = static_cast<uint8_t>(ForgeShapeType::RoundedRect);
 
     uint32_t vIdx = m_VertexCount;
-    uint16_t localBase = static_cast<uint16_t>(vIdx - cmd->baseVertex);
+    uint16_t localBase = static_cast<uint16_t>(vIdx - m_EpochBaseVertex);
     uint32_t halfSizeQ = ForgePackHalfSize(halfLen + halfThick, halfThick);
     uint32_t shapePacked = ForgePackShape(halfThick, 0.0f, ForgeShapeType::RoundedRect, FORGE_CORNER_ALL);
 
@@ -821,7 +1085,7 @@ void ForgeDrawList::AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickn
     v[2] = { p2, ForgeVec2( ex,  ey), color, halfSizeQ, shapePacked, relClipIdx };
     v[3] = { p3, ForgeVec2(-ex,  ey), color, halfSizeQ, shapePacked, relClipIdx };
 
-    uint16_t* idx = &m_Indices[m_IndexCount];
+    uint16_t* idx = &bucket.indices[bucket.indexCount];
     idx[0] = static_cast<uint16_t>(localBase + 0);
     idx[1] = static_cast<uint16_t>(localBase + 1);
     idx[2] = static_cast<uint16_t>(localBase + 2);
@@ -830,8 +1094,9 @@ void ForgeDrawList::AddLine(const ForgeVec2& a, const ForgeVec2& b, float thickn
     idx[5] = static_cast<uint16_t>(localBase + 3);
 
     m_VertexCount += 4;
-    m_IndexCount += 6;
-    cmd->elemCount += 6;
+    bucket.indexCount += 6;
+    RecordBucketAABB(bucket, aabb);
+    m_BucketsDirty = true;
 }
 
 void ForgeDrawList::AddRadialGauge(const ForgeVec2& center, float outerRadius, float innerRadius, float progress, uint32_t color,
@@ -884,6 +1149,7 @@ void ForgeDrawList::AddNineSlice(const ForgeVec2& min, const ForgeVec2& max, con
 
 bool ForgeDrawList::AddCallback(ForgeDrawCallbackFn fn, void* userData) {
     if (!fn || m_CallbackCount >= FORGE_MAX_DRAW_CALLBACKS) return false;
+    FlushBuckets();
     if (!EnsureSpace(0, 0, 1, 1)) return false;
 
     const uint32_t cbIdx = m_CallbackCount++;
@@ -891,7 +1157,7 @@ bool ForgeDrawList::AddCallback(ForgeDrawCallbackFn fn, void* userData) {
     m_Callbacks[cbIdx].userData = userData;
 
     ForgeDrawCmd* cmd = &m_Commands[m_CommandCount++];
-    cmd->pipeline = ForgePipelineType::Unified;
+    cmd->pipeline = ForgePipelineType::SDF_Shapes;
     cmd->shapeType = 0;
     cmd->reserved = static_cast<uint16_t>(cbIdx + 1);
     cmd->textureHandle = 0;
@@ -914,6 +1180,7 @@ bool ForgeDrawList::InvokeCallback(const ForgeDrawCmd& cmd) const noexcept {
 }
 
 ForgeDrawListCursor ForgeDrawList::CaptureCursor() const noexcept {
+    FlushBuckets();
     return ForgeDrawListCursor{m_VertexCount, m_IndexCount, m_CommandCount, m_ClipCount, m_CallbackCount};
 }
 

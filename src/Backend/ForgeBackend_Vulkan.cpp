@@ -38,7 +38,6 @@ ForgeBackend_Vulkan::ForgeBackend_Vulkan()
     , m_DisplayHeight(1080)
     , m_ScaleX(1.0f)
     , m_ScaleY(1.0f)
-    , m_TextMode(0)
     , m_PxRange(4.0f)
     , m_AtlasInvSize(1.0f / 256.0f)
     , m_Stats{} {
@@ -71,8 +70,7 @@ void ForgeBackend_Vulkan::SetDisplayScale(float scaleX, float scaleY) {
     m_ScaleY = (scaleY > 0.0f) ? scaleY : 1.0f;
 }
 
-void ForgeBackend_Vulkan::SetTextMode(int32_t mode, float pxRange, float atlasSize) {
-    m_TextMode = mode;
+void ForgeBackend_Vulkan::SetMSDFParams(float pxRange, float atlasSize) {
     m_PxRange = (pxRange > 0.0f) ? pxRange : 4.0f;
     m_AtlasInvSize = (atlasSize > 0.0f) ? (1.0f / atlasSize) : (1.0f / 256.0f);
 }
@@ -323,38 +321,31 @@ bool ForgeBackend_Vulkan::CreatePipeline() {
     gpInfo.renderPass = m_Info.renderPass;
     gpInfo.subpass = m_Info.subpass;
 
-    VkResult res = vkCreateGraphicsPipelines(m_Info.device, VK_NULL_HANDLE, 1, &gpInfo, nullptr,
-                                             &m_Pipelines[static_cast<size_t>(ForgePipelineType::Unified)]);
     vkDestroyShaderModule(m_Info.device, fsMod, nullptr);
-    if (res != VK_SUCCESS) {
-        vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
-        DestroyPipeline();
-        return false;
-    }
 
     for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
-        if (i == static_cast<size_t>(ForgePipelineType::Unified)) continue;
-        if (m_Info.fragSpirvPerPipeline[i] && m_Info.fragSpirvSizesPerPipeline[i] > 0) {
-            VkShaderModuleCreateInfo subFsInfo{};
-            subFsInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-            subFsInfo.codeSize = m_Info.fragSpirvSizesPerPipeline[i];
-            subFsInfo.pCode = m_Info.fragSpirvPerPipeline[i];
-            VkShaderModule subFsMod = VK_NULL_HANDLE;
-            if (vkCreateShaderModule(m_Info.device, &subFsInfo, nullptr, &subFsMod) != VK_SUCCESS) {
-                vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
-                DestroyPipeline();
-                return false;
-            }
-            stages[1].module = subFsMod;
-            VkResult subRes = vkCreateGraphicsPipelines(m_Info.device, VK_NULL_HANDLE, 1, &gpInfo, nullptr, &m_Pipelines[i]);
-            vkDestroyShaderModule(m_Info.device, subFsMod, nullptr);
-            if (subRes != VK_SUCCESS) {
-                vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
-                DestroyPipeline();
-                return false;
-            }
-        } else {
-            m_Pipelines[i] = VK_NULL_HANDLE;
+        if (!m_Info.fragSpirvPerPipeline[i] || m_Info.fragSpirvSizesPerPipeline[i] == 0) {
+            vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
+            DestroyPipeline();
+            return false;
+        }
+        VkShaderModuleCreateInfo subFsInfo{};
+        subFsInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        subFsInfo.codeSize = m_Info.fragSpirvSizesPerPipeline[i];
+        subFsInfo.pCode = m_Info.fragSpirvPerPipeline[i];
+        VkShaderModule subFsMod = VK_NULL_HANDLE;
+        if (vkCreateShaderModule(m_Info.device, &subFsInfo, nullptr, &subFsMod) != VK_SUCCESS) {
+            vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
+            DestroyPipeline();
+            return false;
+        }
+        stages[1].module = subFsMod;
+        VkResult subRes = vkCreateGraphicsPipelines(m_Info.device, VK_NULL_HANDLE, 1, &gpInfo, nullptr, &m_Pipelines[i]);
+        vkDestroyShaderModule(m_Info.device, subFsMod, nullptr);
+        if (subRes != VK_SUCCESS) {
+            vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
+            DestroyPipeline();
+            return false;
         }
     }
     vkDestroyShaderModule(m_Info.device, vsMod, nullptr);
@@ -480,9 +471,8 @@ void ForgeBackend_Vulkan::BeginFrame(uint32_t displayWidth, uint32_t displayHeig
 }
 
 void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
-    VkPipeline unifiedPipe = m_Pipelines[static_cast<size_t>(ForgePipelineType::Unified)];
     if (!drawList || drawList->GetCommandCount() == 0 || m_Info.device == VK_NULL_HANDLE ||
-        m_Cmd == VK_NULL_HANDLE || unifiedPipe == VK_NULL_HANDLE) {
+        m_Cmd == VK_NULL_HANDLE || m_Pipelines[0] == VK_NULL_HANDLE) {
         return;
     }
 
@@ -526,7 +516,7 @@ void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
     pc.proj[4]  = 0.0f;               pc.proj[5]  = 2.0f / (B - T);    pc.proj[6]  = 0.0f; pc.proj[7]  = 0.0f;
     pc.proj[8]  = 0.0f;               pc.proj[9]  = 0.0f;              pc.proj[10] = 0.5f; pc.proj[11] = 0.0f;
     pc.proj[12] = (R + L) / (L - R);  pc.proj[13] = (B + T) / (T - B); pc.proj[14] = 0.5f; pc.proj[15] = 1.0f;
-    pc.textMode = m_TextMode;
+    pc.textMode = 1;
     pc.pxRange = m_PxRange;
     pc.atlasInvSize[0] = m_AtlasInvSize;
     pc.atlasInvSize[1] = m_AtlasInvSize;
@@ -578,9 +568,9 @@ void ForgeBackend_Vulkan::RenderDrawList(const ForgeDrawList* drawList) {
         if (cmd.elemCount == 0) continue;
 
         uint32_t pipeIdx = static_cast<uint32_t>(cmd.pipeline);
-        VkPipeline targetPipe = (pipeIdx < static_cast<uint32_t>(ForgePipelineType::Count) && m_Pipelines[pipeIdx] != VK_NULL_HANDLE)
-                                ? m_Pipelines[pipeIdx]
-                                : unifiedPipe;
+        if (pipeIdx >= static_cast<uint32_t>(ForgePipelineType::Count)) continue;
+        VkPipeline targetPipe = m_Pipelines[pipeIdx];
+        if (targetPipe == VK_NULL_HANDLE) continue;
         if (targetPipe != currentPipeline) {
             vkCmdBindPipeline(m_Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, targetPipe);
             currentPipeline = targetPipe;

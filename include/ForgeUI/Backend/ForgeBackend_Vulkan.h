@@ -38,8 +38,8 @@ public:
     void SetDisplayScale(float scaleX, float scaleY);
     void GetDisplayScale(float& outScaleX, float& outScaleY) const { outScaleX = m_ScaleX; outScaleY = m_ScaleY; }
 
-    // Configure font atlas decoding mode: 0 = smooth alpha, 1 = RGB MSDF with pxRange.
-    void SetTextMode(int32_t mode, float pxRange = 4.0f, float atlasSize = 256.0f);
+    // Configure MSDF font atlas parameters.
+    void SetMSDFParams(float pxRange = 4.0f, float atlasSize = 256.0f);
 
     VkDescriptorSetLayout GetTextureDescriptorSetLayout() const { return m_TextureSetLayout; }
     VkSampler GetSampler() const { return m_Sampler; }
@@ -52,11 +52,11 @@ public:
     virtual void RenderDrawList(const ForgeDrawList* drawList) override;
     virtual void EndFrame() override;
 
-    virtual bool SupportsSceneBuffer() const noexcept override { return true; }
     virtual void SyncSceneBuffer(const ForgeGpuPrimitive* data, uint32_t count,
                                  const ForgeDirtyRange* dirtyRanges, uint32_t rangeCount) override;
     virtual void RenderSceneBuffer(uint32_t count) override;
     virtual void SetGpuTime(float timeSeconds) override { m_GpuTime = timeSeconds; }
+    virtual void SyncGpuAnimSlots(const void* slots, uint32_t slotCount) override { (void)slots; (void)slotCount; }
 
     virtual uint64_t CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA = true) override;
     virtual void UpdateTexture(uint64_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t* pixels) override;
@@ -108,7 +108,6 @@ private:
     float m_ScaleX;
     float m_ScaleY;
 
-    int32_t m_TextMode;
     float m_PxRange;
     float m_AtlasInvSize;
 

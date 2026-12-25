@@ -8,15 +8,10 @@ namespace forge {
 
 enum class ForgePipelineType : uint8_t {
     SDF_Shapes = 0,
-    MSDF_Text = 1,
+    Radial_SDF = 1,
     Textured_Quad = 2,
-    Unified = 3,
+    MSDF_Text = 3,
     Count
-};
-
-enum class ForgeBatchingMode : uint8_t {
-    SingleDrawCall = 0,
-    SpecializedFastPath = 1
 };
 
 enum class ForgeShapeType : uint8_t {
@@ -128,7 +123,7 @@ struct ForgeDrawListCursor {
 inline constexpr uint32_t FORGE_MAX_DRAW_CALLBACKS = 32;
 
 struct ForgeDrawCmd {
-    ForgePipelineType pipeline = ForgePipelineType::Unified;
+    ForgePipelineType pipeline = ForgePipelineType::SDF_Shapes;
     uint8_t shapeType = 0;
     uint16_t reserved = 0;
     uint64_t textureHandle = 0;
@@ -160,13 +155,11 @@ public:
     ForgeDrawList& operator=(ForgeDrawList&& other) noexcept;
 
     // Owning growable initialization (safe across arena resets).
-    void InitializeOwned(uint32_t initialVertices = 4096, uint32_t initialIndices = 6144, uint32_t initialCommands = 64, uint32_t initialClips = 128);
+    void InitializeOwned(uint32_t initialVertices = 1024, uint32_t initialIndices = 1536, uint32_t initialCommands = 32, uint32_t initialClips = 64);
 
     void Reset();
     bool Reserve(uint32_t maxVertices, uint32_t maxIndices, uint32_t maxCommands = 0, uint32_t maxClips = 0);
-
-    void SetBatchingMode(ForgeBatchingMode mode) noexcept { m_BatchingMode = mode; }
-    ForgeBatchingMode GetBatchingMode() const noexcept { return m_BatchingMode; }
+    void Finalize() const noexcept;
 
     void PushClipRect(const ForgeVec4& clipRect);
     void PopClipRect();
@@ -211,12 +204,12 @@ public:
     ForgeDrawSlice ReserveSlice(uint32_t vertexCount, uint32_t indexCount, uint64_t textureHandle = 0);
 
     const ForgeDrawVertex* GetVertices() const { return m_Vertices; }
-    const uint16_t* GetIndices() const { return m_Indices; }
-    const ForgeDrawCmd* GetCommands() const { return m_Commands; }
+    const uint16_t* GetIndices() const { Finalize(); return m_Indices; }
+    const ForgeDrawCmd* GetCommands() const { Finalize(); return m_Commands; }
 
     uint32_t GetVertexCount() const { return m_VertexCount; }
-    uint32_t GetIndexCount() const { return m_IndexCount; }
-    uint32_t GetCommandCount() const { return m_CommandCount; }
+    uint32_t GetIndexCount() const { Finalize(); return m_IndexCount; }
+    uint32_t GetCommandCount() const { Finalize(); return m_CommandCount; }
     size_t GetAllocatedBytes() const noexcept;
 
     void SetGrowthCallback(void (*cb)(void*), void* userData) noexcept {
@@ -225,9 +218,31 @@ public:
     }
 
 private:
+    static constexpr uint32_t FORGE_BUCKET_COUNT = static_cast<uint32_t>(ForgePipelineType::Count);
+    static constexpr uint32_t FORGE_BUCKET_MAX_AABBS = 128;
+
+    struct PipelineBucket {
+        uint16_t* indices = nullptr;
+        uint32_t indexCount = 0;
+        uint32_t indexCap = 0;
+        uint64_t textureHandle = 0;
+        uint8_t shapeType = 0;
+        ForgeVec4 clips[FORGE_MAX_CLIP_RECTS_PER_BATCH]{};
+        uint32_t clipCount = 0;
+        ForgeVec4 aabbs[FORGE_BUCKET_MAX_AABBS]{};
+        uint32_t aabbCount = 0;
+        ForgeVec4 unionAABB{0.0f, 0.0f, 0.0f, 0.0f};
+        bool aabbOverflow = false;
+    };
+
     void FreeOwned();
-    bool EnsureSpace(uint32_t addVerts, uint32_t addIndices, uint32_t addCmds, uint32_t addClips);
-    uint32_t GetOrAddClipIndex(ForgeDrawCmd* cmd, const ForgeVec4& clipRect, bool* outNeedsSplit);
+    bool EnsureSpace(uint32_t addVerts, uint32_t addIndices, uint32_t addCmds, uint32_t addClips) const;
+    bool EnsureBucketIndexSpace(PipelineBucket& bucket, uint32_t addIndices);
+    uint32_t GetOrAddBucketClip(PipelineBucket& bucket, const ForgeVec4& clipRect, bool* outNeedsFlush);
+    bool BucketOverlapsHigher(uint32_t pipeIdx, const ForgeVec4& aabb) const noexcept;
+    void RecordBucketAABB(PipelineBucket& bucket, const ForgeVec4& aabb) noexcept;
+    void FlushBuckets() const noexcept;
+    uint32_t GetOrAddClipIndex(ForgeDrawCmd* cmd, const ForgeVec4& clipRect, bool* outNeedsSplit) const;
     ForgeDrawCmd* GetOrAddCommand(uint64_t textureHandle, ForgeShapeType shapeType, const ForgeVec4& clipRect, uint32_t addVerts, uint32_t* outRelClipIdx);
     void AddSDFQuad(const ForgeVec2& min, const ForgeVec2& max, const ForgeVec2& uvMin, const ForgeVec2& uvMax,
                     uint32_t color, uint32_t halfSizeQ, uint32_t shapePacked, ForgeShapeType shapeType, uint64_t textureHandle);
@@ -238,20 +253,20 @@ private:
     ForgeArena* m_Arena;
     bool m_OwnsMemory;
 
-    ForgeDrawVertex* m_Vertices;
-    uint16_t* m_Indices;
-    ForgeDrawCmd* m_Commands;
-    ForgeVec4* m_ClipRects;
+    mutable ForgeDrawVertex* m_Vertices;
+    mutable uint16_t* m_Indices;
+    mutable ForgeDrawCmd* m_Commands;
+    mutable ForgeVec4* m_ClipRects;
 
     uint32_t m_VertexCount;
-    uint32_t m_IndexCount;
-    uint32_t m_CommandCount;
-    uint32_t m_ClipCount;
+    mutable uint32_t m_IndexCount;
+    mutable uint32_t m_CommandCount;
+    mutable uint32_t m_ClipCount;
 
-    uint32_t m_MaxVertices;
-    uint32_t m_MaxIndices;
-    uint32_t m_MaxCommands;
-    uint32_t m_MaxClips;
+    mutable uint32_t m_MaxVertices;
+    mutable uint32_t m_MaxIndices;
+    mutable uint32_t m_MaxCommands;
+    mutable uint32_t m_MaxClips;
 
     ForgeVec4 m_ClipStack[32];
     uint32_t m_ClipStackDepth;
@@ -259,7 +274,9 @@ private:
     ForgeDrawCallbackEntry m_Callbacks[FORGE_MAX_DRAW_CALLBACKS]{};
     uint32_t m_CallbackCount = 0;
 
-    ForgeBatchingMode m_BatchingMode = ForgeBatchingMode::SingleDrawCall;
+    mutable PipelineBucket m_Buckets[FORGE_BUCKET_COUNT]{};
+    mutable uint32_t m_EpochBaseVertex = 0;
+    mutable bool m_BucketsDirty = false;
 
     void (*m_GrowthCb)(void*) = nullptr;
     void* m_GrowthUser = nullptr;

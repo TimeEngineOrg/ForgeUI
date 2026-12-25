@@ -88,10 +88,11 @@ FORGE_TEST(Backends_OpenGLAndESValidation) {
     forge::ForgeBackend_OpenGL glBackend;
     if (!glBackend.Initialize()) return false;
 
-    forge::ForgeShaderSource unifiedShader = forge::ForgePipelines::GetShaderSource(forge::ForgePipelineType::Unified);
-
-    if (!unifiedShader.vertexSource || std::strlen(unifiedShader.vertexSource) == 0) return false;
-    if (!unifiedShader.fragmentSource || std::strlen(unifiedShader.fragmentSource) == 0) return false;
+    for (size_t i = 0; i < static_cast<size_t>(forge::ForgePipelineType::Count); ++i) {
+        forge::ForgeShaderSource shader = forge::ForgePipelines::GetShaderSource(static_cast<forge::ForgePipelineType>(i));
+        if (!shader.vertexSource || std::strlen(shader.vertexSource) == 0) return false;
+        if (!shader.fragmentSource || std::strlen(shader.fragmentSource) == 0) return false;
+    }
 
     uint64_t tex = glBackend.CreateTexture(32, 32, nullptr, true);
     if (tex != 0) {
@@ -181,7 +182,7 @@ FORGE_TEST(Backends_DX11_HardwareRenderAndReadback) {
     dxBackend.SetDevice(device, context);
     dxBackend.SetAutoClear(true, forge::ForgeColor(0.0f, 0.0f, 0.0f, 1.0f));
     dxBackend.SetDisplayScale(1.0f, 1.0f);
-    dxBackend.SetTextMode(1, 4.0f, 512.0f);
+    dxBackend.SetMSDFParams(4.0f, 512.0f);
     if (!dxBackend.Initialize()) {
         rtv->Release();
         rtTex->Release();
@@ -255,18 +256,19 @@ FORGE_TEST(Backends_DX11_HardwareRenderAndReadback) {
 #endif
 
 FORGE_TEST(Backends_VulkanPipelineLayoutValidation) {
-    // Verify GLSL ES 3.00 and Vulkan GLSL 450 shader profiles are always present and complete.
-    forge::ForgeShaderSource esSrc = forge::ForgePipelines::GetShaderSource(
-        forge::ForgePipelineType::Unified, forge::ForgeShaderProfile::GLSL_ES_300);
-    if (!esSrc.vertexSource || !esSrc.fragmentSource) return false;
-    if (std::strstr(esSrc.vertexSource, "#version 300 es") == nullptr) return false;
-    if (std::strstr(esSrc.fragmentSource, "#version 300 es") == nullptr) return false;
+    // Verify GLSL ES 3.00 and Vulkan GLSL 450 shader profiles are complete across all 4 specialized pipelines.
+    for (size_t i = 0; i < static_cast<size_t>(forge::ForgePipelineType::Count); ++i) {
+        auto pipe = static_cast<forge::ForgePipelineType>(i);
+        forge::ForgeShaderSource esSrc = forge::ForgePipelines::GetShaderSource(pipe, forge::ForgeShaderProfile::GLSL_ES_300);
+        if (!esSrc.vertexSource || !esSrc.fragmentSource) return false;
+        if (std::strstr(esSrc.vertexSource, "#version 300 es") == nullptr) return false;
+        if (std::strstr(esSrc.fragmentSource, "#version 300 es") == nullptr) return false;
 
-    forge::ForgeShaderSource vkSrc = forge::ForgePipelines::GetShaderSource(
-        forge::ForgePipelineType::Unified, forge::ForgeShaderProfile::Vulkan_GLSL_450);
-    if (!vkSrc.vertexSource || !vkSrc.fragmentSource) return false;
-    if (std::strstr(vkSrc.vertexSource, "#version 450") == nullptr) return false;
-    if (std::strstr(vkSrc.fragmentSource, "#version 450") == nullptr) return false;
+        forge::ForgeShaderSource vkSrc = forge::ForgePipelines::GetShaderSource(pipe, forge::ForgeShaderProfile::Vulkan_GLSL_450);
+        if (!vkSrc.vertexSource || !vkSrc.fragmentSource) return false;
+        if (std::strstr(vkSrc.vertexSource, "#version 450") == nullptr) return false;
+        if (std::strstr(vkSrc.fragmentSource, "#version 450") == nullptr) return false;
+    }
 
 #if defined(FORGE_HAS_VULKAN) && FORGE_HAS_VULKAN
     forge::ForgeBackend_Vulkan vkBackend;

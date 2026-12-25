@@ -59,6 +59,13 @@ struct ForgePanelStyle {
 bool BeginPanel(std::string_view title, const ForgeDimension& width, const ForgeDimension& height, const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr);
 void EndPanel(ForgeContext* ctx = nullptr);
 
+// Signal-tracked retained panel: replays cached geometry in O(1) when bound signals
+// and panel inputs are unchanged (returns false on cache hit; caller skips child widgets).
+bool BeginRetainedPanel(std::string_view title, const ForgeDimension& width, const ForgeDimension& height,
+                        const ForgeID* signalIds = nullptr, size_t signalCount = 0,
+                        const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr);
+void EndRetainedPanel(ForgeContext* ctx = nullptr);
+
 bool BeginWindow(std::string_view title, float* posX, float* posY, float* width, float* height, bool* open = nullptr, const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr);
 void EndWindow(ForgeContext* ctx = nullptr);
 

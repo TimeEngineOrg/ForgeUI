@@ -414,6 +414,52 @@ void EndWindow(ForgeContext* ctx) {
     EndPanel(ctx);
 }
 
+bool BeginRetainedPanel(std::string_view title, const ForgeDimension& width, const ForgeDimension& height,
+                        const ForgeID* signalIds, size_t signalCount,
+                        const ForgePanelStyle& style, ForgeContext* ctx) {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return false;
+
+    const ForgeID panelId = c->GetID(title);
+    uint64_t key = 14695981039346656037ull;
+    auto mix = [&](uint64_t v) noexcept {
+        key ^= v;
+        key *= 1099511628211ull;
+    };
+
+    mix(panelId);
+    if (signalIds && signalCount > 0) {
+        for (size_t i = 0; i < signalCount; ++i) {
+            mix(c->GetSignals().GetVersion(signalIds[i]));
+        }
+    }
+    uint32_t wBits = 0, hBits = 0, rwBits = 0, rhBits = 0;
+    std::memcpy(&wBits, &width.value, sizeof(uint32_t));
+    std::memcpy(&hBits, &height.value, sizeof(uint32_t));
+    const float rw = c->RootWidth();
+    const float rh = c->RootHeight();
+    std::memcpy(&rwBits, &rw, sizeof(uint32_t));
+    std::memcpy(&rhBits, &rh, sizeof(uint32_t));
+    mix((static_cast<uint64_t>(wBits) << 32) | hBits);
+    mix((static_cast<uint64_t>(rwBits) << 32) | rhBits);
+    if (c->GetInput().HasFrameActivity()) {
+        mix(c->FrameIndex());
+    }
+
+    if (!c->GetDrawCache().BeginRegion(panelId, key, c->GetDrawList(), c->FrameIndex())) {
+        return false;
+    }
+
+    return BeginPanel(title, width, height, style, c);
+}
+
+void EndRetainedPanel(ForgeContext* ctx) {
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (!c) return;
+    EndPanel(c);
+    c->GetDrawCache().EndRegion(c->GetDrawList());
+}
+
 bool Button(std::string_view label, const ForgeDimension& width, const ForgeDimension& height, const ForgeButtonStyle& style, ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c) return false;

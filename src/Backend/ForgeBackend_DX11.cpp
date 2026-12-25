@@ -214,9 +214,7 @@ float Median(float r, float g, float b) {
     return max(min(r, g), min(max(r, g), b));
 }
 
-float4 PSMain(PSInput input) : SV_TARGET {
-    float2 uvDeriv = fwidth(input.v_UV);
-
+float4 PS_Radial(PSInput input) : SV_TARGET {
     float clipMask = 1.0;
     if (input.v_Clip != 0u) {
         float4 clip = u_ClipRects[input.v_Clip];
@@ -224,82 +222,25 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float2 cMax = step(input.v_Pos, clip.zw);
         clipMask = cMin.x * cMin.y * cMax.x * cMax.y;
     }
-
-    float alpha = 1.0;
-
-    if (input.v_Shape == 0u) {
-        alpha = 1.0;
-    } else if (input.v_Shape == 1u) {
-        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
-        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
-        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
-        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
-    } else if (input.v_Shape == 2u) {
-        float d = length(input.v_UV) - input.v_Param.x;
-        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
-        alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
-    } else if (input.v_Shape == 3u) {
-        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
-        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
-        float w = max(input.v_Param.y, 0.5);
-        float aa = max(max(uvDeriv.x, uvDeriv.y), 0.7);
-        float outer = clamp(0.5 - d / aa, 0.0, 1.0);
-        float inner = clamp(0.5 - (d + w) / aa, 0.0, 1.0);
-        alpha = outer * (1.0 - inner);
-    } else if (input.v_Shape == 4u) {
-        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
-        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
-        float blur = max(input.v_Param.y, 1.0);
-        alpha = 1.0 - smoothstep(-blur * 0.25, blur, d);
-        alpha *= alpha;
-    } else if (input.v_Shape == 5u) {
-        float4 s = u_Texture.Sample(u_Sampler, input.v_UV);
-        if (u_TextMode == 1) {
-            float sd = Median(s.r, s.g, s.b);
-            float2 unitRange = float2(u_PxRange, u_PxRange) * u_AtlasInvSize;
-            float2 screenTexSize = float2(1.0, 1.0) / max(uvDeriv, float2(1e-6, 1e-6));
-            float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-            float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
-            alpha = t * (1.14 - 0.14 * t);
-        } else {
-            alpha = s.a;
-        }
-    } else if (input.v_Shape == 7u) {
-        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
-        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
-        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
-        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
-        float w = max(input.v_Param.y, 0.5);
-        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
-        float bA = input.v_BorderColor.a * (1.0 - innerAlpha);
-        float fA = input.v_Color.a * innerAlpha;
-        float outA = bA + fA * (1.0 - bA);
-        float3 outRGB = (outA > 1e-5) ? (input.v_BorderColor.rgb * bA + input.v_Color.rgb * fA * (1.0 - bA)) / outA : input.v_Color.rgb;
-        return float4(outRGB, outA * outerAlpha * clipMask);
-    } else if (input.v_Shape == 8u) {
-        float progress = clamp(input.v_Param.x / 127.5, 0.0, 1.0);
-        float innerFrac = clamp(input.v_Param.y / 127.5, 0.0, 1.0);
-        float outerR = input.v_Half.x;
-        float innerR = outerR * innerFrac;
-        float dist = length(input.v_UV);
-        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
-        float outerAlpha = clamp(0.5 - (dist - outerR) / (aa * 2.0), 0.0, 1.0);
-        float innerAlpha = (innerR > 0.5) ? clamp(0.5 - (innerR - dist) / (aa * 2.0), 0.0, 1.0) : 1.0;
-        float startAngle = input.v_BorderColor.a * 6.2831853;
-        float ang = atan2(input.v_UV.y, input.v_UV.x);
-        bool cw = (input.v_Mask & 1u) != 0u;
-        bool inv = (input.v_Mask & 2u) != 0u;
-        float rel = cw ? (ang - startAngle) : (startAngle - ang);
-        rel = frac(rel / 6.2831853);
-        float sectorDist = inv ? (rel - progress) : (progress - rel);
-        float angAA = max(aa / max(dist, 1.0) / 6.2831853, 0.002);
-        float angAlpha = (progress >= 0.999) ? 1.0 : clamp(0.5 + sectorDist / (angAA * 2.0), 0.0, 1.0);
-        alpha = outerAlpha * innerAlpha * angAlpha;
-    } else {
-        float4 tex = u_Texture.Sample(u_Sampler, input.v_UV);
-        return float4(tex.rgb * input.v_Color.rgb, tex.a * input.v_Color.a * clipMask);
-    }
-
+    float2 uvDeriv = fwidth(input.v_UV);
+    float progress = clamp(input.v_Param.x / 127.5, 0.0, 1.0);
+    float innerFrac = clamp(input.v_Param.y / 127.5, 0.0, 1.0);
+    float outerR = input.v_Half.x;
+    float innerR = outerR * innerFrac;
+    float dist = length(input.v_UV);
+    float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+    float outerAlpha = clamp(0.5 - (dist - outerR) / (aa * 2.0), 0.0, 1.0);
+    float innerAlpha = (innerR > 0.5) ? clamp(0.5 - (innerR - dist) / (aa * 2.0), 0.0, 1.0) : 1.0;
+    float startAngle = input.v_BorderColor.a * 6.2831853;
+    float ang = atan2(input.v_UV.y, input.v_UV.x);
+    bool cw = (input.v_Mask & 1u) != 0u;
+    bool inv = (input.v_Mask & 2u) != 0u;
+    float rel = cw ? (ang - startAngle) : (startAngle - ang);
+    rel = frac(rel / 6.2831853);
+    float sectorDist = inv ? (rel - progress) : (progress - rel);
+    float angAA = max(aa / max(dist, 1.0) / 6.2831853, 0.002);
+    float angAlpha = (progress >= 0.999) ? 1.0 : clamp(0.5 + sectorDist / (angAA * 2.0), 0.0, 1.0);
+    float alpha = outerAlpha * innerAlpha * angAlpha;
     return float4(input.v_Color.rgb, input.v_Color.a * alpha * clipMask);
 }
 
@@ -316,19 +257,43 @@ float4 PS_SDF(PSInput input) : SV_TARGET {
         return float4(input.v_Color.rgb, input.v_Color.a * clipMask);
     }
 
-    float2 uvDeriv = fwidth(input.v_UV);
     float alpha = 1.0;
 
     if (input.v_Shape == 1u) {
+        float2 inner = input.v_Half - float2(input.v_Param.x + 1.5, input.v_Param.x + 1.5);
+        if (abs(input.v_UV.x) < inner.x && abs(input.v_UV.y) < inner.y) {
+            return float4(input.v_Color.rgb, input.v_Color.a * clipMask);
+        }
+        float2 uvDeriv = fwidth(input.v_UV);
         float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
         float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
         float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
         alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+    } else if (input.v_Shape == 7u) {
+        float pad = max(input.v_Param.x, input.v_Param.y) + 1.5;
+        float2 inner = input.v_Half - float2(pad, pad);
+        if (abs(input.v_UV.x) < inner.x && abs(input.v_UV.y) < inner.y) {
+            return float4(input.v_Color.rgb, input.v_Color.a * clipMask);
+        }
+        float2 uvDeriv = fwidth(input.v_UV);
+        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
+        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
+        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
+        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
+        float w = max(input.v_Param.y, 0.5);
+        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
+        float bA = input.v_BorderColor.a * (1.0 - innerAlpha);
+        float fA = input.v_Color.a * innerAlpha;
+        float outA = bA + fA * (1.0 - bA);
+        float3 outRGB = (outA > 1e-5) ? (input.v_BorderColor.rgb * bA + input.v_Color.rgb * fA * (1.0 - bA)) / outA : input.v_Color.rgb;
+        return float4(outRGB, outA * outerAlpha * clipMask);
     } else if (input.v_Shape == 2u) {
+        float2 uvDeriv = fwidth(input.v_UV);
         float d = length(input.v_UV) - input.v_Param.x;
         float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
         alpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
     } else if (input.v_Shape == 3u) {
+        float2 uvDeriv = fwidth(input.v_UV);
         float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
         float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
         float w = max(input.v_Param.y, 0.5);
@@ -342,18 +307,6 @@ float4 PS_SDF(PSInput input) : SV_TARGET {
         float blur = max(input.v_Param.y, 1.0);
         alpha = 1.0 - smoothstep(-blur * 0.25, blur, d);
         alpha *= alpha;
-    } else if (input.v_Shape == 7u) {
-        float r = SelectCornerRadius(input.v_UV, input.v_Param.x, input.v_Mask);
-        float d = RoundedBoxSDF(input.v_UV, input.v_Half, r);
-        float aa = max(0.5 * max(uvDeriv.x, uvDeriv.y), 0.35);
-        float outerAlpha = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
-        float w = max(input.v_Param.y, 0.5);
-        float innerAlpha = clamp(0.5 - (d + w) / (aa * 2.0), 0.0, 1.0);
-        float bA = input.v_BorderColor.a * (1.0 - innerAlpha);
-        float fA = input.v_Color.a * innerAlpha;
-        float outA = bA + fA * (1.0 - bA);
-        float3 outRGB = (outA > 1e-5) ? (input.v_BorderColor.rgb * bA + input.v_Color.rgb * fA * (1.0 - bA)) / outA : input.v_Color.rgb;
-        return float4(outRGB, outA * outerAlpha * clipMask);
     }
 
     return float4(input.v_Color.rgb, input.v_Color.a * alpha * clipMask);
@@ -369,18 +322,13 @@ float4 PS_Text(PSInput input) : SV_TARGET {
     }
 
     float4 s = u_Texture.Sample(u_Sampler, input.v_UV);
-    float alpha;
-    if (u_TextMode == 1) {
-        float2 uvDeriv = fwidth(input.v_UV);
-        float sd = Median(s.r, s.g, s.b);
-        float2 unitRange = float2(u_PxRange, u_PxRange) * u_AtlasInvSize;
-        float2 screenTexSize = float2(1.0, 1.0) / max(uvDeriv, float2(1e-6, 1e-6));
-        float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-        float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
-        alpha = t * (1.14 - 0.14 * t);
-    } else {
-        alpha = s.a;
-    }
+    float2 uvDeriv = fwidth(input.v_UV);
+    float sd = Median(s.r, s.g, s.b);
+    float2 unitRange = float2(u_PxRange, u_PxRange) * u_AtlasInvSize;
+    float2 screenTexSize = float2(1.0, 1.0) / max(uvDeriv, float2(1e-6, 1e-6));
+    float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
+    float t = clamp(screenPxRange * (sd - 0.49) + 0.5, 0.0, 1.0);
+    float alpha = t * (1.14 - 0.14 * t);
     return float4(input.v_Color.rgb, input.v_Color.a * alpha * clipMask);
 }
 
@@ -525,7 +473,6 @@ ForgeBackend_DX11::ForgeBackend_DX11()
     , m_DisplayHeight(1080)
     , m_ScaleX(1.0f)
     , m_ScaleY(1.0f)
-    , m_TextMode(0)
     , m_PxRange(4.0f)
     , m_AtlasInvSize(1.0f / 256.0f)
     , m_AutoClear(false)
@@ -555,8 +502,7 @@ void ForgeBackend_DX11::SetDisplayScale(float scaleX, float scaleY) {
     m_ScaleY = (scaleY > 0.0f) ? scaleY : 1.0f;
 }
 
-void ForgeBackend_DX11::SetTextMode(int32_t mode, float pxRange, float atlasSize) {
-    m_TextMode = mode;
+void ForgeBackend_DX11::SetMSDFParams(float pxRange, float atlasSize) {
     m_PxRange = (pxRange > 0.0f) ? pxRange : 4.0f;
     m_AtlasInvSize = (atlasSize > 0.0f) ? (1.0f / atlasSize) : (1.0f / 256.0f);
 }
@@ -606,9 +552,9 @@ bool ForgeBackend_DX11::CreateDeviceObjects() {
 
     static const char* kPSEntries[static_cast<size_t>(ForgePipelineType::Count)] = {
         "PS_SDF",
-        "PS_Text",
+        "PS_Radial",
         "PS_Textured",
-        "PSMain"
+        "PS_Text"
     };
     for (size_t i = 0; i < static_cast<size_t>(ForgePipelineType::Count); ++i) {
         psBlob = nullptr;
@@ -868,7 +814,7 @@ void ForgeBackend_DX11::RenderDrawList(const ForgeDrawList* drawList) {
         cb->proj[1][0] = 0.0f;               cb->proj[1][1] = 2.0f / (T - B);     cb->proj[1][2] = 0.0f; cb->proj[1][3] = (T + B) / (B - T);
         cb->proj[2][0] = 0.0f;               cb->proj[2][1] = 0.0f;               cb->proj[2][2] = 0.5f; cb->proj[2][3] = 0.5f;
         cb->proj[3][0] = 0.0f;               cb->proj[3][1] = 0.0f;               cb->proj[3][2] = 0.0f; cb->proj[3][3] = 1.0f;
-        cb->textMode = m_TextMode;
+        cb->textMode = 1;
         cb->pxRange = m_PxRange;
         cb->atlasInvSize[0] = m_AtlasInvSize;
         cb->atlasInvSize[1] = m_AtlasInvSize;
@@ -924,9 +870,7 @@ void ForgeBackend_DX11::RenderDrawList(const ForgeDrawList* drawList) {
         if (cmd.elemCount == 0) continue;
 
         uint32_t pipeIdx = static_cast<uint32_t>(cmd.pipeline);
-        if (pipeIdx >= static_cast<uint32_t>(ForgePipelineType::Count)) {
-            pipeIdx = static_cast<uint32_t>(ForgePipelineType::Unified);
-        }
+        if (pipeIdx >= static_cast<uint32_t>(ForgePipelineType::Count)) continue;
         if (pipeIdx != currentPipe) {
             m_Context->PSSetShader(m_PixelShaders[pipeIdx], nullptr, 0);
             currentPipe = pipeIdx;
@@ -1040,7 +984,7 @@ void ForgeBackend_DX11::RenderSceneBuffer(uint32_t count) {
         cb->proj[1][0] = 0.0f;               cb->proj[1][1] = 2.0f / (T - B);     cb->proj[1][2] = 0.0f; cb->proj[1][3] = (T + B) / (B - T);
         cb->proj[2][0] = 0.0f;               cb->proj[2][1] = 0.0f;               cb->proj[2][2] = 0.5f; cb->proj[2][3] = 0.5f;
         cb->proj[3][0] = 0.0f;               cb->proj[3][1] = 0.0f;               cb->proj[3][2] = 0.0f; cb->proj[3][3] = 1.0f;
-        cb->textMode = m_TextMode;
+        cb->textMode = 1;
         cb->pxRange = m_PxRange;
         cb->atlasInvSize[0] = m_AtlasInvSize;
         cb->atlasInvSize[1] = m_AtlasInvSize;
@@ -1069,7 +1013,7 @@ void ForgeBackend_DX11::RenderSceneBuffer(uint32_t count) {
     ID3D11Buffer* vsCBs[3] = { m_FrameCB, m_ClipCB, m_AnimCB };
     m_Context->VSSetShader(m_SceneVS, nullptr, 0);
     m_Context->VSSetConstantBuffers(0, 3, vsCBs);
-    m_Context->PSSetShader(m_PixelShaders[static_cast<size_t>(ForgePipelineType::Unified)], nullptr, 0);
+    m_Context->PSSetShader(m_PixelShaders[static_cast<size_t>(ForgePipelineType::SDF_Shapes)], nullptr, 0);
     ID3D11Buffer* psCBs[2] = { m_FrameCB, m_ClipCB };
     m_Context->PSSetConstantBuffers(0, 2, psCBs);
 

@@ -26,6 +26,11 @@ public:
 
     virtual void EndFrame() override {}
 
+    virtual void SyncSceneBuffer(const ForgeGpuPrimitive*, uint32_t, const ForgeDirtyRange*, uint32_t) override {}
+    virtual void RenderSceneBuffer(uint32_t) override {}
+    virtual void SetGpuTime(float) override {}
+    virtual void SyncGpuAnimSlots(const void*, uint32_t) override {}
+
     virtual uint64_t CreateTexture(uint32_t width, uint32_t height, const uint8_t* pixels, bool isRGBA = true) override {
         (void)width; (void)height; (void)pixels; (void)isRGBA;
         static uint64_t s_Counter = 1;
