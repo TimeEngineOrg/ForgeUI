@@ -48,6 +48,8 @@ void ForgeContext::BeginFrame() noexcept {
     m_disabledStack[0] = false;
     m_fontDepth = 0;
     m_fontStack[0] = FORGE_DEFAULT_FONT;
+    m_scaleStackDepth = 0;
+    m_scaleStack[0] = 1.0f;
     m_mouseCursor = ForgeMouseCursor::Arrow;
     m_lastItem = {};
     m_focusNextOffset = -1;

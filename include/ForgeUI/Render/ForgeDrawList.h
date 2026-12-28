@@ -208,6 +208,33 @@ public:
     const ForgeDrawCmd* GetCommands() const { Finalize(); return m_Commands; }
 
     uint32_t GetVertexCount() const { return m_VertexCount; }
+    void OffsetVertexPositions(uint32_t startVert, uint32_t endVert, float dx, float dy) noexcept {
+        if (!m_Vertices || (dx == 0.0f && dy == 0.0f)) return;
+        const uint32_t clampedEnd = std::min(endVert, m_VertexCount);
+        for (uint32_t i = startVert; i < clampedEnd; ++i) {
+            m_Vertices[i].pos.x += dx;
+            m_Vertices[i].pos.y += dy;
+        }
+    }
+    void PatchRoundedBoxHeight(uint32_t startVert, uint32_t endVert, float deltaH) noexcept {
+        if (!m_Vertices || std::fabs(deltaH) < 0.001f) return;
+        const uint32_t clampedEnd = std::min(endVert, m_VertexCount);
+        const float deltaHalfH = deltaH * 0.5f;
+        for (uint32_t i = startVert; i < clampedEnd; ++i) {
+            ForgeDrawVertex& v = m_Vertices[i];
+            const uint32_t hwQ = v.halfSizeQ & 0xFFFFu;
+            const float hh = static_cast<float>(v.halfSizeQ >> 16) * 0.25f;
+            const float newHH = std::max(0.0f, hh + deltaHalfH);
+            const uint32_t newHhq = static_cast<uint32_t>(std::min(65535.0f, newHH * 4.0f + 0.5f));
+            v.halfSizeQ = hwQ | (newHhq << 16);
+            if (v.uv.y < 0.0f) {
+                v.uv.y -= deltaHalfH;
+            } else {
+                v.pos.y += deltaH;
+                v.uv.y += deltaHalfH;
+            }
+        }
+    }
     uint32_t GetIndexCount() const { Finalize(); return m_IndexCount; }
     uint32_t GetCommandCount() const { Finalize(); return m_CommandCount; }
     size_t GetAllocatedBytes() const noexcept;

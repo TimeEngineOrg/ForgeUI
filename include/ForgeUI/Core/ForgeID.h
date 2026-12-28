@@ -84,7 +84,9 @@ constexpr uint64_t HashCombine(uint64_t seed, uint64_t value) noexcept {
 }
 
 constexpr ForgeID HashString(std::string_view str, uint64_t seed = 0) noexcept {
-    if (str.empty()) return FORGE_INVALID_ID;
+    if (str.empty()) {
+        return (seed == 0) ? FORGE_INVALID_ID : MurmurHash3_64("", 0, seed);
+    }
     return MurmurHash3_64(str.data(), str.size(), seed);
 }
 

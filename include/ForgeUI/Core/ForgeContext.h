@@ -118,7 +118,42 @@ public:
 
     ForgeTheme& GetTheme() noexcept { return m_theme; }
     const ForgeTheme& GetTheme() const noexcept { return m_theme; }
-    void SetTheme(const ForgeTheme& theme) noexcept { m_theme = theme; m_dirtyVisual = true; }
+    void SetTheme(const ForgeTheme& theme) noexcept { m_theme = theme; ++m_themeVersion; m_dirtyVisual = true; }
+    void PushTheme(const ForgeTheme& theme) noexcept {
+        if (m_themeStackDepth < FORGE_MAX_THEME_STACK) {
+            m_themeStack[m_themeStackDepth++] = m_theme;
+        }
+        m_theme = theme;
+        ++m_themeVersion;
+        m_dirtyVisual = true;
+    }
+    void PopTheme() noexcept {
+        if (m_themeStackDepth > 0) {
+            m_theme = m_themeStack[--m_themeStackDepth];
+            ++m_themeVersion;
+            m_dirtyVisual = true;
+        }
+    }
+    uint64_t GetThemeVersion() const noexcept { return m_themeVersion; }
+
+    void PushScale(float localScale) noexcept {
+        const float cur = GetCurrentScale();
+        const float safe = (localScale > 0.0f) ? localScale : 1.0f;
+        float next = cur * safe;
+        if (next < 0.25f) next = 0.25f;
+        if (next > 4.0f) next = 4.0f;
+        if (m_scaleStackDepth + 1 < FORGE_MAX_STACK_DEPTH) {
+            m_scaleStack[++m_scaleStackDepth] = next;
+        }
+    }
+    void PopScale() noexcept {
+        if (m_scaleStackDepth > 0) {
+            m_scaleStackDepth--;
+        }
+    }
+    float GetCurrentScale() const noexcept {
+        return m_scaleStack[m_scaleStackDepth];
+    }
 
     void SetDeltaTime(float dt) noexcept { m_deltaTime = dt > 0.0f ? dt : 0.0f; }
     float GetDeltaTime() const noexcept { return m_deltaTime; }
@@ -215,7 +250,11 @@ private:
     ForgeSignalTable m_signals;
     ForgeGpuAnimTable m_gpuAnims;
     ForgeSemantics m_semantics;
+    static constexpr size_t FORGE_MAX_THEME_STACK = 16;
     ForgeTheme m_theme;
+    ForgeTheme m_themeStack[FORGE_MAX_THEME_STACK]{};
+    size_t m_themeStackDepth = 0;
+    uint64_t m_themeVersion = 0;
     ForgeDrawList m_drawList;
     ForgeSceneBuffer m_sceneBuffer;
     float m_deltaTime = 1.0f / 60.0f;
@@ -230,6 +269,9 @@ private:
 
     ForgeFontHandle m_fontStack[FORGE_MAX_STACK_DEPTH] = {FORGE_DEFAULT_FONT};
     size_t m_fontDepth = 0;
+
+    float m_scaleStack[FORGE_MAX_STACK_DEPTH] = {1.0f};
+    size_t m_scaleStackDepth = 0;
 
     ForgeMouseCursor m_mouseCursor = ForgeMouseCursor::Arrow;
     ForgeLastItemState m_lastItem{};

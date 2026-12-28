@@ -458,6 +458,21 @@ void ForgeBackend_Vulkan::DestroyPipeline() {
 }
 
 bool ForgeBackend_Vulkan::Initialize() {
+#if defined(FORGE_VULKAN_USE_VOLK) && FORGE_VULKAN_USE_VOLK
+    if (m_Info.getInstanceProcAddr) {
+        volkInitializeCustom(m_Info.getInstanceProcAddr);
+    } else if (vkGetInstanceProcAddr == nullptr) {
+        if (volkInitialize() != VK_SUCCESS) {
+            return false;
+        }
+    }
+    if (m_Info.instance != VK_NULL_HANDLE) {
+        volkLoadInstance(m_Info.instance);
+    }
+    if (m_Info.device != VK_NULL_HANDLE) {
+        volkLoadDevice(m_Info.device);
+    }
+#endif
     return CreatePipeline();
 }
 

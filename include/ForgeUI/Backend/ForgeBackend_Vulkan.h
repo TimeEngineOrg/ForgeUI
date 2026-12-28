@@ -5,15 +5,22 @@
 
 #if defined(FORGE_HAS_VULKAN) && FORGE_HAS_VULKAN
 
+#if defined(FORGE_VULKAN_USE_VOLK) && FORGE_VULKAN_USE_VOLK
+#include <volk.h>
+#else
 #include <vulkan/vulkan.h>
+#endif
 
 namespace forge {
 
 struct ForgeVulkanInitInfo {
+    VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
     VkRenderPass renderPass = VK_NULL_HANDLE;
     uint32_t subpass = 0;
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr = nullptr;
+    PFN_vkGetDeviceProcAddr getDeviceProcAddr = nullptr;
     const uint32_t* vertSpirv = nullptr;
     size_t vertSpirvSize = 0;
     const uint32_t* fragSpirv = nullptr;

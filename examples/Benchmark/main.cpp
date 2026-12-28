@@ -410,11 +410,338 @@ static void RunImGuiShowcase(int w, int h) {
     ImGui::End();
 }
 
+#include <cmath>
+
+static void RunForgeRadialMenu(forge::ForgeContext& ctx, int W, int H) {
+    forge::ForgeDrawList& dl = ctx.GetDrawList();
+    auto& font = ctx.GetFont();
+    const float cx = W * 0.5f;
+    const float cy = H * 0.5f;
+    const float outerR = 220.0f;
+    const float innerR = 112.0f;
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    constexpr int kSlices = 8;
+    static const char* kItems[kSlices] = {
+        "PRIMARY", "SIDEARM", "GRENADE", "MEDKIT",
+        "SCANNER", "SHIELD",  "DRONE",   "MELEE"
+    };
+    static const char* kKeys[kSlices] = { "1", "2", "3", "4", "5", "6", "7", "8" };
+
+    // Subtle frosted backdrop disc
+    dl.AddCircle(forge::ForgeVec2(cx, cy), outerR + 18.0f, forge::ForgeColor(0.03f, 0.035f, 0.045f, 0.76f).ToRGBA8());
+    dl.AddRadialGauge(forge::ForgeVec2(cx, cy), outerR + 18.0f, outerR + 16.0f, 1.0f, forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.16f).ToRGBA8());
+
+    const int activeIdx = 0;
+    const float step = kTwoPi / kSlices;
+    const float gap = 0.045f;
+    for (int i = 0; i < kSlices; ++i) {
+        const float startA = -1.57079632679f + i * step - step * 0.5f + gap * 0.5f;
+        const float frac = (step - gap) / kTwoPi;
+        const bool selected = (i == activeIdx);
+        const uint32_t col = selected
+            ? forge::ForgeColor(0.945f, 0.960f, 0.990f, 0.28f).ToRGBA8()
+            : forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.075f).ToRGBA8();
+        dl.AddRadialGauge(forge::ForgeVec2(cx, cy), outerR, innerR, frac, col, startA, true, false);
+        if (selected) {
+            dl.AddRadialGauge(forge::ForgeVec2(cx, cy), outerR, outerR - 3.0f, frac,
+                              forge::ForgeColor(0.96f, 0.97f, 1.0f, 0.95f).ToRGBA8(), startA, true, false);
+        }
+
+        const float midA = startA + (step - gap) * 0.5f;
+        const float lr = (outerR + innerR) * 0.5f;
+        const float lx = cx + std::cos(midA) * lr;
+        const float ly = cy + std::sin(midA) * lr;
+        forge::ForgeVec2 sz = font.MeasureText(kItems[i], 12.0f);
+        font.AppendTextToDrawList(&dl, kItems[i], forge::ForgeVec2(lx - sz.x * 0.5f, ly - 10.0f), 12.0f,
+                                  selected ? forge::ForgeColor(0.98f, 0.99f, 1.0f, 1.0f).ToRGBA8()
+                                           : forge::ForgeColor(0.76f, 0.80f, 0.87f, 1.0f).ToRGBA8());
+        forge::ForgeVec2 ksz = font.MeasureText(kKeys[i], 10.5f);
+        font.AppendTextToDrawList(&dl, kKeys[i], forge::ForgeVec2(lx - ksz.x * 0.5f, ly + 6.0f), 10.5f,
+                                  forge::ForgeColor(0.55f, 0.60f, 0.68f, 1.0f).ToRGBA8());
+    }
+
+    // Center hub
+    dl.AddCircle(forge::ForgeVec2(cx, cy), innerR - 10.0f, forge::ForgeColor(0.045f, 0.052f, 0.065f, 0.92f).ToRGBA8());
+    dl.AddRadialGauge(forge::ForgeVec2(cx, cy), innerR - 10.0f, innerR - 12.0f, 1.0f, forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.18f).ToRGBA8());
+    forge::ForgeVec2 titleSz = font.MeasureText("PRIMARY", 16.0f);
+    forge::ForgeVec2 subSz = font.MeasureText("MK-IV RIFLE  |  30 / 120", 11.0f);
+    font.AppendTextToDrawList(&dl, "PRIMARY", forge::ForgeVec2(cx - titleSz.x * 0.5f, cy - 16.0f), 16.0f, forge::ForgeColor(0.96f, 0.97f, 1.0f, 1.0f).ToRGBA8());
+    font.AppendTextToDrawList(&dl, "MK-IV RIFLE  |  30 / 120", forge::ForgeVec2(cx - subSz.x * 0.5f, cy + 8.0f), 11.0f, forge::ForgeColor(0.58f, 0.63f, 0.70f, 1.0f).ToRGBA8());
+}
+
+static void RunImGuiRadialMenu(int W, int H) {
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const float cx = W * 0.5f;
+    const float cy = H * 0.5f;
+    const float outerR = 220.0f;
+    const float innerR = 112.0f;
+    const float midR = (outerR + innerR) * 0.5f;
+    const float thick = outerR - innerR;
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    constexpr int kSlices = 8;
+    static const char* kItems[kSlices] = {
+        "PRIMARY", "SIDEARM", "GRENADE", "MEDKIT",
+        "SCANNER", "SHIELD",  "DRONE",   "MELEE"
+    };
+    static const char* kKeys[kSlices] = { "1", "2", "3", "4", "5", "6", "7", "8" };
+
+    dl->AddCircleFilled({cx, cy}, outerR + 18.0f, IM_COL32(8, 10, 14, 195), 64);
+    dl->AddCircle({cx, cy}, outerR + 18.0f, IM_COL32(235, 242, 255, 42), 64, 1.5f);
+
+    const float step = kTwoPi / kSlices;
+    const float gap = 0.045f;
+    for (int i = 0; i < kSlices; ++i) {
+        const float a0 = -1.57079632679f + i * step - step * 0.5f + gap * 0.5f;
+        const float a1 = a0 + (step - gap);
+        const bool selected = (i == 0);
+        dl->PathClear();
+        dl->PathArcTo({cx, cy}, midR, a0, a1, 20);
+        dl->PathStroke(selected ? IM_COL32(240, 245, 255, 72) : IM_COL32(235, 242, 255, 20), 0, thick);
+        if (selected) {
+            dl->PathClear();
+            dl->PathArcTo({cx, cy}, outerR - 1.5f, a0, a1, 20);
+            dl->PathStroke(IM_COL32(245, 248, 255, 240), 0, 3.0f);
+        }
+        const float midA = (a0 + a1) * 0.5f;
+        const float lx = cx + std::cos(midA) * midR;
+        const float ly = cy + std::sin(midA) * midR;
+        ImVec2 sz = ImGui::CalcTextSize(kItems[i]);
+        dl->AddText({lx - sz.x * 0.5f, ly - 11.0f}, selected ? IM_COL32(250, 252, 255, 255) : IM_COL32(195, 205, 222, 255), kItems[i]);
+        ImVec2 ksz = ImGui::CalcTextSize(kKeys[i]);
+        dl->AddText({lx - ksz.x * 0.5f, ly + 4.0f}, IM_COL32(140, 152, 174, 255), kKeys[i]);
+    }
+    dl->AddCircleFilled({cx, cy}, innerR - 10.0f, IM_COL32(11, 13, 17, 235), 48);
+    dl->AddCircle({cx, cy}, innerR - 10.0f, IM_COL32(235, 242, 255, 46), 48, 1.5f);
+    ImVec2 tsz = ImGui::CalcTextSize("PRIMARY");
+    ImVec2 ssz = ImGui::CalcTextSize("MK-IV RIFLE  |  30 / 120");
+    dl->AddText({cx - tsz.x * 0.5f, cy - 14.0f}, IM_COL32(245, 248, 255, 255), "PRIMARY");
+    dl->AddText({cx - ssz.x * 0.5f, cy + 6.0f}, IM_COL32(148, 160, 178, 255), "MK-IV RIFLE  |  30 / 120");
+}
+
+static void RunForgeGameplayHUD(forge::ForgeContext& ctx, int W, int H) {
+    forge::ForgeDrawList& dl = ctx.GetDrawList();
+    auto& font = ctx.GetFont();
+    const uint32_t glassBg = forge::ForgeColor(0.045f, 0.052f, 0.065f, 0.72f).ToRGBA8();
+    const uint32_t rimTop  = forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.18f).ToRGBA8();
+    const uint32_t rimBot  = forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.05f).ToRGBA8();
+    const uint32_t txtHi   = forge::ForgeColor(0.96f, 0.97f, 1.0f, 1.0f).ToRGBA8();
+    const uint32_t txtMut  = forge::ForgeColor(0.58f, 0.63f, 0.70f, 1.0f).ToRGBA8();
+
+    const float compW = 460.0f, compH = 38.0f;
+    const float compX = (W - compW) * 0.5f, compY = 20.0f;
+    dl.AddRoundedRectWithBorderGradient({compX, compY}, {compX + compW, compY + compH}, 8.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+    for (int i = 0; i <= 16; ++i) {
+        const float tx = compX + 24.0f + i * ((compW - 48.0f) / 16.0f);
+        const float th = (i % 4 == 0) ? 10.0f : 5.0f;
+        dl.AddRect({tx, compY + compH - th - 4.0f}, {tx + 1.0f, compY + compH - 4.0f}, forge::ForgeColor(0.92f, 0.95f, 1.0f, i % 4 == 0 ? 0.5f : 0.2f).ToRGBA8());
+    }
+    const char* dirs[5] = { "NW", "N", "045", "NE", "E" };
+    for (int i = 0; i < 5; ++i) {
+        const float dx = compX + 36.0f + i * 94.0f;
+        font.AppendTextToDrawList(&dl, dirs[i], {dx - 8.0f, compY + 9.0f}, 11.5f, i == 2 ? txtHi : txtMut);
+    }
+
+    dl.AddRoundedRectWithBorderGradient({24.0f, 24.0f}, {284.0f, 108.0f}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+    font.AppendTextToDrawList(&dl, "OBJECTIVE  //  SECTOR 04", {38.0f, 38.0f}, 11.0f, txtMut);
+    font.AppendTextToDrawList(&dl, "Disable Relay Array", {38.0f, 58.0f}, 14.0f, txtHi);
+    font.AppendTextToDrawList(&dl, "142 m   |   2 / 3 Nodes", {38.0f, 80.0f}, 11.5f, forge::ForgeColor(0.52f, 0.84f, 0.72f, 1.0f).ToRGBA8());
+
+    const float mmS = 148.0f;
+    const float mmX = W - mmS - 24.0f, mmY = 24.0f;
+    dl.AddRoundedRectWithBorderGradient({mmX, mmY}, {mmX + mmS, mmY + mmS}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+    for (int i = 1; i < 4; ++i) {
+        float gx = mmX + i * (mmS / 4.0f), gy = mmY + i * (mmS / 4.0f);
+        dl.AddRect({gx, mmY + 8.0f}, {gx + 1.0f, mmY + mmS - 8.0f}, forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.05f).ToRGBA8());
+        dl.AddRect({mmX + 8.0f, gy}, {mmX + mmS - 8.0f, gy + 1.0f}, forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.05f).ToRGBA8());
+    }
+    dl.AddCircle({mmX + mmS * 0.5f, mmY + mmS * 0.5f}, 4.5f, txtHi);
+    dl.AddCircle({mmX + mmS * 0.72f, mmY + mmS * 0.30f}, 4.0f, forge::ForgeColor(0.52f, 0.84f, 0.72f, 1.0f).ToRGBA8());
+
+    // Bottom-left vitals (semantic game-readable colors on monochrome slate glass)
+    const float vitX = 24.0f, vitY = H - 128.0f;
+    dl.AddRoundedRectWithBorderGradient({vitX, vitY}, {vitX + 320.0f, vitY + 104.0f}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+    auto drawBar = [&](float y, const char* lbl, const char* valTxt, float frac, uint32_t fill) {
+        font.AppendTextToDrawList(&dl, lbl, {vitX + 14.0f, y}, 10.5f, txtMut);
+        const float bx = vitX + 58.0f, bw = 200.0f, bh = 10.0f;
+        dl.AddRoundedRect({bx, y + 1.0f}, {bx + bw, y + 1.0f + bh}, 5.0f, forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.08f).ToRGBA8());
+        dl.AddRoundedRect({bx, y + 1.0f}, {bx + bw * frac, y + 1.0f + bh}, 5.0f, fill);
+        font.AppendTextToDrawList(&dl, valTxt, {bx + bw + 12.0f, y}, 10.5f, txtHi);
+    };
+    drawBar(vitY + 19.0f, "HP",  "86", 0.86f, forge::ForgeColor::FromHex(0x22C55EFF).ToRGBA8()); // emerald health
+    drawBar(vitY + 47.0f, "SHD", "64", 0.64f, forge::ForgeColor::FromHex(0x38BDF8FF).ToRGBA8()); // sky shield
+    drawBar(vitY + 75.0f, "STM", "92", 0.92f, forge::ForgeColor::FromHex(0xE2E8F0FF).ToRGBA8()); // crisp silver stamina
+
+    // Subtle tactical center reticle
+    dl.AddCircle({W * 0.5f, H * 0.5f}, 2.0f, forge::ForgeColor(0.96f, 0.97f, 1.0f, 0.85f).ToRGBA8());
+    dl.AddRect({W * 0.5f - 12.0f, H * 0.5f - 0.5f}, {W * 0.5f - 5.0f, H * 0.5f + 0.5f}, forge::ForgeColor(0.96f, 0.97f, 1.0f, 0.45f).ToRGBA8());
+    dl.AddRect({W * 0.5f + 5.0f,  H * 0.5f - 0.5f}, {W * 0.5f + 12.0f, H * 0.5f + 0.5f}, forge::ForgeColor(0.96f, 0.97f, 1.0f, 0.45f).ToRGBA8());
+    dl.AddRect({W * 0.5f - 0.5f,  H * 0.5f - 12.0f}, {W * 0.5f + 0.5f, H * 0.5f - 5.0f}, forge::ForgeColor(0.96f, 0.97f, 1.0f, 0.45f).ToRGBA8());
+    dl.AddRect({W * 0.5f - 0.5f,  H * 0.5f + 5.0f},  {W * 0.5f + 0.5f, H * 0.5f + 12.0f}, forge::ForgeColor(0.96f, 0.97f, 1.0f, 0.45f).ToRGBA8());
+
+    const float brW = 290.0f, brH = 98.0f;
+    const float brX = W - brW - 24.0f, brY = H - brH - 24.0f;
+    dl.AddRoundedRectWithBorderGradient({brX, brY}, {brX + brW, brY + brH}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+    const float cdVals[3] = { 1.0f, 0.72f, 0.38f };
+    const char* cdKeys[3] = { "Q", "E", "R" };
+    for (int i = 0; i < 3; ++i) {
+        const float cx = brX + 38.0f + i * 54.0f;
+        const float cy = brY + 49.0f;
+        dl.AddRadialGauge({cx, cy}, 21.0f, 16.0f, 1.0f, forge::ForgeColor(0.92f, 0.95f, 1.0f, 0.10f).ToRGBA8());
+        dl.AddRadialGauge({cx, cy}, 21.0f, 16.0f, cdVals[i], forge::ForgeColor(0.95f, 0.97f, 1.0f, i == 0 ? 0.95f : 0.68f).ToRGBA8());
+        font.AppendTextToDrawList(&dl, cdKeys[i], {cx - 4.0f, cy - 6.0f}, 11.5f, txtHi);
+    }
+    font.AppendTextToDrawList(&dl, "30", {brX + 200.0f, brY + 26.0f}, 26.0f, txtHi);
+    font.AppendTextToDrawList(&dl, "/ 120", {brX + 240.0f, brY + 40.0f}, 12.0f, txtMut);
+    font.AppendTextToDrawList(&dl, "AUTO  |  5.56", {brX + 200.0f, brY + 64.0f}, 10.0f, txtMut);
+}
+
+static void RunImGuiGameplayHUD(int W, int H) {
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImU32 glassBg = IM_COL32(12, 14, 18, 190);
+    const ImU32 rim = IM_COL32(235, 242, 255, 45);
+    const ImU32 txtHi = IM_COL32(245, 248, 255, 255);
+    const ImU32 txtMut = IM_COL32(148, 160, 178, 255);
+
+    const float compW = 460.0f, compH = 38.0f;
+    const float compX = (W - compW) * 0.5f, compY = 20.0f;
+    dl->AddRectFilled({compX, compY}, {compX + compW, compY + compH}, glassBg, 8.0f);
+    dl->AddRect({compX, compY}, {compX + compW, compY + compH}, rim, 8.0f);
+    for (int i = 0; i <= 16; ++i) {
+        const float tx = compX + 24.0f + i * ((compW - 48.0f) / 16.0f);
+        const float th = (i % 4 == 0) ? 10.0f : 5.0f;
+        dl->AddRectFilled({tx, compY + compH - th - 4.0f}, {tx + 1.0f, compY + compH - 4.0f}, IM_COL32(235, 242, 255, i % 4 == 0 ? 128 : 50));
+    }
+    const char* dirs[5] = { "NW", "N", "045", "NE", "E" };
+    for (int i = 0; i < 5; ++i) dl->AddText({compX + 28.0f + i * 94.0f, compY + 9.0f}, i == 2 ? txtHi : txtMut, dirs[i]);
+
+    dl->AddRectFilled({24.0f, 24.0f}, {284.0f, 108.0f}, glassBg, 10.0f);
+    dl->AddRect({24.0f, 24.0f}, {284.0f, 108.0f}, rim, 10.0f);
+    dl->AddText({38.0f, 38.0f}, txtMut, "OBJECTIVE  //  SECTOR 04");
+    dl->AddText({38.0f, 58.0f}, txtHi, "Disable Relay Array");
+    dl->AddText({38.0f, 80.0f}, IM_COL32(132, 214, 184, 255), "142 m   |   2 / 3 Nodes");
+
+    const float mmS = 148.0f, mmX = W - mmS - 24.0f, mmY = 24.0f;
+    dl->AddRectFilled({mmX, mmY}, {mmX + mmS, mmY + mmS}, glassBg, 10.0f);
+    dl->AddRect({mmX, mmY}, {mmX + mmS, mmY + mmS}, rim, 10.0f);
+    for (int i = 1; i < 4; ++i) {
+        float gx = mmX + i * (mmS / 4.0f), gy = mmY + i * (mmS / 4.0f);
+        dl->AddLine({gx, mmY + 8.0f}, {gx, mmY + mmS - 8.0f}, IM_COL32(235, 242, 255, 14));
+        dl->AddLine({mmX + 8.0f, gy}, {mmX + mmS - 8.0f, gy}, IM_COL32(235, 242, 255, 14));
+    }
+    dl->AddCircleFilled({mmX + mmS * 0.5f, mmY + mmS * 0.5f}, 4.5f, txtHi);
+    dl->AddCircleFilled({mmX + mmS * 0.72f, mmY + mmS * 0.30f}, 4.0f, IM_COL32(132, 214, 184, 255));
+
+    const float vitX = 24.0f, vitY = H - 128.0f;
+    dl->AddRectFilled({vitX, vitY}, {vitX + 320.0f, vitY + 104.0f}, glassBg, 10.0f);
+    dl->AddRect({vitX, vitY}, {vitX + 320.0f, vitY + 104.0f}, rim, 10.0f);
+    auto drawBar = [&](float y, const char* lbl, const char* valTxt, float frac, ImU32 fill) {
+        dl->AddText({vitX + 14.0f, y}, txtMut, lbl);
+        const float bx = vitX + 58.0f, bw = 200.0f, bh = 10.0f;
+        dl->AddRectFilled({bx, y + 2.0f}, {bx + bw, y + 2.0f + bh}, IM_COL32(235, 242, 255, 22), 5.0f);
+        dl->AddRectFilled({bx, y + 2.0f}, {bx + bw * frac, y + 2.0f + bh}, fill, 5.0f);
+        dl->AddText({bx + bw + 12.0f, y}, txtHi, valTxt);
+    };
+    drawBar(vitY + 19.0f, "HP",  "86", 0.86f, IM_COL32(34, 197, 94, 255));
+    drawBar(vitY + 47.0f, "SHD", "64", 0.64f, IM_COL32(56, 189, 248, 255));
+    drawBar(vitY + 75.0f, "STM", "92", 0.92f, IM_COL32(226, 232, 240, 255));
+
+    dl->AddCircleFilled({W * 0.5f, H * 0.5f}, 2.0f, IM_COL32(245, 248, 255, 215));
+    dl->AddLine({W * 0.5f - 12.0f, H * 0.5f}, {W * 0.5f - 5.0f, H * 0.5f}, IM_COL32(245, 248, 255, 115));
+    dl->AddLine({W * 0.5f + 5.0f,  H * 0.5f}, {W * 0.5f + 12.0f, H * 0.5f}, IM_COL32(245, 248, 255, 115));
+    dl->AddLine({W * 0.5f, H * 0.5f - 12.0f}, {W * 0.5f, H * 0.5f - 5.0f}, IM_COL32(245, 248, 255, 115));
+    dl->AddLine({W * 0.5f, H * 0.5f + 5.0f},  {W * 0.5f, H * 0.5f + 12.0f}, IM_COL32(245, 248, 255, 115));
+
+    const float brW = 290.0f, brH = 98.0f, brX = W - brW - 24.0f, brY = H - brH - 24.0f;
+    dl->AddRectFilled({brX, brY}, {brX + brW, brY + brH}, glassBg, 10.0f);
+    dl->AddRect({brX, brY}, {brX + brW, brY + brH}, rim, 10.0f);
+    const float cdVals[3] = { 1.0f, 0.72f, 0.38f };
+    const char* cdKeys[3] = { "Q", "E", "R" };
+    for (int i = 0; i < 3; ++i) {
+        const float cx = brX + 38.0f + i * 54.0f, cy = brY + 49.0f;
+        dl->AddCircle({cx, cy}, 18.5f, IM_COL32(235, 242, 255, 26), 24, 5.0f);
+        dl->PathClear();
+        dl->PathArcTo({cx, cy}, 18.5f, -1.5707963f, -1.5707963f + cdVals[i] * 6.2831853f, 24);
+        dl->PathStroke(IM_COL32(242, 247, 255, i == 0 ? 242 : 174), 0, 5.0f);
+        dl->AddText({cx - 4.0f, cy - 7.0f}, txtHi, cdKeys[i]);
+    }
+    dl->AddText({brX + 200.0f, brY + 28.0f}, txtHi, "30 / 120");
+    dl->AddText({brX + 200.0f, brY + 56.0f}, txtMut, "AUTO  |  5.56");
+}
+
+static void RunForgeSettingsMenu(forge::ForgeContext& ctx, int W, int H) {
+    float wx = (W - 760.0f) * 0.5f, wy = (H - 520.0f) * 0.5f, ww = 760.0f, wh = 520.0f;
+    forge::BeginWindow("SETTINGS  //  VIDEO & GRAPHICS", &wx, &wy, &ww, &wh, nullptr, {}, &ctx);
+    static int32_t tab = 1;
+    const char* tabs[] = { "DISPLAY", "GRAPHICS", "AUDIO", "CONTROLS" };
+    forge::TabBar("SetTabs", tabs, 4, &tab, &ctx);
+
+    static float fov = 95.0f, sharpness = 0.65f, motionBlur = 0.0f, gamma = 2.2f;
+    static bool dlss = true, rayTracing = true, vsync = false;
+    forge::ForgeSliderStyle sl = forge::ForgeSliderStyle::FromTheme(ctx.GetTheme());
+    sl.layout = forge::ForgeSliderLayout::LabelLeft;
+    sl.thumbShape = forge::ForgeSliderThumbShape::Circle;
+    sl.trackHeight = 6.0f;
+    sl.height = 30.0f;
+    const float cw = ww - 32.0f;
+    forge::SliderFloat("Field of View", &fov, 60.0f, 120.0f, forge::ForgeDimension::Px(cw), sl, &ctx);
+    forge::SliderFloat("Image Sharpening", &sharpness, 0.0f, 1.0f, forge::ForgeDimension::Px(cw), sl, &ctx);
+    forge::SliderFloat("Motion Blur", &motionBlur, 0.0f, 1.0f, forge::ForgeDimension::Px(cw), sl, &ctx);
+    forge::SliderFloat("Display Gamma", &gamma, 1.6f, 2.8f, forge::ForgeDimension::Px(cw), sl, &ctx);
+
+    forge::Checkbox("Super Resolution (Quality)", &dlss, {}, &ctx);
+    forge::Checkbox("Ray-Traced Global Illumination", &rayTracing, {}, &ctx);
+    forge::Checkbox("Vertical Sync (VSync)", &vsync, {}, &ctx);
+
+    forge::BeginRow(38.0f, 10.0f, forge::ForgeAlignment::Center, &ctx);
+    forge::Button("Reset Defaults", forge::ForgeDimension::Px(150.0f), forge::ForgeDimension::Px(32.0f), {}, &ctx);
+    forge::Button("Apply Changes", forge::ForgeDimension::Px(150.0f), forge::ForgeDimension::Px(32.0f), {}, &ctx);
+    forge::EndRow(&ctx);
+    forge::EndWindow(&ctx);
+}
+
+static void RunImGuiSettingsMenu(int W, int H) {
+    ImGui::SetNextWindowPos({(W - 760.0f) * 0.5f, (H - 520.0f) * 0.5f}, ImGuiCond_Always);
+    ImGui::SetNextWindowSize({760.0f, 520.0f}, ImGuiCond_Always);
+    ImGui::Begin("SETTINGS  //  VIDEO & GRAPHICS", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize);
+    if (ImGui::BeginTabBar("SetTabs")) {
+        if (ImGui::BeginTabItem("DISPLAY")) ImGui::EndTabItem();
+        if (ImGui::BeginTabItem("GRAPHICS")) ImGui::EndTabItem();
+        if (ImGui::BeginTabItem("AUDIO")) ImGui::EndTabItem();
+        if (ImGui::BeginTabItem("CONTROLS")) ImGui::EndTabItem();
+        ImGui::EndTabBar();
+    }
+    static float fov = 95.0f, sharpness = 0.65f, motionBlur = 0.0f, gamma = 2.2f;
+    static bool dlss = true, rayTracing = true, vsync = false;
+    ImGui::SliderFloat("Field of View", &fov, 60.0f, 120.0f);
+    ImGui::SliderFloat("Image Sharpening", &sharpness, 0.0f, 1.0f);
+    ImGui::SliderFloat("Motion Blur", &motionBlur, 0.0f, 1.0f);
+    ImGui::SliderFloat("Display Gamma", &gamma, 1.6f, 2.8f);
+    ImGui::Checkbox("Super Resolution (Quality)", &dlss);
+    ImGui::Checkbox("Ray-Traced Global Illumination", &rayTracing);
+    ImGui::Checkbox("Vertical Sync (VSync)", &vsync);
+    ImGui::Spacing();
+    ImGui::Button("Reset Defaults", {150, 32});
+    ImGui::SameLine();
+    ImGui::Button("Apply Changes", {150, 32});
+    ImGui::End();
+}
+
 int main(int argc, char** argv) {
     const char* captureImGuiPath = nullptr;
+    const char* captureScene = nullptr;
+    const char* captureSide = nullptr;
+    const char* captureSceneOut = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--capture-imgui") == 0 && i + 1 < argc) {
             captureImGuiPath = argv[++i];
+        } else if (std::strcmp(argv[i], "--capture-scene") == 0 && i + 3 < argc) {
+            captureScene = argv[++i];
+            captureSide = argv[++i];
+            captureSceneOut = argv[++i];
+        } else if (std::strcmp(argv[i], "--capture-theme") == 0 && i + 2 < argc) {
+            captureScene = "settings";
+            captureSide = argv[++i]; // "mono" | "indigo" | "sky" | "coral"
+            captureSceneOut = argv[++i];
         }
     }
 
@@ -492,6 +819,63 @@ int main(int argc, char** argv) {
     uint64_t fontAtlas = forgeBackend.CreateTexture(forge::kDefaultFontAtlasSize, forge::kDefaultFontAtlasSize, fontPixels.data(), true);
     forgeCtx.GetFont().SetAtlasTextureHandle(fontAtlas);
     forgeBackend.SetMSDFParams(forge::kDefaultFontPxRange, static_cast<float>(forge::kDefaultFontAtlasSize));
+
+    if (captureScene && captureSide && captureSceneOut) {
+        const bool isThemeCapture = (std::strcmp(captureSide, "mono") == 0 ||
+                                     std::strcmp(captureSide, "indigo") == 0 ||
+                                     std::strcmp(captureSide, "sky") == 0 ||
+                                     std::strcmp(captureSide, "coral") == 0);
+        const bool isForge = isThemeCapture || (std::strcmp(captureSide, "forge") == 0);
+        if (isThemeCapture) {
+            if (std::strcmp(captureSide, "indigo") == 0) forgeCtx.SetTheme(forge::ForgeTheme::ObsidianIndigo());
+            else if (std::strcmp(captureSide, "sky") == 0) forgeCtx.SetTheme(forge::ForgeTheme::DeepCanvasSky());
+            else if (std::strcmp(captureSide, "coral") == 0) forgeCtx.SetTheme(forge::ForgeTheme::CarbonCoral());
+            else forgeCtx.SetTheme(forge::ForgeTheme::MonochromeSlate());
+        }
+        const forge::ForgeColor bg = forgeCtx.GetTheme().background;
+        for (int f = 0; f < 5; ++f) {
+            glViewport(0, 0, W, H);
+            glClearColor(isForge ? bg.r : 0.020f, isForge ? bg.g : 0.022f, isForge ? bg.b : 0.028f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            if (isForge) {
+                forgeCtx.SetRootDimensions(static_cast<float>(W), static_cast<float>(H));
+                forgeCtx.SetDeltaTime(1.0f / 60.0f);
+                forgeCtx.BeginFrame();
+                if (std::strcmp(captureScene, "radial") == 0) RunForgeRadialMenu(forgeCtx, W, H);
+                else if (std::strcmp(captureScene, "hud") == 0) RunForgeGameplayHUD(forgeCtx, W, H);
+                else if (std::strcmp(captureScene, "settings") == 0) RunForgeSettingsMenu(forgeCtx, W, H);
+                forgeCtx.EndFrame();
+                forgeBackend.BeginFrame(W, H);
+                forgeBackend.RenderDrawList(&forgeCtx.GetDrawList());
+                forgeBackend.EndFrame();
+            } else {
+                ImGuiIO& io = ImGui::GetIO();
+                io.DisplaySize = ImVec2(static_cast<float>(W), static_cast<float>(H));
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui_ImplOpenGL3_NewFrame();
+                ImGui_ImplGlfw_NewFrame();
+                ImGui::NewFrame();
+                if (std::strcmp(captureScene, "radial") == 0) RunImGuiRadialMenu(W, H);
+                else if (std::strcmp(captureScene, "hud") == 0) RunImGuiGameplayHUD(W, H);
+                else if (std::strcmp(captureScene, "settings") == 0) RunImGuiSettingsMenu(W, H);
+                ImGui::Render();
+                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            }
+            glfwSwapBuffers(window);
+        }
+        glFinish();
+        SaveFramebufferBMP(captureSceneOut, W, H);
+        printf("[ForgeBenchmark] Captured %s/%s to '%s'\n", captureScene, captureSide, captureSceneOut);
+        if (hasQueries) pfnDeleteQueries(1, &query);
+        forgeBackend.DestroyTexture(fontAtlas);
+        forgeBackend.Shutdown();
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext(imCtx);
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return 0;
+    }
 
     printf("========================================================================================================\n");
     printf("     ForgeUI vs Dear ImGui v1.91.8 — Hardware OpenGL 3.3 Core Benchmark (1280x720)\n");
@@ -805,6 +1189,88 @@ int main(int argc, char** argv) {
                lastUploadBytes,
                static_cast<double>(sb.ActiveSpan() * sizeof(forge::ForgeGpuPrimitive)) / 1024.0,
                static_cast<double>(sb.AllocatedBytes()) / (1024.0 * 1024.0));
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Game UI Scenes: Radial Menu, Gameplay HUD, AAAA Settings Menu
+    // -------------------------------------------------------------------------
+    {
+        struct SceneEntry { const char* name; void (*forgeFn)(forge::ForgeContext&, int, int); void (*imguiFn)(int, int); };
+        const SceneEntry scenes[3] = {
+            { "Radial Menu (8-Slice Wheel)", RunForgeRadialMenu, RunImGuiRadialMenu },
+            { "Gameplay HUD (Compass/Map/Vitals/CDs)", RunForgeGameplayHUD, RunImGuiGameplayHUD },
+            { "AAAA In-Game Settings Menu", RunForgeSettingsMenu, RunImGuiSettingsMenu }
+        };
+        const int WARMUP = 20, FRAMES = 120;
+        for (const auto& sc : scenes) {
+            printf("--- %s ---\n", sc.name);
+            double fCpu = 0.0, fGpu = 0.0;
+            uint32_t fDc = 0, fVerts = 0, fIdx = 0;
+            for (int f = 0; f < WARMUP + FRAMES; ++f) {
+                glClear(GL_COLOR_BUFFER_BIT);
+                if (f >= WARMUP && hasQueries) pfnBeginQuery(GL_TIME_ELAPSED, query);
+                auto t0 = std::chrono::high_resolution_clock::now();
+                forgeCtx.SetRootDimensions(static_cast<float>(W), static_cast<float>(H));
+                forgeCtx.SetDeltaTime(1.0f / 60.0f);
+                forgeCtx.BeginFrame();
+                sc.forgeFn(forgeCtx, W, H);
+                forgeCtx.EndFrame();
+                forgeBackend.BeginFrame(W, H);
+                forgeBackend.RenderDrawList(&forgeCtx.GetDrawList());
+                forgeBackend.EndFrame();
+                auto t1 = std::chrono::high_resolution_clock::now();
+                if (f >= WARMUP) {
+                    if (hasQueries) {
+                        pfnEndQuery(GL_TIME_ELAPSED);
+                        uint64_t ns = 0;
+                        pfnGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
+                        fGpu += static_cast<double>(ns) / 1e6;
+                    }
+                    fCpu += std::chrono::duration<double, std::milli>(t1 - t0).count();
+                    fDc = forgeBackend.GetBackendStats().drawCallCount;
+                    fVerts = forgeCtx.GetDrawList().GetVertexCount();
+                    fIdx = forgeCtx.GetDrawList().GetIndexCount();
+                }
+            }
+            printf("  ForgeUI   | CPU %6.3f ms | GPU %6.3f ms | DC %3u | Verts %5u | Buf %5.1f KiB\n",
+                   fCpu / FRAMES, hasQueries ? (fGpu / FRAMES) : 0.0, fDc, fVerts,
+                   (fVerts * sizeof(forge::ForgeDrawVertex) + fIdx * sizeof(uint16_t)) / 1024.0);
+
+            double iCpu = 0.0, iGpu = 0.0;
+            int iDc = 0, iVerts = 0, iIdx = 0;
+            ImGuiIO& io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(static_cast<float>(W), static_cast<float>(H));
+            io.DeltaTime = 1.0f / 60.0f;
+            for (int f = 0; f < WARMUP + FRAMES; ++f) {
+                glClear(GL_COLOR_BUFFER_BIT);
+                if (f >= WARMUP && hasQueries) pfnBeginQuery(GL_TIME_ELAPSED, query);
+                auto t0 = std::chrono::high_resolution_clock::now();
+                ImGui_ImplOpenGL3_NewFrame();
+                ImGui_ImplGlfw_NewFrame();
+                ImGui::NewFrame();
+                sc.imguiFn(W, H);
+                ImGui::Render();
+                ImDrawData* dd = ImGui::GetDrawData();
+                ImGui_ImplOpenGL3_RenderDrawData(dd);
+                auto t1 = std::chrono::high_resolution_clock::now();
+                if (f >= WARMUP) {
+                    if (hasQueries) {
+                        pfnEndQuery(GL_TIME_ELAPSED);
+                        uint64_t ns = 0;
+                        pfnGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
+                        iGpu += static_cast<double>(ns) / 1e6;
+                    }
+                    iCpu += std::chrono::duration<double, std::milli>(t1 - t0).count();
+                    iDc = 0;
+                    for (int cl = 0; cl < dd->CmdListsCount; ++cl) iDc += dd->CmdLists[cl]->CmdBuffer.Size;
+                    iVerts = dd->TotalVtxCount;
+                    iIdx = dd->TotalIdxCount;
+                }
+            }
+            printf("  ImGui     | CPU %6.3f ms | GPU %6.3f ms | DC %3d | Verts %5d | Buf %5.1f KiB\n\n",
+                   iCpu / FRAMES, hasQueries ? (iGpu / FRAMES) : 0.0, iDc, iVerts,
+                   (iVerts * sizeof(ImDrawVert) + iIdx * sizeof(ImDrawIdx)) / 1024.0);
+        }
     }
 
     if (hasQueries) pfnDeleteQueries(1, &query);

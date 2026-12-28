@@ -33,7 +33,7 @@ Each platform compiles only its default backend unless explicitly overridden:
 | macOS | Metal only (enforced) | `-DFORGE_ENABLE_METAL=ON` |
 | Linux | OpenGL 3.3 Core | `-DFORGE_ENABLE_OPENGL=ON` |
 | Mobile / Embedded | OpenGL ES 3.0 | `-DFORGE_ENABLE_GLES=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENABLE_DX11=OFF` |
-| Vulkan | Vulkan (requires SDK) | `-DFORGE_ENABLE_VULKAN=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENABLE_DX11=OFF` |
+| Vulkan | Vulkan (`volk` SDK-free or system SDK) | `-DFORGE_ENABLE_VULKAN=ON -DFORGE_VULKAN_USE_VOLK=ON` (optional `-DFORGE_VULKAN_HEADERS_DIR=... -DFORGE_VOLK_DIR=...`) |
 
 Optional multi-viewport OS window contract (zero cost when `OFF`):
 
@@ -205,6 +205,13 @@ forge::DockBuilderFinish(root);
 
 forge::ForgeRect hierarchyRect = forge::GetDockNodeRect(left);
 
+// Explicit root targeting, exact compass hit-testing & deferred overlay pass
+uint32_t rootId = forge::GetActiveDockSpaceId();
+uint32_t leaf = forge::DockFindLeafAt(rootId, mousePos);
+forge::ForgeDockDropZone zone = forge::HitTestDockCompass(leaf, mousePos);
+forge::QueueDockCompassOverlay(leaf, zone); // rendered on top when FlushDockCompassOverlay() is called
+forge::FlushDockCompassOverlay();
+
 // Host-agnostic memory persistence (or optional disk helpers)
 char buf[4096];
 size_t bytes = forge::SaveLayoutToMemory(buf, sizeof(buf));
@@ -215,9 +222,28 @@ forge::LoadIniSettingsFromDisk("layout.ini");
 
 ---
 
-## 9. Multi-Viewport Interface (Opt-In)
+## 9. Multi-Window Viewports, Nested Scaling & Window Controls
 
-When compiled with `-DFORGE_ENABLE_MULTI_VIEWPORT=ON`, implement `forge::IForgeViewportBackend` (`include/ForgeUI/Render/IForgeViewportBackend.h`) to manage detached OS windows and secondary swapchains.
+### Window Collapse, Closeable Docked Tabs & Auto-Scrollbar
+- `BeginWindow(title, &x, &y, &w, &h, &open)` provides a header collapse toggle (`−` / chevron), optional close (`×`) button, automatic `UndockWindow` + `CollapseEmptyDockNodes` on close, and an **automatic vertical scrollbar** (`AutoHide` by default, wheel scrolling, draggable thumb, track-click jump, dynamic `contentW` reservation).
+- Query or restore collapse state with `IsWindowCollapsed`, `SetWindowCollapsed`, and `GetWindowExpandedHeight` (persisted in `.ini` as `WinCollapsed=<name>,<0|1>,<expandedH>`).
+- Pass `std::string_view* outClosedName` to `DrawDockNodeTabBar` to enable per-tab close (`×`) buttons.
+
+### Nested Relative UI Scaling
+```cpp
+forge::PushScale(1.5f);      // 1.5×
+forge::PushScale(2.0f);      // 3.0× effective (clamped [0.25f, 4.0f])
+forge::Button("Scaled", {100.0f, 30.0f}); // lays out as 300×90
+forge::PopScale();           // back to 1.5×
+forge::PopScale();           // back to 1.0×
+```
+
+### Configurable Window & Scroll Chrome (`ForgeTheme`)
+Adjust `windowHeaderHeight`, `windowMinWidth`, `windowMinHeight`, `windowPaddingX`, `windowPaddingY`, `windowEdgeGrip`, `windowCornerGrip`, and `scrollWheelStep` directly on `ForgeTheme` (all widgets read `ctx->GetTheme()` with zero hardcoded color literals).
+
+### Multi-Viewport Manager & GLFW Adapter (`FORGE_ENABLE_MULTI_VIEWPORT=ON`)
+- Implement `forge::IForgeViewportBackend` (`include/ForgeUI/Render/IForgeViewportBackend.h`) or use the header-only OpenGL 3.3 Core adapter `forge::ForgeViewportBackend_GLFW` (`include/ForgeUI/Platform/ForgeViewport_GLFW.h`, configured with `ForgeViewportGLFWConfig`).
+- Coordinate secondary OS windows, virtual desktop coordinates (`ScreenToLocal` / `LocalToScreen` / `FindViewportAtScreenPos`), non-fighting geometry updates (`SyncViewportGeometry`), per-monitor DPI (`UpdateMonitorDPI`), and clean shutdown (`DestroyAllSecondary`) with `forge::ForgeViewportManager` (`include/ForgeUI/Render/ForgeViewportManager.h`).
 
 ---
 
@@ -252,7 +278,7 @@ forge::ForgePlatform_GLFW::OnGamepadButtonsAndAxes(&ctx.GetInput(), state.button
 
 // User-defined focus ring behavior: Auto (default), Manual, or Off
 ctx.SetFocusRingMode(forge::ForgeFocusRingMode::Auto);
-ctx.GetTheme().focusRingColor = forge::ForgeColor::FromHex(0xE89434E6);
+ctx.GetTheme().focusRingColor = forge::ForgeColor::FromHex(0x818CF8E6);
 ctx.GetTheme().focusRingThickness = 2.0f;
 ctx.GetTheme().focusRingOffset = 2.0f;
 
@@ -410,6 +436,9 @@ backend.RenderSceneBuffer(scene.ActiveSpan());
 | **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.445 ms` CPU / `0.064 ms` GPU / `17.1 KiB` / `3.25 MiB` RAM | `2 DC` / `1.769 ms` CPU / `0.096 ms` GPU / `12.9 KiB` / `13.13 MiB` (`18.00` peak) | **`3.97×` CPU, `1.49×` GPU, `4.04×` less RAM** |
 | **50,000 Raw Unclipped Buttons** | `4 DC` / `1.496 ms` CPU / `0.861 ms` GPU / `6,835.9 KiB` / `9.81 MiB` RAM | `7 DC` / `3.376 ms` CPU / `4.067 ms` GPU / `10,742.2 KiB` / `13.13 MiB` (`18.00` peak) | **`2.26×` CPU, `4.72×` GPU, `1.57×` buf, `1.34×` less RAM** |
 | **100,000 Stress Elements (raw rounded quads)** | `7 DC` / `3.108 ms` CPU / `1.216 ms` GPU / `13,671.9 KiB` / `18.56 MiB` RAM | `13 DC` / `6.900 ms` CPU / `8.244 ms` GPU / `21,484.4 KiB` / `29.02 MiB` (`40.01` peak) | **`2.22×` CPU, `6.78×` GPU, `1.57×` buf, `1.56×` less RAM (`2.16×` vs peak)** |
+| **Radial Menu (8-Slice Wheel)** | `20 DC` / `0.047 ms` CPU / `1.018 ms` GPU / `380` verts / `13.0 KiB` | `1 DC` / `0.051 ms` CPU / `0.112 ms` GPU / `1,714` verts / `46.2 KiB` | **`4.5×` fewer verts, `3.6×` smaller buf** |
+| **Gameplay HUD (Compass/Map/Vitals/CDs)** | `3 DC` / `0.017 ms` CPU / `0.073 ms` GPU / `568` verts / `19.4 KiB` | `1 DC` / `0.045 ms` CPU / `0.064 ms` GPU / `1,346` verts / `34.0 KiB` | **`2.65×` faster CPU, `2.37×` fewer verts** |
+| **AAAA In-Game Settings Menu** | `2 DC` / `0.029 ms` CPU / `0.210 ms` GPU / `1,008` verts / `34.5 KiB` | `2 DC` / `0.041 ms` CPU / `0.110 ms` GPU / `1,044` verts / `24.0 KiB` | **`1.41×` faster CPU, `2 vs 2 DC`** |
 
 *Unit tests: OpenGL 3.3 `59/59`, DX11 `58/58`, GLES 3.00 `59/59`. 100k-element `ForgeStressTest`: `1.20 MiB` initial RAM, `2.823 ms` (`35.42 M elem/sec`), `0` steady-state allocations, `2.390 ms` parallel vertex gen, `37.42 MiB` warmed RAM.*
 
@@ -420,3 +449,84 @@ backend.RenderSceneBuffer(scene.ActiveSpan());
 - `--tab=0|1|2|3` — select initial tab (`Display`, `Audio`, `Dynamics`, `Presets`)
 - `--open-dropdown` — open dropdown on launch
 - `--out=<path>` — output BMP path
+
+---
+
+## 14. Pitch-Black Slate Glassy Theme, Image Skins & UE5/ECS Customization
+
+### Default Theme & Global Skinning (`ForgeTheme` + `ForgeNineSlice`)
+ForgeUI ships with 4 refined dark presets plus `Light()` and `Cyberpunk()`:
+- `ForgeTheme::Dark()` / `Glass()` / `ObsidianIndigo()` — Linear-inspired (`#0B0F19` / `#111827` / `#5E6AD2`, default)
+- `ForgeTheme::DeepCanvasSky()` — Zed-inspired (`#0F1117` / `#161821` / `#38BDF8`)
+- `ForgeTheme::CarbonCoral()` — Raycast-inspired (`#0D0D0E` / `#161618` / `#FF6363`)
+- `ForgeTheme::MonochromeSlate()` — Pitch-black monochrome obsidian slate
+
+Mix themes per panel or per widget with `forge::PushTheme(theme)` / `forge::PopTheme()` (16-deep fixed stack, zero heap allocations), or pass a custom `Forge*Style` struct directly.
+
+Every core widget accepts an optional POD style struct (`ForgeButtonStyle`, `ForgeSliderStyle`, `ForgeCheckboxStyle`, `ForgePanelStyle`, `ForgeScrollbarStyle`, `ForgeTextInputStyle`, `ForgeDropdownStyle`, `ForgeTabBarStyle`, `ForgeProgressBarStyle`). Passing `{}` automatically resolves colors, rounding, borders, and optional 9-slice image skins from `ctx->GetTheme()`:
+
+```cpp
+forge::ForgeTheme theme = forge::ForgeTheme::Dark();
+theme.buttonNormalSkin = { myTex, {0,0}, {1,1}, {8,8,8,8}, {0.25f,0.25f,0.25f,0.25f} };
+ctx.SetTheme(theme); // bumps themeVersion -> invalidates BeginRetainedPanel cache automatically
+```
+
+### Container Centering, Row Alignment & UE5 `Bare` Slider
+```cpp
+forge::BeginPanel("Menu", forge::ForgeDimension::Px(400), forge::ForgeDimension::Px(300));
+    forge::BeginCenter();
+        forge::Button("Play", forge::ForgeDimension::Px(140), forge::ForgeDimension::Px(36));
+    forge::EndCenter();
+
+    forge::BeginRow(44.0f, 8.0f, forge::ForgeAlignment::Center);
+        forge::Label("Volume");
+        forge::ForgeSliderStyle bare = forge::ForgeSliderStyle::FromTheme(ctx.GetTheme());
+        bare.layout = forge::ForgeSliderLayout::Bare; // pure UE5 USlider
+        bare.thumbShape = forge::ForgeSliderThumbShape::Circle;
+        bare.trackHeight = 8.0f;
+        forge::SliderFloat("Vol", &volume, 0.0f, 1.0f, forge::ForgeDimension::Px(160), bare);
+    forge::EndRow();
+forge::EndPanel();
+```
+
+### Styled Scrollbar
+```cpp
+forge::ForgeScrollbarStyle sb = forge::ForgeScrollbarStyle::FromTheme(ctx.GetTheme());
+sb.mode = forge::ForgeScrollbarMode::AlwaysShow;
+sb.thumbSkin = myThumbNineSlice;
+forge::BeginScrollViewStyled("List", forge::ForgeDimension::Px(260), forge::ForgeDimension::Px(180), &scrollY, sb);
+    // items...
+forge::EndScrollView();
+```
+
+### ECS & Hybrid Caching Note
+All style structs are trivially copyable PODs and layout/placement options are 1-byte `uint8_t` enums — they can live directly as ECS components with zero heap allocations. Static panels wrapped in `BeginRetainedPanel` / `EndRetainedPanel` replay cached draw slices in **O(1)** and automatically invalidate when `ctx.SetTheme(...)` bumps `themeVersion`.
+
+### SDK-Free Vulkan (`volk` + `Vulkan-Headers`)
+You do **not** need the LunarG Vulkan SDK to compile `ForgeBackend_Vulkan`:
+```bash
+cmake -B build \
+  -DFORGE_ENABLE_VULKAN=ON \
+  -DFORGE_VULKAN_USE_VOLK=ON \
+  -DFORGE_VULKAN_HEADERS_DIR=/path/to/Vulkan-Headers/include \
+  -DFORGE_VOLK_DIR=/path/to/volk
+```
+If your host engine already compiles `volk.c`, pass `-DFORGE_VULKAN_HOST_PROVIDES_VOLK=ON` and supply `instance` / `getInstanceProcAddr` / `device` in `ForgeVulkanInitInfo`.
+
+---
+
+## 15. Designer Ergonomics, Resizing, Docking & `.ini` Persistence
+
+- **8-Way Window Resizing & Clipping**: `BeginWindow` supports dragging all 4 edges (`ResizeEW` / `ResizeNS`) and 4 corners (`ResizeNWSE` / `ResizeNESW`), clamps to `160x100` and the root viewport, clips body contents via `PushClipRect` / `PopClipRect`, highlights the active border, and renders a close (`×`) button when `bool* open != nullptr`.
+- **OS Cursor Sync**: Poll `ctx.GetMouseCursor()` each frame and map it to your windowing backend (e.g. `glfwSetCursor` in `examples/WindowedDemo/main.cpp`).
+- **ImGui-Style Drag-to-Dock**:
+  - Call `forge::DockSpace(1, ForgeVec2(winW, winH), &ctx)` at the root each frame.
+  - Dragging a `BeginWindow` title bar over any leaf displays the 5-zone `DrawDockCompass` + `DrawDockDropPreview` and docks/splits via `DockWindowAt` on release.
+  - Use `GetWindowDockNode(title)` + `GetDockNodeRect(nodeId)` to snap docked windows into their leaf bounds.
+  - Use `DrawDockNodeTabBar(nodeId, &activeTab)` for multi-window tab strips (`>10px` drag automatically undocks) and `CollapseEmptyDockNodes()` to clean up empty splits.
+- **Draggable `Splitter` & Resizable Tables**: Call `forge::Splitter(id, bounds, &ratio, dir)` for live split panes with hover grip dots. `BeginTable` headers expose draggable `6px` column dividers with persisted widths and alternating zebra row stripes.
+- **`.ini` Layout Persistence**: `SaveIniSettingsToDisk` / `LoadIniSettingsFromDisk` (and `SaveLayoutToMemory` / `LoadLayoutFromMemory`) persist dock nodes (`Node=`), docked windows (`Win=`), floating window rects (`WinRect=` via `RegisterWindowRect` / `GetSavedWindowRect`), and table column widths (`Table=`).
+- **Direct Widget Editing & Debug Overlay**:
+  - `TextInput`: click-to-place caret, `Left`/`Right` arrow navigation, `Backspace`/`Delete` at caret.
+  - `SliderFloat`: **Ctrl+click** to type an exact numeric value (`Enter` commits clamped to `[min, max]`, `Escape` cancels).
+  - `DrawLayoutDebugOverlay(enabled)`: zero-heap bounding box overlay with hover tooltip showing `ForgeID`, position, and size (`F3` in `ForgeWindowedDemo`).

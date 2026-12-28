@@ -135,6 +135,18 @@ const ForgeDragDropPayload* GetDragDropPayload(ForgeContext* ctx = nullptr) noex
 // -----------------------------------------------------------------------------
 // Phase 5: Layout Persistence & Docking
 // -----------------------------------------------------------------------------
+enum class ForgeDockDropZone : uint8_t {
+    None = 0,
+    Center,
+    Left,
+    Right,
+    Top,
+    Bottom
+};
+
+bool Splitter(std::string_view idStr, const ForgeRect& parentBounds, float* ratio, ForgeSplitDir dir,
+              float minRatio = 0.1f, float maxRatio = 0.9f, ForgeContext* ctx = nullptr);
+
 uint32_t DockSpace(uint32_t id, const ForgeVec2& size = {0.0f, 0.0f}, ForgeContext* ctx = nullptr);
 void DockBuilderRemoveNode(uint32_t nodeId, ForgeContext* ctx = nullptr) noexcept;
 void DockBuilderAddNode(uint32_t nodeId, ForgeContext* ctx = nullptr) noexcept;
@@ -144,6 +156,30 @@ uint32_t DockBuilderSplitNode(uint32_t nodeId, ForgeSplitDir dir, float sizeRati
 void DockBuilderDockWindow(std::string_view windowName, uint32_t nodeId, ForgeContext* ctx = nullptr) noexcept;
 void DockBuilderFinish(uint32_t nodeId, ForgeContext* ctx = nullptr) noexcept;
 ForgeRect GetDockNodeRect(uint32_t nodeId, ForgeContext* ctx = nullptr) noexcept;
+uint32_t GetActiveDockSpaceId() noexcept;
+uint32_t DockFindLeafAt(uint32_t rootId, ForgeVec2 pos, ForgeDockDropZone* outZone = nullptr) noexcept;
+ForgeDockDropZone HitTestDockCompass(uint32_t nodeId, ForgeVec2 pos) noexcept;
+bool DockLeafHasOnlyWindow(uint32_t nodeId, std::string_view windowName) noexcept;
+size_t GetDockNodeWindowCount(uint32_t nodeId) noexcept;
+void DrawDockDropPreview(uint32_t nodeId, ForgeDockDropZone zone, ForgeContext* ctx = nullptr) noexcept;
+void QueueDockCompassOverlay(uint32_t nodeId, ForgeDockDropZone activeZone) noexcept;
+void FlushDockCompassOverlay(ForgeContext* ctx = nullptr) noexcept;
+uint32_t DockWindowAt(std::string_view windowName, uint32_t targetNodeId, ForgeDockDropZone zone,
+                      float splitRatio = 0.5f, ForgeContext* ctx = nullptr) noexcept;
+bool UndockWindow(std::string_view windowName, ForgeContext* ctx = nullptr) noexcept;
+uint32_t GetWindowDockNode(std::string_view windowName, ForgeContext* ctx = nullptr) noexcept;
+void ClearDockLayout(ForgeContext* ctx = nullptr) noexcept;
+void RegisterWindowRect(std::string_view windowName, const ForgeRect& rect, ForgeContext* ctx = nullptr) noexcept;
+bool GetSavedWindowRect(std::string_view windowName, ForgeRect* outRect, ForgeContext* ctx = nullptr) noexcept;
+void ClearSavedLayout(ForgeContext* ctx = nullptr) noexcept;
+void DrawDockCompass(uint32_t nodeId, ForgeDockDropZone activeZone, ForgeContext* ctx = nullptr) noexcept;
+void CollapseEmptyDockNodes(uint32_t rootId = 0, ForgeContext* ctx = nullptr) noexcept;
+bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view* outUndockedName = nullptr,
+                        ForgeContext* ctx = nullptr, std::string_view* outClosedName = nullptr);
+bool IsWindowCollapsed(std::string_view title, ForgeContext* ctx = nullptr) noexcept;
+void SetWindowCollapsed(std::string_view title, bool collapsed, float expandedH = 0.0f, ForgeContext* ctx = nullptr) noexcept;
+float GetWindowExpandedHeight(std::string_view title, ForgeContext* ctx = nullptr) noexcept;
+void DrawLayoutDebugOverlay(bool enabled, ForgeContext* ctx = nullptr);
 
 size_t SaveLayoutToMemory(char* outBuffer, size_t bufferCapacity, ForgeContext* ctx = nullptr) noexcept;
 bool LoadLayoutFromMemory(std::string_view data, ForgeContext* ctx = nullptr) noexcept;
