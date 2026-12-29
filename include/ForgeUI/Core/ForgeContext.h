@@ -201,8 +201,25 @@ public:
     ForgeFont_MSDF& GetActiveFont() noexcept;
     const ForgeFont_MSDF& GetActiveFont() const noexcept;
 
+    struct ForgeDebugRect {
+        ForgeID id = FORGE_INVALID_ID;
+        ForgeRect bounds{};
+    };
+    static constexpr size_t FORGE_MAX_DEBUG_RECTS = 256;
+
+    void RecordDebugRect(ForgeID id, const ForgeRect& bounds) noexcept {
+        if (bounds.w > 0.0f && bounds.h > 0.0f && m_debugRectCount < FORGE_MAX_DEBUG_RECTS) {
+            m_debugRects[m_debugRectCount++] = {id, bounds};
+        }
+    }
+    const ForgeDebugRect* GetDebugRects() const noexcept { return m_debugRects; }
+    size_t GetDebugRectCount() const noexcept { return m_debugRectCount; }
+
     void SetMouseCursor(ForgeMouseCursor cursor) noexcept { m_mouseCursor = cursor; }
     ForgeMouseCursor GetMouseCursor() const noexcept { return m_mouseCursor; }
+
+    void SetActiveDockSpaceId(uint32_t id) noexcept { m_activeDockSpaceId = id; }
+    uint32_t GetActiveDockSpaceId() const noexcept { return m_activeDockSpaceId; }
 
     void RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hovered, bool active, bool focused,
                         bool deactivatedAfterEdit = false, bool clickedL = false,
@@ -274,7 +291,10 @@ private:
     size_t m_scaleStackDepth = 0;
 
     ForgeMouseCursor m_mouseCursor = ForgeMouseCursor::Arrow;
+    uint32_t m_activeDockSpaceId = 0;
     ForgeLastItemState m_lastItem{};
+    ForgeDebugRect m_debugRects[FORGE_MAX_DEBUG_RECTS]{};
+    size_t m_debugRectCount = 0;
     int32_t m_focusNextOffset = -1;
 
     StateEntry m_stateTable[FORGE_STATE_TABLE_SIZE]{};

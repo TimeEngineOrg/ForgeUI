@@ -12,24 +12,36 @@
 
 ![ForgeUI Hardware OpenGL Demo](docs/images/forge_showcase.png)
 
-| Reactive Audio Tab | Preset Profiles & Dropdown |
+| Reactive Audio Tab | Preset Profiles & Docking |
 | :---: | :---: |
-| ![ForgeUI Reactive Audio Tab](docs/images/forge_tab_audio.png) | ![ForgeUI Dropdown Tab](docs/images/forge_tab_dropdown.png) |
+| ![ForgeUI Reactive Audio Tab](docs/images/forge_tab_audio.png) | ![ForgeUI Presets Tab](docs/images/forge_tab_dropdown.png) |
+| Simulation Dynamics Tab | Standalone Widgets View |
+| ![ForgeUI Simulation Dynamics Tab](docs/images/forge_tab_dynamics.png) | ![ForgeUI Standalone Widgets View](docs/images/forge_tab_widgets.png) |
 
 ### Built-In Dark Themes (Zero Extra Cost)
 
-`ForgeTheme::Dark()` / `Glass()` defaults to **Obsidian Indigo** (Linear-inspired `#0B0F19` / `#111827` / `#5E6AD2`). Also included: `DeepCanvasSky()`, `CarbonCoral()`, `MonochromeSlate()`, `Light()`, and `Cyberpunk()`. Mix themes per panel or per widget with `forge::PushTheme(...)` / `forge::PopTheme()` or pass a custom `Forge*Style` struct directly:
+`ForgeTheme::Dark()` and `ForgeTheme::Glass()` default to **Obsidian Indigo** (`#0B0F19`, `#111827`, `#5E6AD2`). Also included: `DeepCanvasSky()`, `CarbonCoral()`, `MonochromeSlate()`, `Light()`, and `Cyberpunk()`. Mix themes per panel or per widget with `forge::PushTheme(...)` and `forge::PopTheme()` or pass a custom `Forge*Style` struct directly.
 
-### Designer Ergonomics, Window Controls & Multi-Viewport (`v0.1.0`)
+Preview all four dark presets side by side inside `ForgeWindowedDemo` via the top toolbar **Themes** button (`--view=themes`).
 
-- **Full 8-way window resizing, collapse/minimize & auto-scrollbar** in `BeginWindow`/`EndWindow` (4 edges + 4 corners with anchored opposite edges, theme-configurable `windowHeaderHeight`/`windowMinWidth`/`windowMinHeight`/`scrollWheelStep`, header collapse `−` / chevron toggle preserving expanded height, close `×` button, active border elevation, `PushClipRect` title & body clipping, narrow `TabBar` fit/left-align polish, and automatic zero-heap vertical scrollbar with wheel scrolling, draggable thumb, track-click jump, and dynamic `contentW` reservation).
-- **ImGui-style drag-to-dock & closeable tabs**: Root `DockSpace` targeting (`GetActiveDockSpaceId`), exact 5-button compass hit-testing (`HitTestDockCompass`) in a deferred top-most overlay pass (`QueueDockCompassOverlay` / `FlushDockCompassOverlay`), safe re-docking (no self-splits/runaway trees), `>10px` drag-to-undock, clickable docked tab strip with optional close `×` button (`DrawDockNodeTabBar`), **`F5` Reset Layout**, and **`F6` Reopen All Windows**.
-- **Nested Relative UI Scaling (`PushScale` / `PopScale`)**: Zero-heap scale stack (`effectiveScale = parentScale * localScale`, clamped `[0.25f, 4.0f]`) wired across `Button`, `Label`, `SliderFloat`, `Checkbox`, `TextInput`, `Dropdown`, and `TabBar`.
-- **Multi-Window / Multi-Monitor Viewports & Per-Monitor DPI**: Zero-heap `ForgeViewportManager` (`include/ForgeUI/Render/ForgeViewportManager.h`) plus header-only `ForgeViewportBackend_GLFW` (`include/ForgeUI/Platform/ForgeViewport_GLFW.h`, configurable via `ForgeViewportGLFWConfig`) spawning shared-GL-context secondary OS windows with independent `ForgeContext` & live `glfwGetWindowContentScale` DPI. Drag floating windows past the edge (or press **`F7`**) to tear off onto another monitor; drag back, click **Dock Back**, close, or press **`F5`** to re-attach.
-- **100% Theme-Driven Widgets (Zero Hardcoded Colors)**: Eliminated all remaining hardcoded `HexRGBA` / `FromHex` color literals in `src/Widgets/`; added luminance-aware `ContrastInk()` (for `Checkbox` checkmarks) and `ThemeShadow()` so `ForgeTheme::Light()`, `ObsidianIndigo`, and custom themes render cleanly across every widget.
-- **Draggable `Splitter`, Resizable Tables & `.ini` Persistence**: Zero-heap `Splitter` with grip dots, draggable `BeginTable` column dividers, and full `SaveIniSettingsToDisk` / `LoadIniSettingsFromDisk` (`Node=`, `Win=`, `WinRect=`, `WinCollapsed=`, `Table=`).
-- **Widget polish & Debug Overlay**: `TextInput` click-to-place caret + Left/Right arrows + Backspace/Delete at caret; `InputTextMultiline` visible caret; `SliderFloat` Ctrl+click direct numeric entry; `DrawLayoutDebugOverlay` (`F3` in demo).
-- **Verified**: **83 / 83** OpenGL `ForgeCoreTests` passing; **0 steady-state heap allocations** across all 10 benchmark workloads & 100k stress test (`3.131 ms` single-core layout / `31.94M elems/s`).
+### Designer Ergonomics, Window Controls, and Multi-Viewport (`v0.1.1`)
+
+- **8-way window resizing, optional flags, collapse toggle, and auto-scrollbar** in `BeginWindow` and `EndWindow`: trailing `ForgeWindowFlags` (`None`, `NoClose`, `NoCollapse`, `NoResize`), four edges and four corners with anchored opposite edges, theme-configured `windowHeaderHeight`, `windowMinWidth`, `windowMinHeight`, and `scrollWheelStep`, collapse button preserving expanded height, dynamic right-to-left header packing, active border highlight, clipped titles and bodies, `TabBar` width fitting and left-alignment on overflow, and a zero-heap vertical scrollbar with wheel input, draggable thumb, track-click jump, and dynamic `contentW` reservation.
+- **Full ImGui/UE5-style docking and closeable tabs**: Per-context `DockSpace(..., origin)` targeting (`ForgeContext::GetActiveDockSpaceId`), collision-free node ID allocation across all 16 viewports, theme-configured docking metrics (`dockTabBarHeight`, `dockEdgeDropRatio`, `dockCompassBtnSize`, `dockCompassOffset`, `dockDragThreshold`), header/tab-bar drop-to-dock merging (`HitTestDockDropZone`), edge-band drop zones, directional vector icons on all 5 opaque compass buttons (`DrawDockCompassForRect`), floating-window-to-floating-window docking (`RegisterFloatingWindow`, `FindFloatingWindowDropTarget`, `DockFloatingWindowOnto`), drag-to-reorder tabs (`ReorderDockNodeTab`), per-tab mixed `NoClose` (`SetDockWindowFlags` / `GetDockWindowFlags`), safe re-docking (rejects self-splits and collapses empty ancestors), drag-to-undock, closeable tab strips (`DrawDockNodeTabBar`), `F5` layout reset, and `F6` window reopen.
+- **Nested relative UI scaling (`PushScale`, `PopScale`)**: Fixed-capacity scale stack (`effectiveScale = parentScale * localScale`, clamped to `[0.25f, 4.0f]`) wired across `Button`, `Label`, `SliderFloat`, `Checkbox`, `TextInput`, `Dropdown`, and `TabBar`.
+- **Multi-viewport docking (`ForgeViewportCoordinator`)**:
+  - **Mid-drag tear-off**: Dragging a title bar or docked tab more than 16 px beyond the viewport edge spawns a frameless floating OS window (`decorated = false`, `topMost = true`, optional `ForgeViewportDesc::resizable`) while the primary button remains held, locked to global cursor coordinates.
+  - **Header, edge-band, and compass re-dock**: Detached windows remain floating above the main window and across monitors until released over a target viewport compass button, header/tab strip, or edge band.
+  - **Per-viewport `DockSpace` and frameless chrome**: Each secondary viewport runs an isolated root `DockSpace`, 8-way edge and corner resizing (respecting `NoResize` and `ForgeViewportDesc::resizable`), per-window OS cursor sync, thin auto-scrollbars, single-panel collapse/minimize toggle (respecting `NoCollapse`) or shared draggable/reorderable tab strip with mixed per-tab `NoClose`. Empty secondary OS windows are destroyed automatically.
+  - **Platform separation**: `ForgeViewportCoordinator` lives in `ForgeUI.lib` with no OS, GLFW, or Win32 headers, paired with `ForgeViewportManager` (`include/ForgeUI/Render/ForgeViewportManager.h`) and header-only `ForgeViewportBackend_GLFW` (`include/ForgeUI/Platform/ForgeViewport_GLFW.h`, with configurable `minCollapsedHeight`).
+- **Theme-driven widgets & UI polish**: Removed remaining `HexRGBA` and `FromHex` color literals in `src/Widgets/`. Added luminance-aware `ContrastInk()` and `ThemeShadow()` for dark and light theme polarity, aligned `LabelLeft` slider track columns, lifted unchecked default checkbox borders for visibility on dark themes, matched checkbox hitbox width to text offset, deferred theme switching outside `PushTheme`/`PopTheme` scopes, and preserved accent hover/active fill on active theme buttons.
+- **Splitters, tables, and INI persistence**: Zero-heap `Splitter`, draggable `BeginTable` column dividers, and `SaveIniSettingsToDisk` and `LoadIniSettingsFromDisk` (`Node=`, `Win=`, `WinRect=`, `WinCollapsed=`, `Viewport=`, `WinViewport=`, `Table=`).
+- **Widget controls and diagnostics**: `TextInput` click-to-place caret with `Left`, `Right`, `Backspace`, and `Delete`; `InputTextMultiline` caret; `SliderFloat` `Ctrl+Click` numeric entry; `DrawLayoutDebugOverlay` (`F3` in demo).
+- **Verification**: **92 of 92** `ForgeCoreTests` passing; 0 steady-state heap allocations across all 10 benchmark workloads and the 100k stress test (`3.974 ms` single-core layout at `25.16M` elements per second); no platform symbol leaks in `ForgeUI.lib`.
+
+| Docking Compass Icons & Header Drop Highlight | Shared Tab Bar (Mixed Per-Tab `NoClose`) |
+| :---: | :---: |
+| ![ForgeUI Docking Compass Icons](docs/images/forge_dock_compass.png) | ![ForgeUI Shared Docked Tab Bar](docs/images/forge_dock_tabs.png) |
 
 ![ForgeUI Built-In Themes Showcase](docs/images/themes_showcase.png)
 
@@ -38,26 +50,29 @@
 ![ForgeUI vs Dear ImGui v1.91.8](docs/images/comparison_forgeui_vs_imgui.png)
 
 #### Radial Menu (8-Slice Analytical SDF Wheel)
+Interactive view in `ForgeWindowedDemo`: top toolbar **Radial** (`--view=radial`, hover or keys `1`-`8`).
 ![Radial Menu Comparison](docs/images/comparison_radial_menu.png)
 
-#### Gameplay HUD (Compass / Minimap / Vitals / Cooldowns)
+#### Gameplay HUD (Compass, Minimap, Vitals, Cooldowns)
+Interactive view in `ForgeWindowedDemo`: top toolbar **HUD** (`--view=hud`, keys `Q`, `E`, `R`).
 ![Gameplay HUD Comparison](docs/images/comparison_gameplay_hud.png)
 
-#### AAAA In-Game Settings Menu (`LabelLeft` + Slim Track + Circle Thumb)
+#### In-Game Settings Menu (`LabelLeft` Slider Layout)
+Interactive view in `ForgeWindowedDemo`: top toolbar **Settings** (`--view=settings`).
 ![Settings Menu Comparison](docs/images/comparison_settings_menu.png)
 
 | Workload (`1280×720`, OpenGL 3.3 Core, Intel UHD 770) | ForgeUI | Dear ImGui v1.91.8 | Delta |
 | :--- | :--- | :--- | :--- |
-| **Showcase 2-Window UI (Dynamic)** | `0.118 ms` CPU / `0.754 ms` GPU / `3 DC` / `0.28 MiB` RAM | `0.111 ms` CPU / `0.293 ms` GPU / `9 DC` / `0.40 MiB` RAM | **`3 vs 9 DC`, `1.43×` less RAM, `1.12×` smaller buf** |
-| **Static Showcase UI (Retained Cache)** | `0.097 ms` CPU / `0.575 ms` GPU / `3 DC` / `0.28 MiB` RAM | `0.113 ms` CPU / `0.294 ms` GPU / `9 DC` / `0.40 MiB` RAM | **`1.17×` CPU, `3 vs 9 DC`, `1.43×` less RAM** |
-| **10,000 Rounded Cards + Borders** | `0.405 ms` CPU / `0.606 ms` GPU / `1 DC` / `2.45 MiB` RAM | `4.341 ms` CPU / `3.626 ms` GPU / `7 DC` / `13.11 MiB` (`18.00` peak) | **`10.71×` CPU, `5.98×` GPU, `5.35×` less RAM** |
-| **50,000 Buttons (Scrolled/Clipped)** | `1.117 ms` CPU / `0.090 ms` GPU / `2 DC` / `2.45 MiB` RAM | `2.037 ms` CPU / `0.153 ms` GPU / `2 DC` / `13.13 MiB` (`18.00` peak) | **`1.82×` CPU, `1.69×` GPU, `5.36×` less RAM** |
-| **50,000 Buttons (Raw Unclipped)** | `2.282 ms` CPU / `1.360 ms` GPU / `4 DC` / `9.14 MiB` RAM | `3.923 ms` CPU / `4.099 ms` GPU / `7 DC` / `13.13 MiB` (`18.00` peak) | **`1.72×` CPU, `3.01×` GPU, `1.44×` less RAM** |
-| **100,000 Stress Quads** | `5.664 ms` CPU / `2.033 ms` GPU / `7 DC` / `17.89 MiB` RAM | `7.964 ms` CPU / `8.696 ms` GPU / `13 DC` / `29.03 MiB` (`40.01` peak) | **`1.41×` CPU, `4.28×` GPU, `1.62×` less RAM** |
-| **D-GUI Persistent SceneBuf (10k cards, 1 dirty)** | `0.095 ms` CPU / `0.759 ms` GPU / `1 DC` / `32 B/f` / `0.34 MiB` | — | **`10,000` cards, `32 B/frame` upload** |
-| **Radial Menu (8-Slice Wheel)** | `0.095 ms` CPU / `380` verts / `13.0 KiB` | `0.053 ms` CPU / `1,714` verts / `46.2 KiB` | **`4.5×` fewer verts, `3.6×` smaller buf** |
-| **Gameplay HUD** | `0.015 ms` CPU / `612` verts / `20.9 KiB` / `3 DC` | `0.042 ms` CPU / `1,398` verts / `35.2 KiB` / `1 DC` | **`2.80×` faster CPU, `2.28×` fewer verts** |
-| **AAAA In-Game Settings Menu** | `0.030 ms` CPU / `1,020` verts / `34.9 KiB` / `2 DC` | `0.064 ms` CPU / `1,044` verts / `24.0 KiB` / `2 DC` | **`2.13×` faster CPU, `2 vs 2 DC`** |
+| **Showcase 2-Window UI (Dynamic)** | `0.188 ms` CPU / `1.175 ms` GPU / `3 DC` / `0.28 MiB` RAM | `0.247 ms` CPU / `0.381 ms` GPU / `9 DC` / `0.40 MiB` RAM | **`1.32×` CPU, `3 vs 9 DC`, `1.43×` less RAM, `1.12×` smaller buf** |
+| **Static Showcase UI (Retained Cache)** | `0.120 ms` CPU / `0.770 ms` GPU / `3 DC` / `0.28 MiB` RAM | `0.198 ms` CPU / `0.443 ms` GPU / `9 DC` / `0.40 MiB` RAM | **`1.65×` CPU, `3 vs 9 DC`, `1.43×` less RAM** |
+| **10,000 Rounded Cards + Borders** | `0.547 ms` CPU / `0.688 ms` GPU / `1 DC` / `2.45 MiB` RAM | `4.441 ms` CPU / `4.205 ms` GPU / `7 DC` / `13.11 MiB` (`18.00` peak) | **`8.12×` CPU, `6.11×` GPU, `7.86×` smaller buf, `5.35×` less RAM** |
+| **50,000 Buttons (Scrolled/Clipped)** | `1.081 ms` CPU / `0.255 ms` GPU / `2 DC` / `2.45 MiB` RAM | `2.074 ms` CPU / `0.276 ms` GPU / `2 DC` / `13.13 MiB` (`18.00` peak) | **`1.92×` CPU, `1.08×` GPU, `5.36×` less RAM** |
+| **50,000 Buttons (Raw Unclipped)** | `2.352 ms` CPU / `1.384 ms` GPU / `4 DC` / `9.14 MiB` RAM | `4.545 ms` CPU / `5.213 ms` GPU / `7 DC` / `13.13 MiB` (`18.00` peak) | **`1.93×` CPU, `3.77×` GPU, `1.57×` smaller buf, `1.44×` less RAM** |
+| **100,000 Stress Quads** | `4.724 ms` CPU / `2.024 ms` GPU / `7 DC` / `17.89 MiB` RAM | `8.899 ms` CPU / `10.324 ms` GPU / `13 DC` / `29.03 MiB` (`40.01` peak) | **`1.88×` CPU, `5.10×` GPU, `1.57×` smaller buf, `1.62×` less RAM** |
+| **D-GUI Persistent SceneBuf (10k cards, 1 dirty)** | `0.143 ms` CPU / `0.866 ms` GPU / `1 DC` / `32 B/f` / `0.34 MiB` | — | **`10,000` cards, `32 B/frame` upload** |
+| **Radial Menu (8-Slice Wheel)** | `0.098 ms` CPU / `380` verts / `13.0 KiB` | `0.068 ms` CPU / `1,714` verts / `46.2 KiB` | **`4.5×` fewer verts, `3.6×` smaller buf** |
+| **Gameplay HUD** | `0.027 ms` CPU / `612` verts / `20.9 KiB` / `3 DC` | `0.050 ms` CPU / `1,398` verts / `35.2 KiB` / `1 DC` | **`1.85×` faster CPU, `2.28×` fewer verts** |
+| **In-Game Settings Menu** | `0.036 ms` CPU / `1,020` verts / `34.9 KiB` / `2 DC` | `0.055 ms` CPU / `1,044` verts / `24.0 KiB` / `2 DC` | **`1.53×` faster CPU, `2 vs 2 DC`** |
 
 ---
 
@@ -72,8 +87,8 @@ ForgeUI bridges the ergonomic simplicity of **Immediate-Mode APIs** with the cac
   * **Custom Loader Agility:** Full compatibility with any proc loader (`glfwGetProcAddress`, `gladLoadGLLoader`, SDL, or direct `wglGetProcAddress`).
   * **High-DPI / Retina Synchronization:** Automatic framebuffer-to-window scaling for crisp pixel-perfect rendering across multi-monitor setups.
   * **Non-Destructive Viewport Clearing:** Configurable `SetAutoClear(false)` allows seamless overlay rendering on top of complex 3D engine scenes.
-* **Single-Draw-Call Unified Uber-Shader:** GLSL 330 core pipeline with per-batch clip-rect UBO, pixel-space anti-aliased SDF rounded rects, analytical drop shadows, inner borders, and median-of-3 RGB MSDF text — rendering the full showcase UI in **1 draw call**.
-* **Compact Geometry & Memory Layout:** 32-byte aligned vertices (`ForgeDrawVertex`), `uint16_t` indices with `baseVertex` chunking, growable SoA storage (`ForgeStorage`), and **1.20 MiB** startup context footprint.
+* **Single-Draw-Call Unified Uber-Shader:** GLSL 330 core pipeline with per-batch clip-rect UBO, pixel-space anti-aliased SDF rounded rects, analytical drop shadows, inner borders, and median-of-3 RGB MSDF text (supports **1 draw call** in `SingleDrawCall` mode or **3 draw calls** in overlap-aware `SpecializedFastPath` mode on the full showcase UI).
+* **Compact Geometry & Memory Layout:** 32-byte aligned vertices (`ForgeDrawVertex`), `uint16_t` indices with `baseVertex` chunking, growable SoA storage (`ForgeStorage`), and **0.17 MiB** initial `ForgeContext` footprint.
 * **Dual-Tier Font Architecture:** Ships zero-dependency with an embedded **Inter Regular (SIL OFL-1.1)** `256×256` RGB MSDF atlas (sharp at every DPI), plus an opt-in header-only `ForgeFont_STB.h` runtime TTF/OTF loader.
 * **Configurable Label Placement:** User-defined `ForgeLabelPlacement` (`Right`, `Above`, `Left`, `None`) per widget or via `Push/PopLabelPlacement`.
 * **Work-Stealing Multithreading:** Lock-free `ForgeJobSystem` with `ParallelFor` and parallel prefix sums for high-throughput vertex and index batching.
@@ -123,10 +138,22 @@ scripts\run_windowed_demo.bat
 ./scripts/run_windowed_demo.sh
 ```
 
-### Interactive Keybinds
-* **Left Click / Drag:** Interact with tabs, sliders, checkboxes, and text inputs.
-* **F12:** Capture a high-resolution lossless screenshot directly to `docs/images/forge_showcase.bmp`.
-* **CLI Headless / Test Flag:** Run `build\ForgeWindowedDemo.exe --screenshot` (or `./build/ForgeWindowedDemo --screenshot`) for automated CI screenshot verification.
+### Interactive Keybinds and Demo Controls
+* **Top toolbar:** Switch live themes (`Obsidian`, `Slate`, `Sky`, `Coral`, `Light`, `Cyber`), UI scale (`0.85x`, `1.0x`, `1.25x`), full views (`Studio`, `Widgets`, `Themes`, `Radial`, `HUD`, `Settings`), detach or reattach either panel in `Studio` (`Cfg Pop`, `VP Pop`), and trigger shortcut actions.
+* **Views:**
+  * `Studio`: Dockable two-window editor showcase with `Controls`, `Audio`, `Dynamics`, and `Presets` (splitter preview plus `.ini` save and load) tabs.
+  * `Widgets`: Two-column standalone gallery for `InputTextWithHint`, `InputTextMultiline`, `DragFloat`, `DragFloat2`, `DragInt`, `BeginCombo`, slider layouts, `Popup`, `Tooltip`, centered `ModalDialog`, `PushTheme` override, `ColorButton`, drag-and-drop, and `BeginScrollViewStyled`.
+  * `Themes`: Live 2×2 grid rendering `Obsidian Indigo (Default)`, `Monochrome Slate`, `Deep Canvas Sky`, and `Carbon Coral` simultaneously via `PushTheme` and `PopTheme`, with `Use Theme` buttons.
+  * `Radial`: Full-viewport interactive 8-slice SDF radial wheel (hover cursor or press `1`-`8`).
+  * `HUD`: Full-viewport gameplay HUD with compass, objective card, minimap, reticle, vitals, and `Q`, `E`, `R` ability cooldown rings.
+  * `Settings`: Full-viewport settings menu with tabs, `LabelLeft` sliders, checkboxes, `Reset Defaults`, and `Apply Changes`.
+* **F3:** Toggle layout debug overlay (`DrawLayoutDebugOverlay`) in `Studio` and `Widgets`.
+* **F5:** Reset layout (reattach detached OS windows and clear dock state).
+* **F6:** Reopen closed and collapsed showcase windows.
+* **F7:** Toggle the panel under the cursor between attached and detached states.
+* **F8:** Toggle the left configuration panel between attached and detached states.
+* **F12:** Save `forge_showcase.tga` and `docs/images/forge_showcase.bmp` (creates parent directory if absent).
+* **CLI flags:** `--screenshot`, `--view=studio|widgets|themes|radial|hud|settings`, `--tab=0|1|2|3`, `--open-dropdown`, `--debug-bounds`, `--out=<path>`.
 
 ---
 
@@ -192,22 +219,6 @@ while (!glfwWindowShouldClose(window)) {
 
 ---
 
-### Hardware OpenGL 3.3 Core Benchmark (CPU, GPU & Memory)
-
-*Measured on `1280×720`, 13th Gen Intel Core i5-13500HX / Intel UHD Graphics 770, Release build, 60 frames (20 warmup), GPU `GL_TIME_ELAPSED` queries, tracked ImGui heap allocator (`ImGui::SetAllocatorFunctions`), 0 dropped items. Initial `ForgeContext` RAM: **0.17 MiB** (right-sized on-demand arenas).*
-
-| Workload | Metric | **ForgeUI** | **Dear ImGui v1.91.8** | **Delta / Speedup** |
-| :--- | :--- | :--- | :--- | :--- |
-| **Matching Showcase UI (Multi-Bucket Specialized)** | DC / CPU / GPU / Buf / RAM | **3 DC** / **0.146 ms** / 0.936 ms / **108.0 KiB** / **0.28 MiB** | 9 DC / 0.161 ms / **0.512 ms** / 121.6 KiB / 0.40 MiB (0.42 peak) | **3 vs 9 DC**, **1.11× CPU**, **1.13×** buf, **30% less RAM** |
-| **Static Showcase UI (`BeginRetainedPanel` vs ImGui)** | DC / CPU / GPU / Buf / RAM | **3 DC** / **0.060 ms** / 0.787 ms / **108.0 KiB** / **0.28 MiB** | 9 DC / 0.143 ms / **0.438 ms** / 121.6 KiB / 0.40 MiB (0.42 peak) | **2.37× CPU**, **3 vs 9 DC**, **30% less RAM** |
-| **10,000 Rounded Cards + Borders (DrawList)** | DC / CPU / GPU / Buf / RAM | **1 DC** / **0.294 ms** / **0.789 ms** / **1,367.2 KiB** / **2.45 MiB** | 7 DC / 3.518 ms / 3.859 ms / 10,742.2 KiB / 13.11 MiB (18.00 peak) | **11.99× CPU**, **4.89× GPU**, **7.86×** buf, **5.35×** less RAM |
-| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | DC / CPU / GPU / Upload / RAM | **1 DC** / **0.131 ms** / **0.608 ms** / **32 B/frame** (`312.5 KiB`) / **0.34 MiB** | 7 DC / 3.518 ms / 3.859 ms / 10,742.2 KiB/frame / 13.11 MiB (18.00 peak) | **26.9× CPU**, **6.35× GPU**, **34.4×** buf, **38.6×** less RAM |
-| **50,000 Clipped Buttons (`PushID`)** | DC / CPU / GPU / Buf / RAM | **2 DC** / **0.457 ms** / **0.070 ms** / 17.1 KiB / **2.45 MiB** | 2 DC / 1.685 ms / 0.102 ms / **12.9 KiB** / 13.13 MiB (18.00 peak) | **3.69× CPU**, **1.46× GPU**, **5.36×** less RAM |
-| **50,000 Raw Unclipped Buttons** | DC / CPU / GPU / Buf / RAM | **4 DC** / **1.756 ms** / **0.819 ms** / **6,835.9 KiB** / **9.14 MiB** | 7 DC / 3.545 ms / 4.073 ms / 10,742.2 KiB / 13.13 MiB (18.00 peak) | **2.02× CPU**, **4.97× GPU**, **1.57×** buf, **1.44×** less RAM |
-| **100,000 Stress Elements (raw rounded quads)** | DC / CPU / GPU / Buf / RAM | **7 DC** / **3.583 ms** / **1.234 ms** / **13,671.9 KiB** / **17.89 MiB** | 13 DC / 6.828 ms / 8.244 ms / 21,484.4 KiB / 29.02 MiB (40.01 peak) | **1.91× CPU**, **6.68× GPU**, **1.57×** buf, **1.62×** less RAM (`2.24×` vs peak) |
-
-*ForgeUI renders the matching upgraded Showcase (including analytical window drop shadows, RGB MSDF Inter text, and 3 `RadialMask` donut gauges) using **overlap-aware 4-pipeline batching** (`SDF_Shapes`, `Radial_SDF`, `Textured_Quad`, `MSDF_Text`) in **3 draw calls** with **0** steady-state heap allocations and **0.28 MiB** RAM (beating Dear ImGui's **9 draw calls** and **0.40 MiB**). With `BeginRetainedPanel`, unchanged subtrees replay in **0.060 ms CPU** (**2.37×** faster than ImGui). On heavy workloads and 100k stress elements, ForgeUI wins decisively on **CPU, GPU, draw calls, GPU buffer size, and host RAM** — and with the persistent **D-GUI `ForgeSceneBuffer`**, updating 1 card out of 10,000 uploads **32 bytes/frame** in **0.131 ms CPU** using **0.34 MiB** host RAM.*
-
 ### Cross-Backend Pixel Parity (Fresh HEAD Capture, `1280×720`)
 
 | Comparison | Mean RGB Diff | Max Diff | Exact (`0`) | Within `±1/255` |
@@ -216,17 +227,17 @@ while (!glfwWindowShouldClose(window)) {
 | **GLES 3.00 vs OpenGL 3.3** | `0.0005/255` | `1/255` | **`99.93%`** | **`100.00%`** |
 | **DX11 vs GLES 3.00** | `0.1084/255` | `2/255` | `75.45%` | **`100.00%`** |
 
-*Note: Vulkan requires the Vulkan SDK (not installed on this test machine) and Metal is macOS-only (verified via GitHub Actions CI).*
+*Note: Vulkan supports SDK-free `volk` builds (`FORGE_VULKAN_USE_VOLK=ON`) or the LunarG Vulkan SDK; Metal is macOS-only (verified via GitHub Actions CI).*
 
 ### 100,000-Element Stress Test (`ForgeStressTest`, Release)
 
 | Metric | Result |
 | :--- | :--- |
-| **Initial `ForgeContext` RAM** | `1.20 MiB` |
-| **Warmed `ForgeContext` RAM** | `37.42 MiB` |
-| **Single-Core Layout (100,001 elements)** | `2.823 ms` (`35.42 M elem/sec`) |
+| **Initial `ForgeContext` RAM** | `0.17 MiB` |
+| **Warmed `ForgeContext` RAM** | `37.19 MiB` |
+| **Single-Core Layout (100,001 elements)** | `3.402 ms` (`29.39 M elem/sec`) |
 | **Steady-State Allocations** | `0` |
-| **Parallel Vertex Generation** | `2.390 ms` (`400,004` verts / `600,006` idx / `8` chunked cmds) |
+| **Parallel Vertex Generation** | `3.496 ms` (`400,004` verts / `600,006` idx / `8` chunked cmds) |
 
 ---
 
@@ -255,7 +266,7 @@ cmake -B build-gles -DFORGE_ENABLE_GLES=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENA
 cmake -B build-vk -DFORGE_ENABLE_VULKAN=ON -DFORGE_ENABLE_OPENGL=OFF -DFORGE_ENABLE_DX11=OFF
 ```
 
-The test suite validates memory allocation invariants, dirty tree cascades, incremental layout, flexbox layouts, clipping stacks, widget interactions, editor widgets (popups, menus, trees, tables, docking, persistence), the hybrid HUD suite (animation table, spatial gamepad nav, draw cache, `RadialMask`/`AddNineSlice`/callbacks, `.forgehud.ini` blueprint loader), the D-GUI architecture (reactive signal epochs, idle frame-skip, persistent 32 B `ForgeSceneBuffer` dirty-slot patching, closed-form `ForgeGpuAnimTable`, Unicode LRU glyph cache, opt-in `ForgeSemantics`), parallel work-stealing job systems, shader profile parity, and backend lifecycle checks (**`59/59` OpenGL 3.3**, **`58/58` DX11**, **`59/59` GLES 3.00**).
+The test suite validates memory allocation invariants, dirty tree cascades, incremental layout, flexbox layouts, clipping stacks, widget interactions, editor widgets (popups, menus, trees, tables, docking, persistence), multi-viewport tear-off/compass re-docking/cross-docking/8-way frameless resize/`.ini` round-trip, the hybrid HUD suite (animation table, spatial gamepad nav, draw cache, `RadialMask`/`AddNineSlice`/callbacks, `.forgehud.ini` blueprint loader), the D-GUI architecture (reactive signal epochs, idle frame-skip, persistent 32 B `ForgeSceneBuffer` dirty-slot patching, closed-form `ForgeGpuAnimTable`, Unicode LRU glyph cache, opt-in `ForgeSemantics`), parallel work-stealing job systems, shader profile parity, and backend lifecycle checks (**`86/86` passing** in `ForgeCoreTests`).
 
 For full API usage and integration patterns, see the [User Guide](USER_GUIDE.md).
 

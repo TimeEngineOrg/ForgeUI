@@ -224,10 +224,14 @@ forge::LoadIniSettingsFromDisk("layout.ini");
 
 ## 9. Multi-Window Viewports, Nested Scaling & Window Controls
 
-### Window Collapse, Closeable Docked Tabs & Auto-Scrollbar
-- `BeginWindow(title, &x, &y, &w, &h, &open)` provides a header collapse toggle (`−` / chevron), optional close (`×`) button, automatic `UndockWindow` + `CollapseEmptyDockNodes` on close, and an **automatic vertical scrollbar** (`AutoHide` by default, wheel scrolling, draggable thumb, track-click jump, dynamic `contentW` reservation).
+### Window Controls (`ForgeWindowFlags`), Collapse, Tab Reordering, Mixed Close & Auto-Scrollbar
+- `BeginWindow(title, &x, &y, &w, &h, &open, style, ctx, flags)` accepts optional `ForgeWindowFlags` (`None`, `NoClose`, `NoCollapse`, `NoResize`) to toggle close (`×`), collapse (`−` / chevron), and 8-way resize/grip individually. Header buttons pack right-to-left dynamically, and windows cannot get trapped collapsed when `NoCollapse` is set.
+- `DockSpace(id, size, ctx, origin)` offsets the dock tree cleanly below pinned toolbars.
+- `HitTestDockDropZone(nodeId, pos, ctx)` supports the 5 directional compass buttons (`DrawDockCompassForRect` renders miniature panel-split glyphs on opaque themed buttons), header/tab-bar drop-to-merge (`Center`), and configurable edge-band drop zones (`ForgeTheme::dockEdgeDropRatio`, default `0.25f`).
+- `RegisterFloatingWindow`, `FindFloatingWindowDropTarget`, and `DockFloatingWindowOnto` allow dragging one floating window directly onto another floating window's header, edge band, or compass buttons.
+- `DrawDockNodeTabBar` supports dragging tabs horizontally within the tab bar to reorder (`ReorderDockNodeTab`), dragging outside to undock/tear off, and per-tab mixed `NoClose` via `SetDockWindowFlags(name, flags)` / `GetDockWindowFlags(name)`.
 - Query or restore collapse state with `IsWindowCollapsed`, `SetWindowCollapsed`, and `GetWindowExpandedHeight` (persisted in `.ini` as `WinCollapsed=<name>,<0|1>,<expandedH>`).
-- Pass `std::string_view* outClosedName` to `DrawDockNodeTabBar` to enable per-tab close (`×`) buttons.
+- `BeginWindow` includes an **automatic vertical scrollbar** (`AutoHide` by default, wheel scrolling, draggable thumb, track-click jump, dynamic `contentW` reservation).
 
 ### Nested Relative UI Scaling
 ```cpp
@@ -239,11 +243,19 @@ forge::PopScale();           // back to 1.0×
 ```
 
 ### Configurable Window & Scroll Chrome (`ForgeTheme`)
-Adjust `windowHeaderHeight`, `windowMinWidth`, `windowMinHeight`, `windowPaddingX`, `windowPaddingY`, `windowEdgeGrip`, `windowCornerGrip`, and `scrollWheelStep` directly on `ForgeTheme` (all widgets read `ctx->GetTheme()` with zero hardcoded color literals).
+Adjust `windowHeaderHeight`, `windowMinWidth`, `windowMinHeight`, `windowPaddingX`, `windowPaddingY`, `windowEdgeGrip`, `windowCornerGrip`, `scrollWheelStep`, `dockTabBarHeight`, `dockEdgeDropRatio`, `dockCompassBtnSize`, `dockCompassOffset`, and `dockDragThreshold` directly on `ForgeTheme` (all widgets and docking helpers read `ctx->GetTheme()` with zero hardcoded literals).
 
-### Multi-Viewport Manager & GLFW Adapter (`FORGE_ENABLE_MULTI_VIEWPORT=ON`)
+### Multi-Viewport Coordinator, Manager, and GLFW Adapter (`FORGE_ENABLE_MULTI_VIEWPORT=ON`)
 - Implement `forge::IForgeViewportBackend` (`include/ForgeUI/Render/IForgeViewportBackend.h`) or use the header-only OpenGL 3.3 Core adapter `forge::ForgeViewportBackend_GLFW` (`include/ForgeUI/Platform/ForgeViewport_GLFW.h`, configured with `ForgeViewportGLFWConfig`).
-- Coordinate secondary OS windows, virtual desktop coordinates (`ScreenToLocal` / `LocalToScreen` / `FindViewportAtScreenPos`), non-fighting geometry updates (`SyncViewportGeometry`), per-monitor DPI (`UpdateMonitorDPI`), and clean shutdown (`DestroyAllSecondary`) with `forge::ForgeViewportManager` (`include/ForgeUI/Render/ForgeViewportManager.h`).
+  - Required methods: `CreateViewport`, `DestroyViewport`, `SetViewportPos`, `SetViewportSize`, `FocusViewport`, `RenderViewport`, `SwapViewportBuffers`.
+  - Optional hooks (safe defaults provided): `GetGlobalCursorPos`, `IsPrimaryMouseDown`, `SetViewportCursor`, `ShouldCloseViewport`, `GetViewportGeometry`, `GetViewportMonitorIndex`, plus `ForgeViewportDesc::topMost` and `ForgeViewportDesc::resizable`.
+  - `ForgeViewportBackend_GLFW` maps `desc.resizable` to `GLFW_RESIZABLE` (restoring `GLFW_TRUE` afterward) and supports `ForgeViewportGLFWConfig::minCollapsedHeight` (`24` default) so detached single-panel windows can shrink to header height on collapse.
+- Track OS viewports, virtual desktop conversions (`ScreenToLocal`, `LocalToScreen`, `FindViewportAtScreenPos` ordered by `focusSerial`), cached geometry updates (`SyncViewportGeometry`, `SyncAllSecondaryFromBackend`), per-monitor DPI (`UpdateMonitorDPI`), and teardown (`DestroyAllSecondary`) with `forge::ForgeViewportManager` (`include/ForgeUI/Render/ForgeViewportManager.h`).
+- Use `forge::ForgeViewportCoordinator` (declared in `ForgeEditorWidgets.h`, fixed-capacity, no platform headers) for multi-viewport docking:
+  - **Mid-drag tear-off**: Call `TrackMainWindowTearOff(title, winId, &x, &y, &w, &h, 16.0f)` after `BeginWindow` on the main viewport, and `UpdateDragAndTearOff()` prior to rendering viewports.
+  - **Header, edge-band & compass re-dock**: Detached frameless OS windows (`decorated = false`, `topMost = true`) stay floating above main until released over a target viewport compass button, header/tab strip, or edge band.
+  - **Per-viewport `DockSpace` and frameless chrome**: Call `BeginSecondaryFrames()` before polling events and `RenderSecondaryViewports()` after swapping main. Secondary viewports draw a single header (with optional collapse and close buttons respecting `ForgeViewportCoordinator::SetWindowFlags`) or a shared draggable/reorderable `TabBar` with per-tab mixed `NoClose`, handle 8-way edge and corner resizing (respecting `NoResize` / `desc.resizable` and disabled when collapsed), sync native OS cursors, display auto-scrollbars, allow cross-docking between detached windows, and destroy empty secondary OS windows automatically.
+  - **INI persistence**: `coord.SaveIniToDisk("forgeui_layout.ini")` and `coord.LoadIniFromDisk("forgeui_layout.ini")` (or `RestoreSavedViewports()`) persist and restore `Viewport=<id>,<dockSpaceId>,<x>,<y>,<w>,<h>,<dpiX>,<dpiY>,<monitor>` and `WinViewport=<name>,<vpId>` alongside dock trees and window rects.
 
 ---
 
@@ -429,25 +441,27 @@ backend.RenderSceneBuffer(scene.ActiveSpan());
 
 | Workload | ForgeUI | Dear ImGui v1.91.8 | Speedup / Delta |
 | :--- | :--- | :--- | :--- |
-| **Matching Showcase UI (`SingleDrawCall`)** | `1 DC` / `0.086 ms` CPU / `0.741 ms` GPU / `108.0 KiB` / `1.20 MiB` RAM | `9 DC` / `0.077 ms` CPU / `0.291 ms` GPU / `121.6 KiB` / `0.40 MiB` RAM | `1 vs 9 DC`, `1.13×` smaller buf |
-| **Matching Showcase UI (`SpecializedFastPath`)** | `46 DC` / `0.042 ms` CPU / `0.522 ms` GPU / `108.0 KiB` / `1.20 MiB` RAM | `9 DC` / `0.077 ms` CPU / `0.293 ms` GPU / `121.6 KiB` / `0.40 MiB` RAM | **`1.85×` CPU**, `1.13×` smaller buf |
-| **10,000 Rounded Cards + Borders (DrawList)** | `1 DC` / `0.356 ms` CPU / `0.523 ms` GPU / `1,367.2 KiB` / `3.25 MiB` RAM | `7 DC` / `3.484 ms` CPU / `3.625 ms` GPU / `10,742.2 KiB` / `13.11 MiB` (`18.00` peak) | **`9.80×` CPU, `6.93×` GPU, `7.86×` buf, `4.03×` less RAM** |
-| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | `1 DC` / `0.051 ms` CPU / `0.522 ms` GPU / `32 B/frame` (`312.5 KiB`) / `0.34 MiB` RAM | `7 DC` / `3.484 ms` CPU / `3.625 ms` GPU / `10,742.2 KiB` / `13.11 MiB` (`18.00` peak) | **`68.3×` CPU, `6.94×` GPU, `34.4×` buf, `38.6×` less RAM** |
-| **50,000 Clipped Buttons (`PushID`)** | `1 DC` / `0.445 ms` CPU / `0.064 ms` GPU / `17.1 KiB` / `3.25 MiB` RAM | `2 DC` / `1.769 ms` CPU / `0.096 ms` GPU / `12.9 KiB` / `13.13 MiB` (`18.00` peak) | **`3.97×` CPU, `1.49×` GPU, `4.04×` less RAM** |
-| **50,000 Raw Unclipped Buttons** | `4 DC` / `1.496 ms` CPU / `0.861 ms` GPU / `6,835.9 KiB` / `9.81 MiB` RAM | `7 DC` / `3.376 ms` CPU / `4.067 ms` GPU / `10,742.2 KiB` / `13.13 MiB` (`18.00` peak) | **`2.26×` CPU, `4.72×` GPU, `1.57×` buf, `1.34×` less RAM** |
-| **100,000 Stress Elements (raw rounded quads)** | `7 DC` / `3.108 ms` CPU / `1.216 ms` GPU / `13,671.9 KiB` / `18.56 MiB` RAM | `13 DC` / `6.900 ms` CPU / `8.244 ms` GPU / `21,484.4 KiB` / `29.02 MiB` (`40.01` peak) | **`2.22×` CPU, `6.78×` GPU, `1.57×` buf, `1.56×` less RAM (`2.16×` vs peak)** |
-| **Radial Menu (8-Slice Wheel)** | `20 DC` / `0.047 ms` CPU / `1.018 ms` GPU / `380` verts / `13.0 KiB` | `1 DC` / `0.051 ms` CPU / `0.112 ms` GPU / `1,714` verts / `46.2 KiB` | **`4.5×` fewer verts, `3.6×` smaller buf** |
-| **Gameplay HUD (Compass/Map/Vitals/CDs)** | `3 DC` / `0.017 ms` CPU / `0.073 ms` GPU / `568` verts / `19.4 KiB` | `1 DC` / `0.045 ms` CPU / `0.064 ms` GPU / `1,346` verts / `34.0 KiB` | **`2.65×` faster CPU, `2.37×` fewer verts** |
-| **AAAA In-Game Settings Menu** | `2 DC` / `0.029 ms` CPU / `0.210 ms` GPU / `1,008` verts / `34.5 KiB` | `2 DC` / `0.041 ms` CPU / `0.110 ms` GPU / `1,044` verts / `24.0 KiB` | **`1.41×` faster CPU, `2 vs 2 DC`** |
+| **Showcase 2-Window UI (Dynamic, Multi-Bucket)** | `3 DC` / `0.134 ms` CPU / `0.792 ms` GPU / `108.8 KiB` / `0.28 MiB` RAM | `9 DC` / `0.215 ms` CPU / `0.453 ms` GPU / `121.6 KiB` / `0.40 MiB` RAM | **`1.61×` CPU, `3 vs 9 DC`, `1.43×` less RAM** |
+| **Static Showcase UI (`BeginRetainedPanel`)** | `3 DC` / `0.119 ms` CPU / `0.677 ms` GPU / `108.8 KiB` / `0.28 MiB` RAM | `9 DC` / `0.154 ms` CPU / `0.336 ms` GPU / `121.6 KiB` / `0.40 MiB` RAM | **`1.29×` CPU, `3 vs 9 DC`, `1.43×` less RAM** |
+| **10,000 Rounded Cards + Borders (DrawList)** | `1 DC` / `0.542 ms` CPU / `0.649 ms` GPU / `1,367.2 KiB` / `2.45 MiB` RAM | `7 DC` / `6.089 ms` CPU / `4.864 ms` GPU / `10,742.2 KiB` / `13.11 MiB` (`18.00` peak) | **`11.24×` CPU, `7.49×` GPU, `7.86×` buf, `5.35×` less RAM** |
+| **10,000 Rounded Cards (D-GUI SceneBuffer, 1 dirty/frame)** | `1 DC` / `0.142 ms` CPU / `0.760 ms` GPU / `32 B/frame` (`312.5 KiB`) / `0.34 MiB` RAM | — | **`10,000` cards, `32 B/frame` upload** |
+| **50,000 Clipped Buttons (`PushID`)** | `2 DC` / `1.266 ms` CPU / `0.137 ms` GPU / `17.4 KiB` / `2.45 MiB` RAM | `2 DC` / `2.383 ms` CPU / `0.206 ms` GPU / `12.9 KiB` / `13.13 MiB` (`18.00` peak) | **`1.88×` CPU, `1.51×` GPU, `5.36×` less RAM** |
+| **50,000 Raw Unclipped Buttons** | `4 DC` / `2.549 ms` CPU / `1.297 ms` GPU / `6,835.9 KiB` / `9.14 MiB` RAM | `7 DC` / `4.855 ms` CPU / `4.366 ms` GPU / `10,742.2 KiB` / `13.13 MiB` (`18.00` peak) | **`1.90×` CPU, `3.37×` GPU, `1.57×` buf, `1.44×` less RAM** |
+| **100,000 Stress Elements (raw rounded quads)** | `7 DC` / `12.689 ms` CPU / `2.640 ms` GPU / `13,671.9 KiB` / `17.89 MiB` RAM | `13 DC` / `20.944 ms` CPU / `18.658 ms` GPU / `21,484.4 KiB` / `29.03 MiB` (`40.01` peak) | **`1.65×` CPU, `7.07×` GPU, `1.57×` buf, `1.62×` less RAM** |
+| **Radial Menu (8-Slice Wheel)** | `20 DC` / `0.070 ms` CPU / `1.144 ms` GPU / `380` verts / `13.0 KiB` | `1 DC` / `0.066 ms` CPU / `0.131 ms` GPU / `1,714` verts / `46.2 KiB` | **`4.5×` fewer verts, `3.6×` smaller buf** |
+| **Gameplay HUD (Compass/Map/Vitals/CDs)** | `3 DC` / `0.016 ms` CPU / `0.082 ms` GPU / `612` verts / `20.9 KiB` | `1 DC` / `0.065 ms` CPU / `0.074 ms` GPU / `1,398` verts / `35.2 KiB` | **`4.06×` faster CPU, `2.28×` fewer verts** |
+| **In-Game Settings Menu** | `2 DC` / `0.044 ms` CPU / `0.257 ms` GPU / `1,020` verts / `34.9 KiB` | `2 DC` / `0.075 ms` CPU / `0.121 ms` GPU / `1,044` verts / `24.0 KiB` | **`1.70×` faster CPU, `2 vs 2 DC`** |
 
-*Unit tests: OpenGL 3.3 `59/59`, DX11 `58/58`, GLES 3.00 `59/59`. 100k-element `ForgeStressTest`: `1.20 MiB` initial RAM, `2.823 ms` (`35.42 M elem/sec`), `0` steady-state allocations, `2.390 ms` parallel vertex gen, `37.42 MiB` warmed RAM.*
+*Unit tests: **`92 / 92` passing** (`ForgeCoreTests`). 100k-element `ForgeStressTest`: `0.17 MiB` initial RAM, `3.974 ms` (`25.16 M elem/sec`), `0` steady-state allocations, `3.650 ms` parallel vertex gen, `37.19 MiB` warmed RAM.*
 
 ### Showcase Demo CLI Flags
 
 `ForgeWindowedDemo.exe` supports deterministic captures:
 - `--screenshot` — capture after warmup
-- `--tab=0|1|2|3` — select initial tab (`Display`, `Audio`, `Dynamics`, `Presets`)
+- `--view=studio|widgets|themes|radial|hud|settings` — select demo view
+- `--tab=0|1|2|3` — select initial `Studio` tab (`Controls`, `Audio`, `Dynamics`, `Presets`)
 - `--open-dropdown` — open dropdown on launch
+- `--debug-bounds` — enable `DrawLayoutDebugOverlay`
 - `--out=<path>` — output BMP path
 
 ---
@@ -456,10 +470,10 @@ backend.RenderSceneBuffer(scene.ActiveSpan());
 
 ### Default Theme & Global Skinning (`ForgeTheme` + `ForgeNineSlice`)
 ForgeUI ships with 4 refined dark presets plus `Light()` and `Cyberpunk()`:
-- `ForgeTheme::Dark()` / `Glass()` / `ObsidianIndigo()` — Linear-inspired (`#0B0F19` / `#111827` / `#5E6AD2`, default)
-- `ForgeTheme::DeepCanvasSky()` — Zed-inspired (`#0F1117` / `#161821` / `#38BDF8`)
-- `ForgeTheme::CarbonCoral()` — Raycast-inspired (`#0D0D0E` / `#161618` / `#FF6363`)
-- `ForgeTheme::MonochromeSlate()` — Pitch-black monochrome obsidian slate
+- `ForgeTheme::Dark()` / `Glass()` / `ObsidianIndigo()` — `#0B0F19`, `#111827`, `#5E6AD2` (default)
+- `ForgeTheme::DeepCanvasSky()` — `#0F1117`, `#161821`, `#38BDF8`
+- `ForgeTheme::CarbonCoral()` — `#0D0D0E`, `#161618`, `#FF6363`
+- `ForgeTheme::MonochromeSlate()` — `#060709`, `#121418`, `#E2E8F0`
 
 Mix themes per panel or per widget with `forge::PushTheme(theme)` / `forge::PopTheme()` (16-deep fixed stack, zero heap allocations), or pass a custom `Forge*Style` struct directly.
 
@@ -517,16 +531,16 @@ If your host engine already compiles `volk.c`, pass `-DFORGE_VULKAN_HOST_PROVIDE
 
 ## 15. Designer Ergonomics, Resizing, Docking & `.ini` Persistence
 
-- **8-Way Window Resizing & Clipping**: `BeginWindow` supports dragging all 4 edges (`ResizeEW` / `ResizeNS`) and 4 corners (`ResizeNWSE` / `ResizeNESW`), clamps to `160x100` and the root viewport, clips body contents via `PushClipRect` / `PopClipRect`, highlights the active border, and renders a close (`×`) button when `bool* open != nullptr`.
-- **OS Cursor Sync**: Poll `ctx.GetMouseCursor()` each frame and map it to your windowing backend (e.g. `glfwSetCursor` in `examples/WindowedDemo/main.cpp`).
+- **8-Way Window Resizing & Clipping**: `BeginWindow` supports dragging all 4 edges (`ResizeEW` / `ResizeNS`) and 4 corners (`ResizeNWSE` / `ResizeNESW`), clamps to `ForgeTheme::windowMinWidth` × `windowMinHeight` (default `220×140`) and the root viewport, clips title and body contents via `PushClipRect` / `PopClipRect`, highlights the active border, provides a collapse (`−`/chevron) button, and renders a close (`×`) button when `bool* open != nullptr`.
+- **OS Cursor Sync**: Poll `ctx.GetMouseCursor()` each frame and map it to your windowing backend (or use `ForgeViewportBackend_GLFW::SetViewportCursor`, which manages main and all secondary OS windows).
 - **ImGui-Style Drag-to-Dock**:
-  - Call `forge::DockSpace(1, ForgeVec2(winW, winH), &ctx)` at the root each frame.
-  - Dragging a `BeginWindow` title bar over any leaf displays the 5-zone `DrawDockCompass` + `DrawDockDropPreview` and docks/splits via `DockWindowAt` on release.
+  - Call `forge::DockSpace(1, ForgeVec2(winW, winH), &ctx)` at the root each frame (`ForgeContext::GetActiveDockSpaceId()` tracks per-viewport dockspaces cleanly without clobbering).
+  - Dragging a `BeginWindow` title bar over any leaf displays the 5-button `HitTestDockCompass` + `DrawDockDropPreview` in a deferred top-most pass (`QueueDockCompassOverlay` / `FlushDockCompassOverlay`) and docks/splits via `DockWindowAt` on release (rejecting self-splits and collapsing empty splits first).
   - Use `GetWindowDockNode(title)` + `GetDockNodeRect(nodeId)` to snap docked windows into their leaf bounds.
-  - Use `DrawDockNodeTabBar(nodeId, &activeTab)` for multi-window tab strips (`>10px` drag automatically undocks) and `CollapseEmptyDockNodes()` to clean up empty splits.
+  - Use `DrawDockNodeTabBar(nodeId, &activeTab, &outUndockedName, &ctx, &outClosedName)` for multi-window tab strips (`>10px` drag automatically undocks; `outClosedName` enables per-tab close `×` buttons) and `CollapseEmptyDockNodes()` to clean up empty splits.
 - **Draggable `Splitter` & Resizable Tables**: Call `forge::Splitter(id, bounds, &ratio, dir)` for live split panes with hover grip dots. `BeginTable` headers expose draggable `6px` column dividers with persisted widths and alternating zebra row stripes.
-- **`.ini` Layout Persistence**: `SaveIniSettingsToDisk` / `LoadIniSettingsFromDisk` (and `SaveLayoutToMemory` / `LoadLayoutFromMemory`) persist dock nodes (`Node=`), docked windows (`Win=`), floating window rects (`WinRect=` via `RegisterWindowRect` / `GetSavedWindowRect`), and table column widths (`Table=`).
+- **`.ini` Layout Persistence**: `SaveIniSettingsToDisk` / `LoadIniSettingsFromDisk` (and `SaveLayoutToMemory` / `LoadLayoutFromMemory`) persist dock nodes (`Node=`), docked windows (`Win=`), floating window rects (`WinRect=` via `RegisterWindowRect` / `GetSavedWindowRect`), collapsed state (`WinCollapsed=`), detached OS viewports (`Viewport=` & `WinViewport=`), and table column widths (`Table=`).
 - **Direct Widget Editing & Debug Overlay**:
   - `TextInput`: click-to-place caret, `Left`/`Right` arrow navigation, `Backspace`/`Delete` at caret.
   - `SliderFloat`: **Ctrl+click** to type an exact numeric value (`Enter` commits clamped to `[min, max]`, `Escape` cancels).
-  - `DrawLayoutDebugOverlay(enabled)`: zero-heap bounding box overlay with hover tooltip showing `ForgeID`, position, and size (`F3` in `ForgeWindowedDemo`).
+  - `DrawLayoutDebugOverlay(enabled)`: zero-heap bounding box overlay with hover tooltip showing `ForgeID`, position, and size (`F3` in `ForgeWindowedDemo`; `F5` Reset Layout, `F6` Reopen All Windows, `F7` Pop-out/Re-attach Viewport, `F12` Screenshot).

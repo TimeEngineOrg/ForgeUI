@@ -13,16 +13,31 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 
 static forge::ForgeContext g_Context;
 static forge::ForgeBackend_OpenGL g_Backend;
 static forge::ForgeViewportManager g_ViewportMgr;
 static forge::ForgeViewportBackend_GLFW g_ViewportBackend;
+static forge::ForgeViewportCoordinator g_Coordinator;
 static bool s_RequestScreenshot = false;
 static bool s_ShowLayoutDebug = false;
 static bool s_RequestResetLayout = false;
 static bool s_RequestReopenWindows = false;
-static bool s_RequestTogglePopoutVp = false;
+static bool s_RequestTogglePopoutFocused = false;
+static bool s_RequestTogglePopoutCfg = false;
+
+enum class DemoView : int {
+    Studio = 0,
+    Widgets = 1,
+    Themes = 2,
+    Radial = 3,
+    HUD = 4,
+    Settings = 5
+};
+static DemoView s_ActiveView = DemoView::Studio;
+static int32_t s_RadialSelectedIdx = 0;
+static float s_HudCooldownTimer[3] = { 0.0f, 0.28f, 0.62f };
 
 static forge::ForgeContext* CtxForWindow(GLFWwindow* win) noexcept {
     if (win) {
@@ -94,15 +109,36 @@ static void KeyCallback(GLFWwindow* win, int key, int, int action, int mods) {
         s_RequestReopenWindows = true;
     }
     if (action == GLFW_PRESS && key == GLFW_KEY_F7) {
-        s_RequestTogglePopoutVp = true;
+        s_RequestTogglePopoutFocused = true;
+    }
+    if (action == GLFW_PRESS && key == GLFW_KEY_F8) {
+        s_RequestTogglePopoutCfg = true;
     }
     if (action == GLFW_PRESS && key == GLFW_KEY_F12) {
         s_RequestScreenshot = true;
+    }
+    if (action == GLFW_PRESS && s_ActiveView == DemoView::Radial && key >= GLFW_KEY_1 && key <= GLFW_KEY_8) {
+        s_RadialSelectedIdx = key - GLFW_KEY_1;
+    }
+    if (action == GLFW_PRESS && s_ActiveView == DemoView::HUD) {
+        if (key == GLFW_KEY_Q) s_HudCooldownTimer[0] = 1.0f;
+        if (key == GLFW_KEY_E) s_HudCooldownTimer[1] = 1.0f;
+        if (key == GLFW_KEY_R) s_HudCooldownTimer[2] = 1.0f;
+    }
+}
+
+static void EnsureParentDir(const char* filename) {
+    if (!filename) return;
+    std::error_code ec;
+    const std::filesystem::path parent = std::filesystem::path(filename).parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
     }
 }
 
 static bool SaveScreenshotTGA(const char* filename, int width, int height) {
     if (width <= 0 || height <= 0) return false;
+    EnsureParentDir(filename);
     std::vector<uint8_t> pixels(width * height * 4);
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 
@@ -120,7 +156,10 @@ static bool SaveScreenshotTGA(const char* filename, int width, int height) {
     }
 
     FILE* f = fopen(filename, "wb");
-    if (!f) return false;
+    if (!f) {
+        fprintf(stderr, "[ForgeUI] Failed to open screenshot path '%s' for writing\n", filename);
+        return false;
+    }
 
     uint8_t header[18] = { 0 };
     header[2] = 2;
@@ -141,6 +180,7 @@ static bool SaveScreenshotTGA(const char* filename, int width, int height) {
 
 static bool SaveScreenshotBMP(const char* filename, int width, int height) {
     if (width <= 0 || height <= 0) return false;
+    EnsureParentDir(filename);
     std::vector<uint8_t> pixels(width * height * 4);
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 
@@ -157,7 +197,10 @@ static bool SaveScreenshotBMP(const char* filename, int width, int height) {
     }
 
     FILE* f = fopen(filename, "wb");
-    if (!f) return false;
+    if (!f) {
+        fprintf(stderr, "[ForgeUI] Failed to open screenshot path '%s' for writing\n", filename);
+        return false;
+    }
 
     uint32_t imageSize = width * height * 4;
     uint32_t fileSize = 54 + imageSize;
@@ -201,14 +244,17 @@ static uint64_t CreateDefaultFontAtlas(forge::ForgeBackend_OpenGL& backend) {
 #define DEMO_GLAPI
 #endif
 
-// Lightweight fullscreen ambient mesh-gradient backdrop rendered behind frosted glass ForgeUI panels.
+// Fullscreen background gradient shader rendered behind UI panels.
 struct AmbientBackdrop {
     unsigned int program = 0;
     unsigned int vao = 0;
     int locRes = -1;
+    int locBg = -1;
+    int locAccent = -1;
     void (DEMO_GLAPI *glUseProgram_)(unsigned int) = nullptr;
     void (DEMO_GLAPI *glBindVertexArray_)(unsigned int) = nullptr;
     void (DEMO_GLAPI *glUniform2f_)(int, float, float) = nullptr;
+    void (DEMO_GLAPI *glUniform3f_)(int, float, float, float) = nullptr;
     void (DEMO_GLAPI *glDrawArrays_)(unsigned int, int, int) = nullptr;
     void (DEMO_GLAPI *glDisable_)(unsigned int) = nullptr;
     void (DEMO_GLAPI *glDeleteProgram_)(unsigned int) = nullptr;
@@ -238,6 +284,7 @@ struct AmbientBackdrop {
         glUseProgram_ = (decltype(glUseProgram_))glfwGetProcAddress("glUseProgram");
         glBindVertexArray_ = (decltype(glBindVertexArray_))glfwGetProcAddress("glBindVertexArray");
         glUniform2f_ = (decltype(glUniform2f_))glfwGetProcAddress("glUniform2f");
+        glUniform3f_ = (decltype(glUniform3f_))glfwGetProcAddress("glUniform3f");
         glDrawArrays_ = (decltype(glDrawArrays_))glfwGetProcAddress("glDrawArrays");
         glDisable_ = (decltype(glDisable_))glfwGetProcAddress("glDisable");
         glDeleteProgram_ = (decltype(glDeleteProgram_))glfwGetProcAddress("glDeleteProgram");
@@ -253,19 +300,21 @@ void main() {
         static const char* fsSrc = R"(#version 330 core
 out vec4 o_Color;
 uniform vec2 u_Resolution;
+uniform vec3 u_Bg;
+uniform vec3 u_Accent;
 float Hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
 void main() {
     vec2 uv = gl_FragCoord.xy / max(u_Resolution, vec2(1.0));
     vec2 p = vec2(uv.x, 1.0 - uv.y);
-    // Obsidian Indigo canvas base (#0B0F19 -> #070A12).
-    vec3 col = mix(vec3(0.043, 0.059, 0.098), vec3(0.025, 0.035, 0.062), p.y);
-    // Subtle indigo & sky ambient glow behind smoked glass panels.
+    float lum = dot(u_Bg, vec3(0.2126, 0.7152, 0.0722));
+    vec3 col = mix(u_Bg, u_Bg * (lum > 0.5 ? 0.92 : 0.62), p.y);
+    float glowScale = lum > 0.5 ? 0.08 : 0.20;
     float d1 = length((p - vec2(0.16, 0.14)) * vec2(1.0, 1.15));
     float d2 = length((p - vec2(0.86, 0.22)) * vec2(1.0, 1.25));
     float d3 = length((p - vec2(0.48, 0.90)) * vec2(0.80, 1.35));
-    col += vec3(0.369, 0.416, 0.824) * exp(-d1 * d1 * 4.8) * 0.22; // Linear indigo key
-    col += vec3(0.220, 0.420, 0.780) * exp(-d2 * d2 * 5.8) * 0.16; // slate-blue fill
-    col += vec3(0.300, 0.280, 0.680) * exp(-d3 * d3 * 5.5) * 0.14; // violet bounce
+    col += u_Accent * exp(-d1 * d1 * 4.8) * glowScale;
+    col += mix(u_Accent, vec3(0.22, 0.42, 0.78), 0.45) * exp(-d2 * d2 * 5.8) * (glowScale * 0.72);
+    col += mix(u_Accent, vec3(0.30, 0.28, 0.68), 0.55) * exp(-d3 * d3 * 5.5) * (glowScale * 0.62);
     float dither = (Hash(gl_FragCoord.xy) - 0.5) / 255.0;
     o_Color = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
 })";
@@ -281,11 +330,15 @@ void main() {
         glLinkProgram_(program);
         glDeleteShader_(vs);
         glDeleteShader_(fs);
-        if (glGetUniformLoc_) locRes = glGetUniformLoc_(program, "u_Resolution");
+        if (glGetUniformLoc_) {
+            locRes = glGetUniformLoc_(program, "u_Resolution");
+            locBg = glGetUniformLoc_(program, "u_Bg");
+            locAccent = glGetUniformLoc_(program, "u_Accent");
+        }
         glGenVAOs_(1, &vao);
     }
 
-    void Draw(int fbW, int fbH) const {
+    void Draw(int fbW, int fbH, const forge::ForgeColor& bg, const forge::ForgeColor& accent) const {
         if (!program || !vao || !glUseProgram_ || !glBindVertexArray_ || !glDrawArrays_) return;
         if (glDisable_) {
             glDisable_(0x0B71); // GL_DEPTH_TEST
@@ -293,6 +346,8 @@ void main() {
         }
         glUseProgram_(program);
         if (glUniform2f_ && locRes != -1) glUniform2f_(locRes, static_cast<float>(fbW), static_cast<float>(fbH));
+        if (glUniform3f_ && locBg != -1) glUniform3f_(locBg, bg.r, bg.g, bg.b);
+        if (glUniform3f_ && locAccent != -1) glUniform3f_(locAccent, accent.r, accent.g, accent.b);
         glBindVertexArray_(vao);
         glDrawArrays_(0x0004, 0, 3); // GL_TRIANGLES
         glBindVertexArray_(0);
@@ -309,6 +364,8 @@ int main(int argc, char** argv) {
     bool autoScreenshot = false;
     int initialTab = 0;
     bool openDropdownOnStart = false;
+    bool showDockCompassPreview = false;
+    bool startSharedDockTabs = false;
     const char* screenshotBmpPath = "docs/images/forge_showcase.bmp";
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--screenshot") == 0) {
@@ -317,8 +374,22 @@ int main(int argc, char** argv) {
             initialTab = std::clamp(std::atoi(argv[i] + 6), 0, 3);
         } else if (std::strcmp(argv[i], "--open-dropdown") == 0) {
             openDropdownOnStart = true;
+        } else if (std::strcmp(argv[i], "--dock-compass") == 0) {
+            showDockCompassPreview = true;
+        } else if (std::strcmp(argv[i], "--dock-tabs") == 0) {
+            startSharedDockTabs = true;
         } else if (std::strncmp(argv[i], "--out=", 6) == 0) {
             screenshotBmpPath = argv[i] + 6;
+        } else if (std::strcmp(argv[i], "--debug-bounds") == 0) {
+            s_ShowLayoutDebug = true;
+        } else if (std::strncmp(argv[i], "--view=", 7) == 0) {
+            const char* v = argv[i] + 7;
+            if (std::strcmp(v, "widgets") == 0) s_ActiveView = DemoView::Widgets;
+            else if (std::strcmp(v, "themes") == 0) s_ActiveView = DemoView::Themes;
+            else if (std::strcmp(v, "radial") == 0) s_ActiveView = DemoView::Radial;
+            else if (std::strcmp(v, "hud") == 0) s_ActiveView = DemoView::HUD;
+            else if (std::strcmp(v, "settings") == 0) s_ActiveView = DemoView::Settings;
+            else s_ActiveView = DemoView::Studio;
         }
     }
 
@@ -378,18 +449,9 @@ int main(int argc, char** argv) {
     glfwGetWindowPos(window, &mainInitX, &mainInitY);
     g_ViewportMgr.RegisterMainViewport(forge::ForgeVec2(static_cast<float>(mainInitX), static_cast<float>(mainInitY)),
                                        forge::ForgeVec2(1280.0f, 720.0f),
-                                       forge::ForgeVec2(1.0f, 1.0f));
-
-    struct DetachedPanel {
-        forge::ForgeViewportID vpId = forge::FORGE_MAIN_VIEWPORT_ID;
-        forge::ForgeContext ctx;
-        bool leftMainOnce = false;
-        bool wasDragging = false;
-    };
-    DetachedPanel detCfg;
-    DetachedPanel detVp;
-    detCfg.ctx.GetFont().SetAtlasTextureHandle(fontAtlas);
-    detVp.ctx.GetFont().SetAtlasTextureHandle(fontAtlas);
+                                       forge::ForgeVec2(1.0f, 1.0f),
+                                       1u,
+                                       g_ViewportBackend.GetViewportMonitorIndex(forge::FORGE_MAIN_VIEWPORT_ID));
 
     auto attachSecondaryCallbacks = [](GLFWwindow* secWin, forge::ForgeContext* secCtx) {
         glfwSetWindowUserPointer(secWin, secCtx);
@@ -398,43 +460,6 @@ int main(int argc, char** argv) {
         glfwSetScrollCallback(secWin, ScrollCallback);
         glfwSetCharCallback(secWin, CharCallback);
         glfwSetKeyCallback(secWin, KeyCallback);
-    };
-
-    auto detachPanel = [&](DetachedPanel& det, const char* title, float x, float y, float w, float h) {
-        if (det.vpId != forge::FORGE_MAIN_VIEWPORT_ID) return;
-        int mainX = 0, mainY = 0;
-        glfwGetWindowPos(window, &mainX, &mainY);
-        forge::ForgeViewportDesc desc{};
-        desc.pos = forge::ForgeVec2(static_cast<float>(mainX) + x, static_cast<float>(mainY) + y);
-        desc.size = forge::ForgeVec2(std::max(320.0f, w), std::max(240.0f, h));
-        desc.title = title;
-        desc.focused = true;
-        desc.decorated = true;
-        const forge::ForgeViewportID newId = g_ViewportMgr.CreateSecondaryViewport(desc, forge::ForgeVec2(1.0f, 1.0f));
-        if (newId != forge::FORGE_MAIN_VIEWPORT_ID) {
-            if (GLFWwindow* secWin = g_ViewportBackend.GetGLFWWindow(newId)) {
-                attachSecondaryCallbacks(secWin, &det.ctx);
-                const forge::ForgeVec2 dpi = g_ViewportBackend.GetMonitorContentScale(newId);
-                g_ViewportMgr.UpdateMonitorDPI(newId, dpi);
-            }
-            det.vpId = newId;
-            det.leftMainOnce = false;
-            det.wasDragging = false;
-            if (forge::GetWindowDockNode(title, &g_Context) != 0) {
-                const uint32_t rootId = forge::GetActiveDockSpaceId();
-                forge::UndockWindow(title, &g_Context);
-                forge::CollapseEmptyDockNodes(rootId, &g_Context);
-            }
-        }
-    };
-
-    auto reattachPanel = [&](DetachedPanel& det) {
-        if (det.vpId == forge::FORGE_MAIN_VIEWPORT_ID) return;
-        g_ViewportMgr.DestroyViewport(det.vpId);
-        det.vpId = forge::FORGE_MAIN_VIEWPORT_ID;
-        det.leftMainOnce = false;
-        det.wasDragging = false;
-        glfwFocusWindow(window);
     };
 
     AmbientBackdrop backdrop;
@@ -450,9 +475,28 @@ int main(int argc, char** argv) {
     float vpW = 630.0f;
     float vpH = 640.0f;
 
-    const char* tabs[] = { "Display & 3D Scene", "Reactive Audio", "Simulation Dynamics", "Preset Profiles" };
+    const char* tabs[] = { "Controls", "Audio", "Dynamics", "Presets" };
     int32_t activeTab = initialTab;
+    int32_t activeThemeIdx = 0;
+    float uiScale = 1.0f;
 
+    auto applyThemePreset = [&](int32_t idx) {
+        activeThemeIdx = std::clamp(idx, 0, 5);
+        forge::ForgeTheme th;
+        switch (activeThemeIdx) {
+            case 0: th = forge::ForgeTheme::ObsidianIndigo(); break;
+            case 1: th = forge::ForgeTheme::MonochromeSlate(); break;
+            case 2: th = forge::ForgeTheme::DeepCanvasSky(); break;
+            case 3: th = forge::ForgeTheme::CarbonCoral(); break;
+            case 4: th = forge::ForgeTheme::Light(); break;
+            case 5: th = forge::ForgeTheme::Cyberpunk(); break;
+            default: th = forge::ForgeTheme::ObsidianIndigo(); break;
+        }
+        g_Context.SetTheme(th);
+        g_ViewportBackend.SetClearColor(th.background);
+    };
+
+    const float kTopBarH = 38.0f;
     char profileName[64] = "Forge_Operator_01";
     float fov = 90.0f;
     float brightness = 1.0f;
@@ -473,17 +517,21 @@ int main(int argc, char** argv) {
     int32_t presetIndex = 2;
     bool presetDropdownOpen = openDropdownOnStart;
 
-    forge::ForgeColor themeAccent(0.369f, 0.416f, 0.824f, 1.0f);
+    forge::ForgeColor themeAccent = g_Context.GetTheme().accent;
     bool advancedColorOpen = false;
+    applyThemePreset(0);
 
     auto lastTime = std::chrono::high_resolution_clock::now();
+    auto prevFrameTime = lastTime;
     int frameCount = 0;
     double fps = 60.0;
-    float simTime = 0.0f;
+    double simTime = 0.0;
     double layoutUs = 0.0;
 
     while (!glfwWindowShouldClose(window)) {
         auto currentTime = std::chrono::high_resolution_clock::now();
+        const float frameDt = std::clamp(std::chrono::duration<float>(currentTime - prevFrameTime).count(), 0.0f, 0.1f);
+        prevFrameTime = currentTime;
         frameCount++;
         double elapsed = std::chrono::duration<double>(currentTime - lastTime).count();
         if (elapsed >= 0.5) {
@@ -491,7 +539,9 @@ int main(int argc, char** argv) {
             frameCount = 0;
             lastTime = currentTime;
         }
-        simTime += 0.016f;
+        simTime += static_cast<double>(frameDt);
+        g_Context.SetDeltaTime(frameDt);
+        g_Context.SetTime(simTime);
 
         int windowW = 0, windowH = 0;
         int fbW = 0, fbH = 0;
@@ -505,15 +555,16 @@ int main(int argc, char** argv) {
         if (windowW != prevW || windowH != prevH) {
             float fW = static_cast<float>(windowW);
             float fH = static_cast<float>(windowH);
-            winX = fW * 0.025f;
-            winY = fH * 0.04f;
-            winW = fW * 0.465f;
-            winH = fH * 0.92f;
+            const float availH = std::max(180.0f, fH - kTopBarH);
+            winX = fW * 0.02f;
+            winY = kTopBarH + 8.0f;
+            winW = fW * 0.47f;
+            winH = availH - 18.0f;
 
             vpX = fW * 0.51f;
-            vpY = fH * 0.04f;
-            vpW = fW * 0.465f;
-            vpH = fH * 0.92f;
+            vpY = kTopBarH + 8.0f;
+            vpW = fW * 0.47f;
+            vpH = availH - 18.0f;
 
             prevW = windowW;
             prevH = windowH;
@@ -521,8 +572,7 @@ int main(int argc, char** argv) {
 
         g_Context.SetRootDimensions(static_cast<float>(windowW), static_cast<float>(windowH));
         g_Context.BeginFrame();
-        if (detCfg.vpId != forge::FORGE_MAIN_VIEWPORT_ID) detCfg.ctx.BeginFrame();
-        if (detVp.vpId != forge::FORGE_MAIN_VIEWPORT_ID) detVp.ctx.BeginFrame();
+        g_Coordinator.BeginSecondaryFrames();
         glfwPollEvents();
 
         int mainScrX = 0, mainScrY = 0;
@@ -530,111 +580,254 @@ int main(int argc, char** argv) {
         g_ViewportMgr.RegisterMainViewport(
             forge::ForgeVec2(static_cast<float>(mainScrX), static_cast<float>(mainScrY)),
             forge::ForgeVec2(static_cast<float>(windowW), static_cast<float>(windowH)),
-            forge::ForgeVec2(dpiScaleX, dpiScaleY));
-        const forge::ForgeRect mainScreenRect(static_cast<float>(mainScrX), static_cast<float>(mainScrY),
-                                              static_cast<float>(windowW), static_cast<float>(windowH));
+            forge::ForgeVec2(dpiScaleX, dpiScaleY),
+            1u,
+            g_ViewportBackend.GetViewportMonitorIndex(forge::FORGE_MAIN_VIEWPORT_ID));
+        g_Coordinator.UpdateDragAndTearOff();
 
         g_Backend.SetDisplayScale(dpiScaleX, dpiScaleY);
         g_Backend.BeginFrame(static_cast<uint32_t>(fbW), static_cast<uint32_t>(fbH));
 
+        const forge::ForgeTheme& activeTheme = g_Context.GetTheme();
         glViewport(0, 0, fbW, fbH);
-        glClearColor(0.043f, 0.039f, 0.035f, 1.0f);
+        glClearColor(activeTheme.background.r, activeTheme.background.g, activeTheme.background.b, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        backdrop.Draw(fbW, fbH);
+        backdrop.Draw(fbW, fbH, activeTheme.background, activeTheme.accent);
 
+        const char* kCfgTitle = "Engine Configuration & Parameters";
+        const char* kVpTitle  = "Live 3D Viewport & Audio Equalizer";
         static bool s_CfgOpen = true;
         static bool s_VpOpen = true;
-        if (s_RequestTogglePopoutVp) {
-            s_RequestTogglePopoutVp = false;
-            if (detVp.vpId == forge::FORGE_MAIN_VIEWPORT_ID) {
-                detachPanel(detVp, "Live 3D Viewport & Audio Equalizer", vpX, vpY, vpW, vpH);
+        auto togglePanelPopout = [&](const char* title, float& x, float& y, float& w, float& h) {
+            if (!g_Coordinator.IsWindowDetached(title)) {
+                g_Coordinator.TearOffWindow(
+                    title,
+                    forge::ForgeVec2(static_cast<float>(mainScrX) + x, static_cast<float>(mainScrY) + y),
+                    forge::ForgeVec2(std::max(320.0f, w), std::max(240.0f, h)),
+                    false);
             } else {
-                reattachPanel(detVp);
+                g_Coordinator.ReattachWindowToMain(title, &x, &y, &w, &h);
+            }
+        };
+        if (s_RequestTogglePopoutCfg) {
+            s_RequestTogglePopoutCfg = false;
+            togglePanelPopout(kCfgTitle, winX, winY, winW, winH);
+        }
+        if (s_RequestTogglePopoutFocused) {
+            s_RequestTogglePopoutFocused = false;
+            const bool cursorOnLeft = (g_Context.GetInput().mousePos.x < static_cast<float>(windowW) * 0.5f);
+            if (cursorOnLeft && !g_Coordinator.IsWindowDetached(kVpTitle)) {
+                togglePanelPopout(kCfgTitle, winX, winY, winW, winH);
+            } else {
+                togglePanelPopout(kVpTitle, vpX, vpY, vpW, vpH);
             }
         }
         if (s_RequestReopenWindows) {
             s_RequestReopenWindows = false;
             s_CfgOpen = true;
             s_VpOpen = true;
-            forge::SetWindowCollapsed("Engine Configuration & Parameters", false, 0.0f, &g_Context);
-            forge::SetWindowCollapsed("Live 3D Viewport & Audio Equalizer", false, 0.0f, &g_Context);
+            forge::SetWindowCollapsed(kCfgTitle, false, 0.0f, &g_Context);
+            forge::SetWindowCollapsed(kVpTitle, false, 0.0f, &g_Context);
         }
         if (s_RequestResetLayout) {
             s_RequestResetLayout = false;
-            reattachPanel(detCfg);
-            reattachPanel(detVp);
+            g_Coordinator.ResetToMain();
             s_CfgOpen = true;
             s_VpOpen = true;
-            forge::ClearSavedLayout(&g_Context);
             const float fW = static_cast<float>(windowW);
             const float fH = static_cast<float>(windowH);
-            winX = fW * 0.025f;
-            winY = fH * 0.04f;
-            winW = fW * 0.465f;
-            winH = fH * 0.92f;
+            const float availH = std::max(180.0f, fH - kTopBarH);
+            winX = fW * 0.02f;
+            winY = kTopBarH + 8.0f;
+            winW = fW * 0.47f;
+            winH = availH - 18.0f;
             vpX = fW * 0.51f;
-            vpY = fH * 0.04f;
-            vpW = fW * 0.465f;
-            vpH = fH * 0.92f;
+            vpY = kTopBarH + 8.0f;
+            vpW = fW * 0.47f;
+            vpH = availH - 18.0f;
         }
 
-        // Root DockSpace so both showcase windows can be dragged to dock/split interactively.
-        forge::DockSpace(1, forge::ForgeVec2(static_cast<float>(windowW), static_cast<float>(windowH)), &g_Context);
-        const char* kCfgTitle = "Engine Configuration & Parameters";
-        const char* kVpTitle  = "Live 3D Viewport & Audio Equalizer";
+        // Top runtime toolbar: theme presets, scale, panel pop-out toggles, and shortcuts.
+        {
+            auto& topDl = g_Context.GetDrawList();
+            topDl.AddRect(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(static_cast<float>(windowW), kTopBarH),
+                          activeTheme.panelHeader.ToRGBA8());
+            topDl.AddRect(forge::ForgeVec2(0.0f, kTopBarH - 1.0f), forge::ForgeVec2(static_cast<float>(windowW), kTopBarH),
+                          activeTheme.border.ToRGBA8());
+            forge::PushContainerLayout(10.0f, 6.0f, std::max(100.0f, static_cast<float>(windowW) - 20.0f), 5.0f, true);
+            static const char* kThemeNames[6] = { "Obsidian", "Slate", "Sky", "Coral", "Light", "Cyber" };
+            int32_t pendingToolbarThemeIdx = -1;
+            for (int32_t ti = 0; ti < 6; ++ti) {
+                forge::ForgeButtonStyle bs = forge::ForgeButtonStyle::FromTheme(activeTheme);
+                bs.fontSize = 11.0f;
+                bs.paddingX = 7.0f;
+                if (ti == activeThemeIdx) {
+                    bs.normalBg = activeTheme.accent;
+                    bs.hoveredBg = activeTheme.accentHover;
+                    bs.activeBg = activeTheme.accent;
+                    bs.borderColor = activeTheme.accentHover;
+                    const float lum = 0.2126f * activeTheme.accent.r + 0.7152f * activeTheme.accent.g + 0.0722f * activeTheme.accent.b;
+                    bs.textColor = (lum > 0.55f) ? forge::ForgeColor(0.07f, 0.08f, 0.11f, 1.0f) : forge::ForgeColor(1.0f, 1.0f, 1.0f, 1.0f);
+                }
+                if (forge::Button(kThemeNames[ti], forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), bs, &g_Context)) {
+                    pendingToolbarThemeIdx = ti;
+                }
+            }
+            static const float kScales[3] = { 0.85f, 1.0f, 1.25f };
+            static const char* kScaleLabels[3] = { "0.85x", "1.0x", "1.25x" };
+            for (int si = 0; si < 3; ++si) {
+                forge::ForgeButtonStyle bs = forge::ForgeButtonStyle::FromTheme(activeTheme);
+                bs.fontSize = 11.0f;
+                bs.paddingX = 6.0f;
+                if (std::fabs(uiScale - kScales[si]) < 0.01f) {
+                    bs.normalBg = activeTheme.widgetActive;
+                    bs.borderColor = activeTheme.accent;
+                }
+                if (forge::Button(kScaleLabels[si], forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), bs, &g_Context)) {
+                    uiScale = kScales[si];
+                }
+            }
+            static const char* kViewLabels[6] = { "Studio", "Widgets", "Themes", "Radial", "HUD", "Settings" };
+            for (int vi = 0; vi < 6; ++vi) {
+                forge::ForgeButtonStyle bs = forge::ForgeButtonStyle::FromTheme(activeTheme);
+                bs.fontSize = 11.0f;
+                bs.paddingX = 7.0f;
+                if (static_cast<int>(s_ActiveView) == vi) {
+                    bs.normalBg = activeTheme.widgetActive;
+                    bs.borderColor = activeTheme.accent;
+                }
+                if (forge::Button(kViewLabels[vi], forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), bs, &g_Context)) {
+                    s_ActiveView = static_cast<DemoView>(vi);
+                }
+            }
+            forge::ForgeButtonStyle actBs = forge::ForgeButtonStyle::FromTheme(activeTheme);
+            actBs.fontSize = 11.0f;
+            actBs.paddingX = 6.0f;
+            if (s_ActiveView == DemoView::Studio) {
+                const bool cfgDetBtn = g_Coordinator.IsWindowDetached(kCfgTitle);
+                const bool vpDetBtn  = g_Coordinator.IsWindowDetached(kVpTitle);
+                if (forge::Button(cfgDetBtn ? "Cfg Dock" : "Cfg Pop", forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), actBs, &g_Context)) {
+                    togglePanelPopout(kCfgTitle, winX, winY, winW, winH);
+                }
+                if (forge::Button(vpDetBtn ? "VP Dock" : "VP Pop", forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), actBs, &g_Context)) {
+                    togglePanelPopout(kVpTitle, vpX, vpY, vpW, vpH);
+                }
+                forge::ForgeButtonStyle dbgBs = actBs;
+                if (s_ShowLayoutDebug) {
+                    dbgBs.normalBg = activeTheme.widgetActive;
+                    dbgBs.borderColor = activeTheme.accent;
+                }
+                if (forge::Button("F3 Dbg", forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), dbgBs, &g_Context)) {
+                    s_ShowLayoutDebug = !s_ShowLayoutDebug;
+                }
+                if (forge::Button("F5 Reset", forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), actBs, &g_Context)) {
+                    s_RequestResetLayout = true;
+                }
+                if (forge::Button("F6 Open", forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), actBs, &g_Context)) {
+                    s_RequestReopenWindows = true;
+                }
+            }
+            if (forge::Button("F12 Shot", forge::ForgeDimension::Fit(), forge::ForgeDimension::Px(24.0f), actBs, &g_Context)) {
+                s_RequestScreenshot = true;
+            }
+            forge::PopContainerLayout();
+            if (pendingToolbarThemeIdx >= 0) {
+                applyThemePreset(pendingToolbarThemeIdx);
+                themeAccent = g_Context.GetTheme().accent;
+            }
+        }
+
+        // Root DockSpace for interactive window docking and splitting (offset below pinned toolbar).
+        forge::DockSpace(1,
+                         forge::ForgeVec2(static_cast<float>(windowW), std::max(100.0f, static_cast<float>(windowH) - kTopBarH)),
+                         &g_Context,
+                         forge::ForgeVec2(0.0f, kTopBarH));
+        static bool s_AppliedStartDock = false;
+        if (startSharedDockTabs && !s_AppliedStartDock) {
+            s_AppliedStartDock = true;
+            forge::DockBuilderDockWindow(kCfgTitle, 1u, &g_Context);
+            forge::DockBuilderDockWindow(kVpTitle, 1u, &g_Context);
+            forge::SetDockWindowFlags(kCfgTitle, forge::ForgeWindowFlags::NoClose);
+        }
         const forge::ForgeID cfgId = g_Context.GetID(kCfgTitle);
         const forge::ForgeID vpId  = g_Context.GetID(kVpTitle);
         const uint32_t cfgNode = forge::GetWindowDockNode(kCfgTitle, &g_Context);
         const uint32_t vpNode  = forge::GetWindowDockNode(kVpTitle, &g_Context);
-        const bool sharedCenterDock = (cfgNode != 0 && cfgNode == vpNode && forge::GetDockNodeWindowCount(cfgNode) >= 2);
+        const bool cfgDetached = g_Coordinator.IsWindowDetached(kCfgTitle);
+        const bool vpDetached  = g_Coordinator.IsWindowDetached(kVpTitle);
+        const bool sharedCenterDock = (!cfgDetached && !vpDetached && cfgNode != 0 && cfgNode == vpNode && forge::GetDockNodeWindowCount(cfgNode) >= 2);
         static int32_t s_SharedDockTab = 0;
-        const float tabBarOffset = sharedCenterDock ? 26.0f : 0.0f;
+        const float tabBarOffset = sharedCenterDock ? activeTheme.dockTabBarHeight : 0.0f;
         if (sharedCenterDock) {
+            std::string_view undockedTabName;
             std::string_view closedTabName;
-            forge::DrawDockNodeTabBar(cfgNode, &s_SharedDockTab, nullptr, &g_Context, &closedTabName);
+            forge::DrawDockNodeTabBar(cfgNode, &s_SharedDockTab, &undockedTabName, &g_Context, &closedTabName);
             if (!closedTabName.empty()) {
                 if (closedTabName == kCfgTitle) s_CfgOpen = false;
                 if (closedTabName == kVpTitle) s_VpOpen = false;
             }
+            if (!undockedTabName.empty()) {
+                forge::ForgeVec2 curScreen = forge::ForgeVec2(static_cast<float>(mainScrX), static_cast<float>(mainScrY)) + g_Context.GetInput().mousePos;
+                g_ViewportBackend.GetGlobalCursorPos(&curScreen);
+                const forge::ForgeVec2 grab(80.0f, 16.0f);
+                g_Coordinator.TearOffWindow(undockedTabName, curScreen - grab, forge::ForgeVec2(480.0f, 560.0f), true, grab);
+            }
         }
-        const bool cfgDetached = (detCfg.vpId != forge::FORGE_MAIN_VIEWPORT_ID);
-        const bool vpDetached  = (detVp.vpId  != forge::FORGE_MAIN_VIEWPORT_ID);
-        const bool showCfgWin = s_CfgOpen && !cfgDetached && (!sharedCenterDock || (s_SharedDockTab == 0));
-        const bool showVpWin  = s_VpOpen  && !vpDetached  && (!sharedCenterDock || (s_SharedDockTab == 1));
+        const char* sharedWins[4]{};
+        const size_t sharedWinCount = sharedCenterDock ? forge::GetDockNodeWindows(cfgNode, sharedWins, 4) : 0;
+        const std::string_view activeSharedName = (sharedCenterDock && sharedWinCount > 0)
+            ? std::string_view(sharedWins[std::clamp(s_SharedDockTab, 0, static_cast<int32_t>(sharedWinCount) - 1)])
+            : std::string_view{};
+        const bool showCfgWin = s_CfgOpen && !cfgDetached && (!sharedCenterDock || activeSharedName == kCfgTitle);
+        const bool showVpWin  = s_VpOpen  && !vpDetached  && (!sharedCenterDock || activeSharedName == kVpTitle);
 
         if (!cfgDetached && cfgNode != 0 && g_Context.GetInput().activeId != cfgId) {
             const forge::ForgeRect r = forge::GetDockNodeRect(cfgNode, &g_Context);
             if (r.w > 80.0f && r.h > 80.0f) {
+                const float clampedY = std::max(r.y, kTopBarH);
+                const float clampedH = std::max(100.0f, (r.y + r.h) - clampedY);
                 winX = r.x + 6.0f;
-                winY = r.y + 6.0f + tabBarOffset;
+                winY = clampedY + 6.0f + tabBarOffset;
                 winW = r.w - 12.0f;
-                winH = std::max(100.0f, r.h - 12.0f - tabBarOffset);
+                winH = std::max(100.0f, clampedH - 12.0f - tabBarOffset);
             }
         }
         if (!vpDetached && vpNode != 0 && g_Context.GetInput().activeId != vpId) {
             const forge::ForgeRect r = forge::GetDockNodeRect(vpNode, &g_Context);
             if (r.w > 80.0f && r.h > 80.0f) {
+                const float clampedY = std::max(r.y, kTopBarH);
+                const float clampedH = std::max(100.0f, (r.y + r.h) - clampedY);
                 vpX = r.x + 6.0f;
-                vpY = r.y + 6.0f + tabBarOffset;
+                vpY = clampedY + 6.0f + tabBarOffset;
                 vpW = r.w - 12.0f;
-                vpH = std::max(100.0f, r.h - 12.0f - tabBarOffset);
+                vpH = std::max(100.0f, clampedH - 12.0f - tabBarOffset);
             }
         }
 
-        // Shared body lambdas so main-window and torn-off OS viewports render identically.
-        auto renderCfgBody = [&](forge::ForgeContext& ctx, float x, float y, float w, float h) {
-            const float contentW = forge::GetContentWidth(&ctx);
+        // Shared body callbacks used by both the main window and detached viewports.
+        auto renderCfgBody = [&](forge::ForgeContext& ctx, float x, float y, float, float h) {
+            const forge::ForgeTheme& th = ctx.GetTheme();
+            const float invScale = (uiScale > 0.0f) ? (1.0f / uiScale) : 1.0f;
+            const float rawContentW = forge::GetContentWidth(&ctx);
+            const float contentW = rawContentW * invScale;
+            const uint32_t textPri = th.textPrimary.ToRGBA8();
+            const uint32_t textMut = th.textMuted.ToRGBA8();
+            const uint32_t cardBgTop = forge::ForgeColor(th.panelHeader.r, th.panelHeader.g, th.panelHeader.b, 0.50f).ToRGBA8();
+            const uint32_t cardBgBot = forge::ForgeColor(th.widgetBase.r, th.widgetBase.g, th.widgetBase.b, 0.35f).ToRGBA8();
+            const uint32_t cardBd = th.border.ToRGBA8();
+
             forge::TabBar("MainSettingsTabs", tabs, 4, &activeTab);
+            forge::PushScale(uiScale, &ctx);
 
             if (activeTab == 0) {
-                forge::Label("Live 3D Viewport Controls", 13.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
+                forge::Label("Live 3D Viewport Controls", 13.0f, th.textPrimary);
                 forge::TextInput("Profile Identity", profileName, sizeof(profileName), forge::ForgeDimension::Px(contentW));
 
                 forge::SliderFloat("Field of View (Zoom)", &fov, 60.0f, 120.0f, forge::ForgeDimension::Px(contentW));
                 forge::SliderFloat("Scene Ambient Light", &brightness, 0.5f, 2.0f, forge::ForgeDimension::Px(contentW));
                 forge::SliderFloat("3D Geometry Scale", &renderScale, 0.5f, 1.8f, forge::ForgeDimension::Px(contentW));
 
-                forge::Label("Transform & Shading", 13.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
+                forge::Label("Transform & Shading", 13.0f, th.textPrimary);
                 forge::DragFloat3("Object Position", objPos, 0.05f, -50.0f, 50.0f, "%.2f");
                 forge::RadioButton("Solid Shaded", &shadingMode, 0);
                 forge::RadioButton("Wireframe Overlay", &shadingMode, 1);
@@ -651,65 +844,63 @@ int main(int argc, char** argv) {
                     s_RequestScreenshot = true;
                 }
 
-                // Compact live stats strip anchored cleanly at bottom of left panel
+                // Bottom telemetry strip.
                 float cardY = y + h - 58.0f;
                 if (cardY > forge::GetLayoutCursor().y + 4.0f) {
                     const auto& st = g_Backend.GetBackendStats();
                     auto& dl = ctx.GetDrawList();
                     auto& font = ctx.GetFont();
                     float cardX = x + 16.0f;
-                    float cardW = contentW;
                     dl.AddRoundedRectWithBorderGradient(
-                        forge::ForgeVec2(cardX, cardY), forge::ForgeVec2(cardX + cardW, cardY + 44.0f), 8.0f,
-                        forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.045f).ToRGBA8(),
-                        forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.020f).ToRGBA8(),
-                        1.0f,
-                        forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.14f).ToRGBA8(),
-                        forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.05f).ToRGBA8());
+                        forge::ForgeVec2(cardX, cardY), forge::ForgeVec2(cardX + rawContentW, cardY + 44.0f), 8.0f,
+                        cardBgTop, cardBgBot, 1.0f, cardBd, cardBd);
                     char strip1[128], strip2[128];
                     snprintf(strip1, sizeof(strip1), "D-GUI:  %u Draw Call  |  0 Heap Allocs  |  32B Prim / Dirty Patch", st.drawCallCount);
                     snprintf(strip2, sizeof(strip2), "BACKENDS:  DX11  |  OpenGL 3.3  |  GLES 3.0  |  Vulkan  |  Metal");
-                    font.AppendTextToDrawList(&dl, strip1, forge::ForgeVec2(cardX + 12.0f, cardY + 8.0f), 11.2f, forge::ForgeColor(0.520f, 0.840f, 0.720f, 1.0f).ToRGBA8());
-                    font.AppendTextToDrawList(&dl, strip2, forge::ForgeVec2(cardX + 12.0f, cardY + 24.0f), 10.8f, forge::ForgeColor(0.580f, 0.627f, 0.702f, 1.0f).ToRGBA8());
+                    font.AppendTextToDrawList(&dl, strip1, forge::ForgeVec2(cardX + 12.0f, cardY + 8.0f), 11.2f, th.success.ToRGBA8());
+                    font.AppendTextToDrawList(&dl, strip2, forge::ForgeVec2(cardX + 12.0f, cardY + 24.0f), 10.8f, textMut);
                 }
             } else if (activeTab == 1) {
-                forge::Label("Reactive Audio Equalizer", 13.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
+                forge::Label("Reactive Audio Equalizer", 13.0f, th.textPrimary);
                 forge::Checkbox("Mute Equalizer Output", &muteAll);
                 forge::SliderFloat("Master Wave Amplitude", &masterVol, 0.0f, 1.0f, forge::ForgeDimension::Px(contentW));
 
-                forge::Label("Live Audio Buffer Output", 12.5f, forge::ForgeColor(0.78f, 0.82f, 0.88f, 1.0f));
+                forge::Label("Live Audio Buffer Output", 12.5f, th.textMuted);
                 float audioLoad = muteAll ? 0.0f : masterVol;
-                forge::ProgressBar(audioLoad, forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(14.0f), themeAccent);
+                forge::ForgeProgressBarStyle pbs = forge::ForgeProgressBarStyle::FromTheme(th);
+                pbs.fillColor = themeAccent;
+                pbs.textMode = forge::ForgeProgressTextMode::Overlay;
+                forge::ProgressBarStyled(audioLoad, forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(18.0f), pbs, &ctx);
 
                 if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     s_RequestScreenshot = true;
                 }
             } else if (activeTab == 2) {
-                forge::Label("Simulation Dynamics", 13.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
+                forge::Label("Simulation Dynamics", 13.0f, th.textPrimary);
                 forge::SliderFloat("Cube Rotation Speed", &rotSpeed, 0.0f, 5.0f, forge::ForgeDimension::Px(contentW));
                 forge::SliderFloat("Audio Wave Frequency", &waveFreq, 1.0f, 10.0f, forge::ForgeDimension::Px(contentW));
 
                 static int32_t targetFps = 60;
                 forge::InputInt("Target Frame Cap", &targetFps, 15, 60);
 
-                forge::Label("Backend Parity Matrix (Live Build)", 12.5f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
-                if (forge::BeginTable("BackendTable", 3, contentW)) {
-                    forge::TableSetupColumn("Backend", contentW * 0.36f);
-                    forge::TableSetupColumn("Shader", contentW * 0.34f);
-                    forge::TableSetupColumn("Parity", contentW * 0.30f);
+                forge::Label("Backend Parity Matrix (Live Build)", 12.5f, th.textPrimary);
+                if (forge::BeginTable("BackendTable", 3, rawContentW)) {
+                    forge::TableSetupColumn("Backend", rawContentW * 0.36f);
+                    forge::TableSetupColumn("Shader", rawContentW * 0.34f);
+                    forge::TableSetupColumn("Parity", rawContentW * 0.30f);
                     forge::TableHeadersRow();
                     forge::TableNextRow();
-                    if (forge::TableNextColumn()) forge::Label("DX11", 11.5f);
-                    if (forge::TableNextColumn()) forge::Label("HLSL 5.0", 11.5f);
-                    if (forge::TableNextColumn()) forge::Label("100% <=1", 11.5f, forge::ForgeColor(0.431f, 0.906f, 0.718f, 1.0f));
+                    if (forge::TableNextColumn()) forge::Label("DX11", 11.5f, th.textPrimary);
+                    if (forge::TableNextColumn()) forge::Label("HLSL 5.0", 11.5f, th.textMuted);
+                    if (forge::TableNextColumn()) forge::Label("100% <=1", 11.5f, th.success);
                     forge::TableNextRow();
-                    if (forge::TableNextColumn()) forge::Label("OpenGL 3.3", 11.5f);
-                    if (forge::TableNextColumn()) forge::Label("GLSL 330", 11.5f);
-                    if (forge::TableNextColumn()) forge::Label("Reference", 11.5f, forge::ForgeColor(0.431f, 0.906f, 0.718f, 1.0f));
+                    if (forge::TableNextColumn()) forge::Label("OpenGL 3.3", 11.5f, th.textPrimary);
+                    if (forge::TableNextColumn()) forge::Label("GLSL 330", 11.5f, th.textMuted);
+                    if (forge::TableNextColumn()) forge::Label("Reference", 11.5f, th.success);
                     forge::TableNextRow();
-                    if (forge::TableNextColumn()) forge::Label("GLES 3.0", 11.5f);
-                    if (forge::TableNextColumn()) forge::Label("GLSL 300es", 11.5f);
-                    if (forge::TableNextColumn()) forge::Label("99.93% exact", 11.5f, forge::ForgeColor(0.431f, 0.906f, 0.718f, 1.0f));
+                    if (forge::TableNextColumn()) forge::Label("GLES 3.0", 11.5f, th.textPrimary);
+                    if (forge::TableNextColumn()) forge::Label("GLSL 300es", 11.5f, th.textMuted);
+                    if (forge::TableNextColumn()) forge::Label("99.93% exact", 11.5f, th.success);
                     forge::EndTable();
                 }
 
@@ -722,8 +913,8 @@ int main(int argc, char** argv) {
                 if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
                     s_RequestScreenshot = true;
                 }
-            } else {
-                forge::Label("Graphics Quality Presets", 13.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
+            } else if (activeTab == 3) {
+                forge::Label("Graphics Quality Presets", 13.0f, th.textPrimary);
                 if (forge::Dropdown("Active Profile", &presetIndex, qualityPresets, 3, &presetDropdownOpen, forge::ForgeDimension::Px(contentW))) {
                     if (presetIndex == 0) {
                         fov = 75.0f; renderScale = 0.75f; brightness = 0.7f; rayTracing = false; wireframeMode = true;
@@ -745,54 +936,49 @@ int main(int argc, char** argv) {
                     rayTracing = true;
                     wireframeMode = false;
                     showTelemetry = true;
-                    themeAccent = forge::ForgeColor(0.369f, 0.416f, 0.824f, 1.0f);
+                    themeAccent = th.accent;
                 }
 
-                if (forge::Button("Capture Showcase Screenshot (F12)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(34.0f))) {
-                    s_RequestScreenshot = true;
-                }
-
-                // Interactive Splitter Preview (local visual rects only — never pollutes root DockSpace(1))
+                // Local splitter preview (isolated from root DockSpace 1).
                 static float s_DemoSplitRatio = 0.42f;
-                static int s_DockSlot = 0; // 0 = Floating, 1 = Left, 2 = Right, 3 = Center
+                static int s_DockSlot = 0;
 
-                forge::Label("Interactive Docking & Splitter Showcase", 13.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
-                forge::Label("Drag the center bar to resize, or press F5 to reset real window layout:", 11.2f, forge::ForgeColor(0.612f, 0.639f, 0.686f, 1.0f));
+                forge::Label("Interactive Docking & Splitter Preview", 13.0f, th.textPrimary);
+                forge::Label("Drag divider to resize, or press F5 to reset window layout:", 11.2f, th.textMuted);
 
                 const forge::ForgeVec2 dockOrigin = forge::GetLayoutCursor();
-                const float dockH = 128.0f;
-                const forge::ForgeRect dockBounds(dockOrigin.x, dockOrigin.y, contentW, dockH);
+                const float dockH = 112.0f;
+                const forge::ForgeRect dockBounds(dockOrigin.x, dockOrigin.y, rawContentW, dockH);
                 auto& dDl = ctx.GetDrawList();
                 auto& dFont = ctx.GetFont();
-                const forge::ForgeTheme& th = ctx.GetTheme();
 
                 dDl.AddRoundedRectWithBorder(dockBounds.Position(), dockBounds.Position() + dockBounds.Size(), 8.0f,
                                              forge::ForgeColor(th.background.r, th.background.g, th.background.b, 0.72f).ToRGBA8(),
-                                             1.0f, th.border.ToRGBA8());
+                                             1.0f, cardBd);
 
                 forge::Splitter("DemoDockSplit", dockBounds, &s_DemoSplitRatio, forge::ForgeSplitDir::Left, 0.2f, 0.8f, &ctx);
 
-                const float leftW = contentW * s_DemoSplitRatio - 6.0f;
-                const float rightX = dockOrigin.x + contentW * s_DemoSplitRatio + 6.0f;
-                const float rightW = contentW * (1.0f - s_DemoSplitRatio) - 6.0f;
+                const float leftW = rawContentW * s_DemoSplitRatio - 6.0f;
+                const float rightX = dockOrigin.x + rawContentW * s_DemoSplitRatio + 6.0f;
+                const float rightW = rawContentW * (1.0f - s_DemoSplitRatio) - 6.0f;
                 const forge::ForgeRect leftRect(dockOrigin.x + 4.0f, dockOrigin.y + 4.0f, std::max(24.0f, leftW - 2.0f), dockH - 8.0f);
                 const forge::ForgeRect rightRect(rightX, dockOrigin.y + 4.0f, std::max(24.0f, rightW - 4.0f), dockH - 8.0f);
 
                 const uint32_t leftBg = (s_DockSlot == 1 || s_DockSlot == 3)
                     ? forge::ForgeColor(th.accent.r, th.accent.g, th.accent.b, 0.22f).ToRGBA8()
-                    : forge::ForgeColor(th.panelHeader.r, th.panelHeader.g, th.panelHeader.b, 0.55f).ToRGBA8();
+                    : cardBgTop;
                 const uint32_t rightBg = (s_DockSlot == 2 || s_DockSlot == 3)
                     ? forge::ForgeColor(th.accent.r, th.accent.g, th.accent.b, 0.22f).ToRGBA8()
-                    : forge::ForgeColor(th.panelHeader.r, th.panelHeader.g, th.panelHeader.b, 0.55f).ToRGBA8();
+                    : cardBgTop;
 
-                dDl.AddRoundedRectWithBorder(leftRect.Position(), leftRect.Position() + leftRect.Size(), 6.0f, leftBg, 1.0f, th.border.ToRGBA8());
-                dDl.AddRoundedRectWithBorder(rightRect.Position(), rightRect.Position() + rightRect.Size(), 6.0f, rightBg, 1.0f, th.border.ToRGBA8());
+                dDl.AddRoundedRectWithBorder(leftRect.Position(), leftRect.Position() + leftRect.Size(), 6.0f, leftBg, 1.0f, cardBd);
+                dDl.AddRoundedRectWithBorder(rightRect.Position(), rightRect.Position() + rightRect.Size(), 6.0f, rightBg, 1.0f, cardBd);
 
                 char leftLbl[48], rightLbl[48];
                 snprintf(leftLbl, sizeof(leftLbl), "Left  %.0f%%", s_DemoSplitRatio * 100.0f);
                 snprintf(rightLbl, sizeof(rightLbl), "Right  %.0f%%", (1.0f - s_DemoSplitRatio) * 100.0f);
-                dFont.AppendTextToDrawList(&dDl, leftLbl, forge::ForgeVec2(leftRect.x + 10.0f, leftRect.y + 10.0f), 11.5f, th.textPrimary.ToRGBA8());
-                dFont.AppendTextToDrawList(&dDl, rightLbl, forge::ForgeVec2(rightRect.x + 10.0f, rightRect.y + 10.0f), 11.5f, th.textPrimary.ToRGBA8());
+                dFont.AppendTextToDrawList(&dDl, leftLbl, forge::ForgeVec2(leftRect.x + 10.0f, leftRect.y + 10.0f), 11.5f, textPri);
+                dFont.AppendTextToDrawList(&dDl, rightLbl, forge::ForgeVec2(rightRect.x + 10.0f, rightRect.y + 10.0f), 11.5f, textPri);
 
                 const char* dockStatus = (s_DockSlot == 1) ? "Docked: Left"
                                        : (s_DockSlot == 2) ? "Docked: Right"
@@ -801,42 +987,47 @@ int main(int argc, char** argv) {
                 const forge::ForgeVec2 badgeTarget = (s_DockSlot == 2)
                     ? forge::ForgeVec2(rightRect.x + 10.0f, rightRect.y + 34.0f)
                     : forge::ForgeVec2(leftRect.x + 10.0f, leftRect.y + 34.0f);
-                dFont.AppendTextToDrawList(&dDl, dockStatus, badgeTarget, 11.0f,
-                                           forge::ForgeColor(0.520f, 0.840f, 0.720f, 1.0f).ToRGBA8());
+                dFont.AppendTextToDrawList(&dDl, dockStatus, badgeTarget, 11.0f, th.success.ToRGBA8());
 
                 forge::SetLayoutCursor(forge::ForgeVec2(dockOrigin.x, dockOrigin.y + dockH + 10.0f));
 
                 const float btnGap = 6.0f;
-                const float btnW = (contentW - btnGap * 3.0f) * 0.25f;
+                const float btnW = (contentW - (btnGap * 3.0f) * invScale) * 0.25f;
                 forge::BeginRow(30.0f, btnGap, forge::ForgeAlignment::Center);
-                if (forge::Button("Dock Left", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) {
-                    s_DockSlot = 1;
-                }
-                if (forge::Button("Dock Right", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) {
-                    s_DockSlot = 2;
-                }
-                if (forge::Button("Center", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) {
-                    s_DockSlot = 3;
-                }
-                if (forge::Button("Undock", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) {
-                    s_DockSlot = 0;
-                }
+                if (forge::Button("Dock Left", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) s_DockSlot = 1;
+                if (forge::Button("Dock Right", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) s_DockSlot = 2;
+                if (forge::Button("Center", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) s_DockSlot = 3;
+                if (forge::Button("Undock", forge::ForgeDimension::Px(btnW), forge::ForgeDimension::Px(28.0f))) s_DockSlot = 0;
                 forge::EndRow();
 
-                if (forge::Button("Save / Reset Layout (.ini)", forge::ForgeDimension::Px(contentW), forge::ForgeDimension::Px(28.0f))) {
+                const float halfW = (contentW - btnGap * invScale) * 0.5f;
+                forge::BeginRow(30.0f, btnGap, forge::ForgeAlignment::Center);
+                if (forge::Button("Save Layout (.ini)", forge::ForgeDimension::Px(halfW), forge::ForgeDimension::Px(28.0f))) {
                     forge::RegisterWindowRect("EngineCfg", forge::ForgeRect(winX, winY, winW, winH), &ctx);
                     forge::RegisterWindowRect("ViewportWin", forge::ForgeRect(vpX, vpY, vpW, vpH), &ctx);
-                    forge::SaveIniSettingsToDisk("forgeui_layout.ini", &ctx);
+                    g_Coordinator.SaveIniToDisk("forgeui_layout.ini");
                 }
+                if (forge::Button("Load Layout (.ini)", forge::ForgeDimension::Px(halfW), forge::ForgeDimension::Px(28.0f))) {
+                    g_Coordinator.LoadIniFromDisk("forgeui_layout.ini");
+                }
+                forge::EndRow();
             }
+
+            forge::PopScale(&ctx);
         };
 
         auto renderVpBody = [&](forge::ForgeContext& ctx, float x, float y, float w, float h, int curFbW, int curFbH, float curDpi) {
-            forge::Label("Real-Time Reactive Simulation Canvas", 13.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f));
+            const forge::ForgeTheme& th = ctx.GetTheme();
+            const uint32_t textPri = th.textPrimary.ToRGBA8();
+            const uint32_t textMut = th.textMuted.ToRGBA8();
+            const uint32_t cardBg = forge::ForgeColor(th.panelHeader.r, th.panelHeader.g, th.panelHeader.b, 0.50f).ToRGBA8();
+            const uint32_t cardBgBot = forge::ForgeColor(th.widgetBase.r, th.widgetBase.g, th.widgetBase.b, 0.30f).ToRGBA8();
+            const uint32_t cardBd = th.border.ToRGBA8();
+            forge::Label("Real-Time Reactive Simulation Canvas", 13.0f, th.textPrimary);
 
             auto& drawList = ctx.GetDrawList();
             float canvasX = x + 16.0f;
-            float canvasY = y + 80.0f;
+            float canvasY = forge::GetLayoutCursor().y + 4.0f;
             float canvasW = w - 32.0f;
             float canvasH = 192.0f;
 
@@ -847,7 +1038,7 @@ int main(int argc, char** argv) {
                 forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.16f).ToRGBA8(),
                 forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.06f).ToRGBA8());
 
-            // Clip grid, crosshair, and rotating quad inside the canvas bounds
+            // Clip geometry to canvas bounds.
             drawList.PushClipRect(forge::ForgeVec4(canvasX + 1.0f, canvasY + 1.0f, canvasX + canvasW - 1.0f, canvasY + canvasH - 1.0f));
 
             uint32_t gridCol = forge::ForgeColor(1.0f, 0.96f, 0.90f, 0.042f).ToRGBA8();
@@ -866,7 +1057,7 @@ int main(int argc, char** argv) {
             drawList.AddRect(forge::ForgeVec2(centerX, centerY - 12.0f), forge::ForgeVec2(centerX + 1.0f, centerY + 12.0f), crosshairCol);
 
             float fovScale = (fov / 90.0f) * renderScale;
-            float rot = simTime * rotSpeed;
+            float rot = static_cast<float>(simTime) * rotSpeed;
             float cosR = std::cos(rot);
             float sinR = std::sin(rot);
 
@@ -897,7 +1088,7 @@ int main(int argc, char** argv) {
 
             drawList.PopClipRect();
 
-            // Subtle viewport corner HUD pills
+            // Corner status badges.
             {
                 auto& hudFont = ctx.GetFont();
                 const uint32_t pillBg = forge::ForgeColor(0.08f, 0.07f, 0.065f, 0.78f).ToRGBA8();
@@ -923,15 +1114,15 @@ int main(int argc, char** argv) {
                 snprintf(buf4, sizeof(buf4), "Specular: %s   |   Shading: %s   |   Speed: %.2fx", rayTracing ? "ON" : "OFF", wireframeMode ? "WIREFRAME" : "SOLID", rotSpeed);
 
                 auto& font = ctx.GetFont();
-                font.AppendTextToDrawList(&drawList, buf1, forge::ForgeVec2(canvasX, telY), 12.2f, forge::ForgeColor(0.520f, 0.840f, 0.720f, 1.0f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, buf2, forge::ForgeVec2(canvasX, telY + 18.0f), 12.2f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, buf3, forge::ForgeVec2(canvasX, telY + 36.0f), 12.2f, forge::ForgeColor(0.780f, 0.815f, 0.875f, 1.0f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, buf4, forge::ForgeVec2(canvasX, telY + 54.0f), 12.2f, forge::ForgeColor(0.580f, 0.627f, 0.702f, 1.0f).ToRGBA8());
+                font.AppendTextToDrawList(&drawList, buf1, forge::ForgeVec2(canvasX, telY), 12.2f, th.success.ToRGBA8());
+                font.AppendTextToDrawList(&drawList, buf2, forge::ForgeVec2(canvasX, telY + 18.0f), 12.2f, textPri);
+                font.AppendTextToDrawList(&drawList, buf3, forge::ForgeVec2(canvasX, telY + 36.0f), 12.2f, textPri);
+                font.AppendTextToDrawList(&drawList, buf4, forge::ForgeVec2(canvasX, telY + 54.0f), 12.2f, textMut);
             }
 
             float eqY = telY + (showTelemetry ? 80.0f : 14.0f);
             auto& font = ctx.GetFont();
-            font.AppendTextToDrawList(&drawList, "Reactive Audio Frequency Equalizer (18 Bands)", forge::ForgeVec2(canvasX, eqY), 12.2f, forge::ForgeColor(0.89f, 0.87f, 0.84f, 1.0f).ToRGBA8());
+            font.AppendTextToDrawList(&drawList, "Reactive Audio Frequency Equalizer (18 Bands)", forge::ForgeVec2(canvasX, eqY), 12.2f, textPri);
 
             const int numBands = 18;
             float bandW = (canvasW - (numBands - 1) * 5.0f) / numBands;
@@ -939,28 +1130,28 @@ int main(int argc, char** argv) {
             float eqBarsY = eqY + 22.0f;
             float maxBarH = 54.0f;
 
-            uint32_t slotBg = forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.045f).ToRGBA8();
+            uint32_t slotBg = th.widgetBase.ToRGBA8();
 
             for (int b = 0; b < numBands; ++b) {
-                float freqAmp = std::abs(std::sin(simTime * waveFreq + b * 0.45f)) * 0.7f + std::abs(std::cos(simTime * 2.0f + b * 0.28f)) * 0.3f;
+                const float stF = static_cast<float>(simTime);
+                float freqAmp = std::abs(std::sin(stF * waveFreq + b * 0.45f)) * 0.7f + std::abs(std::cos(stF * 2.0f + b * 0.28f)) * 0.3f;
                 float bandH = std::max(6.0f, freqAmp * maxBarH * effVol);
                 float bx = canvasX + b * (bandW + 5.0f);
                 float by = eqBarsY + (maxBarH - bandH);
 
                 drawList.AddRoundedRect(forge::ForgeVec2(bx, eqBarsY), forge::ForgeVec2(bx + bandW, eqBarsY + maxBarH), 4.0f, slotBg);
 
-                // Frosted silver-white VU-meter gradient on pitch-black slate.
                 float t = static_cast<float>(b) / static_cast<float>(numBands - 1);
-                float rTop = 0.62f + t * 0.36f;
-                float gTop = 0.66f + t * 0.33f;
-                float bTop = 0.72f + t * 0.28f;
-                forge::ForgeColor barTop(rTop, gTop, bTop, 0.92f);
-                forge::ForgeColor barBot(rTop * 0.55f, gTop * 0.58f, bTop * 0.62f, 0.28f);
+                forge::ForgeColor barTop(
+                    std::clamp(th.accent.r + (th.accentHover.r - th.accent.r) * t, 0.0f, 1.0f),
+                    std::clamp(th.accent.g + (th.accentHover.g - th.accent.g) * t, 0.0f, 1.0f),
+                    std::clamp(th.accent.b + (th.accentHover.b - th.accent.b) * t, 0.0f, 1.0f), 0.94f);
+                forge::ForgeColor barBot(barTop.r * 0.6f, barTop.g * 0.6f, barTop.b * 0.6f, 0.30f);
 
                 drawList.AddRoundedRectGradient(forge::ForgeVec2(bx, by), forge::ForgeVec2(bx + bandW, eqBarsY + maxBarH), 4.0f, barTop.ToRGBA8(), barBot.ToRGBA8());
             }
 
-            // Lower right split: Scene Hierarchy (left) + Analytical RadialMask HUD Gauges (right)
+            // Lower cards: scene hierarchy and radial SDF gauges.
             float treeY = eqBarsY + maxBarH + 18.0f;
             float treeCardH = (y + h - 16.0f) - treeY;
             if (treeCardH > 64.0f) {
@@ -969,15 +1160,11 @@ int main(int argc, char** argv) {
                 float rightCardX = canvasX + leftCardW + splitGap;
                 float rightCardW = canvasW - leftCardW - splitGap;
 
-                // Left Card: Scene Hierarchy
+                // Scene hierarchy card.
                 drawList.AddRoundedRectWithBorderGradient(
                     forge::ForgeVec2(canvasX, treeY), forge::ForgeVec2(canvasX + leftCardW, treeY + treeCardH), 8.0f,
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.035f).ToRGBA8(),
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.015f).ToRGBA8(),
-                    1.0f,
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.12f).ToRGBA8(),
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.05f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, "Scene Hierarchy", forge::ForgeVec2(canvasX + 12.0f, treeY + 10.0f), 12.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f).ToRGBA8());
+                    cardBg, cardBgBot, 1.0f, cardBd, cardBd);
+                font.AppendTextToDrawList(&drawList, "Scene Hierarchy", forge::ForgeVec2(canvasX + 12.0f, treeY + 10.0f), 12.0f, textPri);
                 forge::PushContainerLayout(canvasX + 12.0f, treeY + 32.0f, leftCardW - 24.0f, 3.0f, false);
                 forge::SetNextItemOpen(true);
                 if (forge::TreeNodeEx("World Root (Active)", true, false)) {
@@ -988,105 +1175,653 @@ int main(int argc, char** argv) {
                 }
                 forge::PopContainerLayout();
 
-                // Right Card: Hybrid HUD Analytical RadialMask Gauges (1 DC)
+                // Radial SDF gauge card.
                 drawList.AddRoundedRectWithBorderGradient(
                     forge::ForgeVec2(rightCardX, treeY), forge::ForgeVec2(rightCardX + rightCardW, treeY + treeCardH), 8.0f,
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.035f).ToRGBA8(),
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.015f).ToRGBA8(),
-                    1.0f,
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.12f).ToRGBA8(),
-                    forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.05f).ToRGBA8());
-                font.AppendTextToDrawList(&drawList, "HUD Radial Gauges (SDF)", forge::ForgeVec2(rightCardX + 12.0f, treeY + 10.0f), 12.0f, forge::ForgeColor(0.863f, 0.890f, 0.941f, 1.0f).ToRGBA8());
+                    cardBg, cardBgBot, 1.0f, cardBd, cardBd);
+                font.AppendTextToDrawList(&drawList, "HUD Radial Gauges (SDF)", forge::ForgeVec2(rightCardX + 12.0f, treeY + 10.0f), 12.0f, textPri);
 
                 const float gaugeR = 23.0f;
                 const float gaugeInner = 16.0f;
                 const float gaugeY = treeY + 58.0f;
                 const float colStep = rightCardW / 3.0f;
-                const uint32_t trackCol = forge::ForgeColor(1.0f, 0.97f, 0.93f, 0.09f).ToRGBA8();
+                const uint32_t trackCol = th.widgetBase.ToRGBA8();
                 struct GaugeSpec { const char* label; const char* pct; float val; uint32_t col; };
                 const GaugeSpec gauges[3] = {
-                    { "HP",  "84%", 0.84f, forge::ForgeColor(0.940f, 0.960f, 1.000f, 1.0f).ToRGBA8() },
-                    { "GPU", "68%", 0.68f, forge::ForgeColor(0.720f, 0.770f, 0.850f, 1.0f).ToRGBA8() },
-                    { "CD",  "52%", 0.52f, forge::ForgeColor(0.480f, 0.540f, 0.640f, 1.0f).ToRGBA8() }
+                    { "HP",  "84%", 0.84f, th.accentHover.ToRGBA8() },
+                    { "GPU", "68%", 0.68f, th.accent.ToRGBA8() },
+                    { "CD",  "52%", 0.52f, th.success.ToRGBA8() }
                 };
                 for (int gi = 0; gi < 3; ++gi) {
                     float gx = rightCardX + colStep * (static_cast<float>(gi) + 0.5f);
                     drawList.AddRadialGauge(forge::ForgeVec2(gx, gaugeY), gaugeR, gaugeInner, 1.0f, trackCol);
                     drawList.AddRadialGauge(forge::ForgeVec2(gx, gaugeY), gaugeR, gaugeInner, gauges[gi].val, gauges[gi].col);
                     forge::ForgeVec2 pSz = font.MeasureText(gauges[gi].pct, 10.5f);
-                    font.AppendTextToDrawList(&drawList, gauges[gi].pct, forge::ForgeVec2(gx - pSz.x * 0.5f, gaugeY - 6.0f), 10.5f, forge::ForgeColor(0.94f, 0.92f, 0.89f, 1.0f).ToRGBA8());
+                    font.AppendTextToDrawList(&drawList, gauges[gi].pct, forge::ForgeVec2(gx - pSz.x * 0.5f, gaugeY - 6.0f), 10.5f, textPri);
                     forge::ForgeVec2 lSz = font.MeasureText(gauges[gi].label, 10.5f);
-                    font.AppendTextToDrawList(&drawList, gauges[gi].label, forge::ForgeVec2(gx - lSz.x * 0.5f, gaugeY + gaugeR + 6.0f), 10.5f, forge::ForgeColor(0.75f, 0.72f, 0.68f, 1.0f).ToRGBA8());
+                    font.AppendTextToDrawList(&drawList, gauges[gi].label, forge::ForgeVec2(gx - lSz.x * 0.5f, gaugeY + gaugeR + 6.0f), 10.5f, textMut);
                 }
             }
         };
+
+        struct DemoHostState {
+            decltype(renderCfgBody)* cfgFn;
+            decltype(renderVpBody)* vpFn;
+            decltype(attachSecondaryCallbacks)* attachFn;
+            uint64_t fontAtlas;
+            const char* kCfgTitle;
+            const char* kVpTitle;
+            bool* sCfgOpen;
+            bool* sVpOpen;
+        };
+        DemoHostState hostState{ &renderCfgBody, &renderVpBody, &attachSecondaryCallbacks, fontAtlas, kCfgTitle, kVpTitle, &s_CfgOpen, &s_VpOpen };
+        forge::ForgeViewportHostCallbacks vpCallbacks{};
+        vpCallbacks.userData = &hostState;
+        vpCallbacks.onCreateContext = [](void* ud, forge::ForgeViewportID vpId, const forge::ForgeViewportDesc&) -> forge::ForgeContext* {
+            auto* st = static_cast<DemoHostState*>(ud);
+            auto* secCtx = new forge::ForgeContext();
+            secCtx->GetFont().SetAtlasTextureHandle(st->fontAtlas);
+            if (GLFWwindow* secWin = g_ViewportBackend.GetGLFWWindow(vpId)) {
+                (*st->attachFn)(secWin, secCtx);
+            }
+            return secCtx;
+        };
+        vpCallbacks.onDestroyContext = [](void*, forge::ForgeViewportID, forge::ForgeContext* ctx) {
+            delete ctx;
+        };
+        vpCallbacks.onWindowClosed = [](void* ud, std::string_view title) {
+            auto* st = static_cast<DemoHostState*>(ud);
+            if (title == st->kCfgTitle) *st->sCfgOpen = false;
+            if (title == st->kVpTitle) *st->sVpOpen = false;
+        };
+        vpCallbacks.onRenderWindowBody = [](void* ud, forge::ForgeContext& ctx, std::string_view title,
+                                            const forge::ForgeRect& bodyRect, forge::ForgeViewportID vpId,
+                                            const forge::ForgeVec2& dpi) {
+            auto* st = static_cast<DemoHostState*>(ud);
+            if (title == st->kCfgTitle) {
+                (*st->cfgFn)(ctx, bodyRect.x, bodyRect.y, bodyRect.w, bodyRect.h);
+            } else if (title == st->kVpTitle) {
+                GLFWwindow* secWin = g_ViewportBackend.GetGLFWWindow(vpId);
+                int sFbW = static_cast<int>(bodyRect.w), sFbH = static_cast<int>(bodyRect.h);
+                if (secWin) glfwGetFramebufferSize(secWin, &sFbW, &sFbH);
+                (*st->vpFn)(ctx, bodyRect.x, bodyRect.y, bodyRect.w, bodyRect.h, sFbW, sFbH, dpi.x);
+            }
+        };
+        static bool s_CoordInit = false;
+        if (!s_CoordInit) {
+            g_Coordinator.Initialize(&g_ViewportMgr, &g_Context, 1u, vpCallbacks);
+            s_CoordInit = true;
+        } else {
+            g_Coordinator.SetCallbacks(vpCallbacks);
+        }
 
         forge::SetCurrentContext(&g_Context);
-        if (showCfgWin && forge::BeginWindow(kCfgTitle, &winX, &winY, &winW, &winH, &s_CfgOpen)) {
-            renderCfgBody(g_Context, winX, winY, winW, winH);
-            forge::EndWindow(&g_Context);
-        }
-        if (showVpWin && forge::BeginWindow(kVpTitle, &vpX, &vpY, &vpW, &vpH, &s_VpOpen)) {
-            renderVpBody(g_Context, vpX, vpY, vpW, vpH, fbW, fbH, dpiScaleX);
-            forge::EndWindow(&g_Context);
-        }
+        if (s_ActiveView == DemoView::Studio) {
+            if (showCfgWin && forge::BeginWindow(kCfgTitle, &winX, &winY, &winW, &winH, &s_CfgOpen)) {
+                renderCfgBody(g_Context, winX, winY, winW, winH);
+                forge::EndWindow(&g_Context);
+            }
+            g_Coordinator.TrackMainWindowTearOff(kCfgTitle, cfgId, &winX, &winY, &winW, &winH, 16.0f);
 
-        // Automatic tear-off when a floating window is dragged past the main OS window border and released.
-        auto checkTearOff = [&](DetachedPanel& det, const char* title, forge::ForgeID id, float x, float y, float w, float h) {
-            if (det.vpId != forge::FORGE_MAIN_VIEWPORT_ID) return;
-            const bool dragging = (g_Context.GetInput().activeId == id);
-            if (dragging) {
-                det.wasDragging = true;
-            } else if (det.wasDragging) {
-                det.wasDragging = false;
-                if (forge::GetWindowDockNode(title, &g_Context) == 0) {
-                    const forge::ForgeVec2 mp = g_Context.GetInput().mousePos;
-                    const float margin = 16.0f;
-                    const bool outside = (mp.x < -margin || mp.y < -margin ||
-                                          mp.x > static_cast<float>(windowW) + margin ||
-                                          mp.y > static_cast<float>(windowH) + margin);
-                    if (outside) {
-                        detachPanel(det, title, x, y, w, h);
+            if (showVpWin && forge::BeginWindow(kVpTitle, &vpX, &vpY, &vpW, &vpH, &s_VpOpen)) {
+                renderVpBody(g_Context, vpX, vpY, vpW, vpH, fbW, fbH, dpiScaleX);
+                forge::EndWindow(&g_Context);
+            }
+            g_Coordinator.TrackMainWindowTearOff(kVpTitle, vpId, &vpX, &vpY, &vpW, &vpH, 16.0f);
+
+            if (showDockCompassPreview) {
+                forge::QueueDockCompassOverlayForRect(1u, forge::ForgeRect(vpX, vpY, vpW, vpH),
+                                                      forge::ForgeDockDropZone::Center, true);
+            }
+            forge::FlushDockCompassOverlay(&g_Context);
+        } else if (s_ActiveView == DemoView::Widgets) {
+            static char s_HintBuf[64] = "";
+            static char s_NotesBuf[256] = "Multiline text input.\nClick to place caret or use arrow keys.";
+            static float s_DragVal = 1.5f;
+            static float s_Drag2[2] = { 0.4f, 0.8f };
+            static int32_t s_DragInt = 42;
+            static int32_t s_ComboIdx = 1;
+            static const char* kComboItems[3] = { "Perspective", "Orthographic", "Isometric" };
+            static bool s_SelItems[3] = { true, false, false };
+            static float s_BareVal = 0.62f;
+            static float s_LeftVal = 0.78f;
+            static float s_AboveVal = 0.45f;
+            static float s_RightVal = 0.35f;
+            static float s_InnerScroll = 0.0f;
+            static bool s_ShowModal = false;
+            static char s_DroppedAsset[48] = "Drop item here";
+            static char s_LastPopupAction[48] = "None";
+
+            auto& dl = g_Context.GetDrawList();
+            auto& font = g_Context.GetFont();
+            const float pad = 16.0f;
+            const float gap = 16.0f;
+            const float fW = static_cast<float>(windowW);
+            const float fH = static_cast<float>(windowH);
+            const float cardW = (fW - pad * 2.0f - gap) * 0.5f;
+            const float cardH = std::max(240.0f, fH - kTopBarH - pad * 2.0f);
+            const float leftX = pad;
+            const float rightX = pad + cardW + gap;
+            const float cardY = kTopBarH + pad;
+            const float innerW = cardW - 36.0f;
+            const float safeScale = std::max(uiScale, 0.25f);
+            const float scaledW = innerW / safeScale;
+
+            dl.AddRoundedRectWithBorder(forge::ForgeVec2(leftX, cardY), forge::ForgeVec2(leftX + cardW, cardY + cardH),
+                                        10.0f, activeTheme.panelBg.ToRGBA8(), 1.0f, activeTheme.border.ToRGBA8());
+            dl.AddRoundedRectEx(forge::ForgeVec2(leftX + 1.0f, cardY + 1.0f), forge::ForgeVec2(leftX + cardW - 1.0f, cardY + 34.0f),
+                                9.0f, forge::FORGE_CORNER_TOP, activeTheme.panelHeader.ToRGBA8());
+            font.AppendTextToDrawList(&dl, "Text, Scrubbers, Combo & Slider Layouts",
+                                      forge::ForgeVec2(leftX + 18.0f, cardY + 10.0f), 13.0f, activeTheme.textPrimary.ToRGBA8());
+
+            dl.AddRoundedRectWithBorder(forge::ForgeVec2(rightX, cardY), forge::ForgeVec2(rightX + cardW, cardY + cardH),
+                                        10.0f, activeTheme.panelBg.ToRGBA8(), 1.0f, activeTheme.border.ToRGBA8());
+            dl.AddRoundedRectEx(forge::ForgeVec2(rightX + 1.0f, cardY + 1.0f), forge::ForgeVec2(rightX + cardW - 1.0f, cardY + 34.0f),
+                                9.0f, forge::FORGE_CORNER_TOP, activeTheme.panelHeader.ToRGBA8());
+            font.AppendTextToDrawList(&dl, "Popups, Modal, Cross-Theme, Drag-Drop & Scroll",
+                                      forge::ForgeVec2(rightX + 18.0f, cardY + 10.0f), 13.0f, activeTheme.textPrimary.ToRGBA8());
+
+            // Left column.
+            forge::PushContainerLayout(leftX + 18.0f, cardY + 48.0f, innerW, 10.0f, false);
+            forge::PushScale(uiScale, &g_Context);
+            forge::InputTextWithHint("Search", "Filter assets...", s_HintBuf, sizeof(s_HintBuf), forge::ForgeDimension::Px(scaledW), &g_Context);
+            forge::InputTextMultiline("Notes", s_NotesBuf, sizeof(s_NotesBuf), forge::ForgeVec2(innerW, 74.0f), &g_Context);
+            forge::DragFloat("Drag Float", &s_DragVal, 0.05f, -10.0f, 10.0f, "%.2f", &g_Context);
+            forge::DragFloat2("UV Offset", s_Drag2, 0.01f, 0.0f, 1.0f, "%.2f", &g_Context);
+            forge::DragInt("Iterations", &s_DragInt, 1.0f, 1, 256, &g_Context);
+            if (forge::BeginCombo("Projection", kComboItems[s_ComboIdx], forge::ForgeDimension::Px(scaledW), &g_Context)) {
+                for (int ci = 0; ci < 3; ++ci) {
+                    if (forge::Selectable(kComboItems[ci], s_ComboIdx == ci, forge::ForgeVec2(0.0f, 0.0f), &g_Context)) {
+                        s_ComboIdx = ci;
                     }
                 }
+                forge::EndCombo(&g_Context);
             }
-        };
-        checkTearOff(detCfg, kCfgTitle, cfgId, winX, winY, winW, winH);
-        checkTearOff(detVp,  kVpTitle,  vpId,  vpX,  vpY,  vpW,  vpH);
 
-        forge::FlushDockCompassOverlay(&g_Context);
-        forge::DrawLayoutDebugOverlay(s_ShowLayoutDebug, &g_Context);
+            forge::Label("Slider Layouts (Bare, Left, Above, Right)", 12.5f, activeTheme.textPrimary);
+            forge::ForgeSliderStyle bareSt = forge::ForgeSliderStyle::FromTheme(activeTheme);
+            bareSt.layout = forge::ForgeSliderLayout::Bare;
+            bareSt.thumbShape = forge::ForgeSliderThumbShape::Circle;
+            bareSt.trackHeight = 5.0f;
+            bareSt.thumbWidth = 12.0f;
+            bareSt.thumbHeight = 12.0f;
+            forge::SliderFloat("BareSlider", &s_BareVal, 0.0f, 1.0f, forge::ForgeDimension::Px(scaledW), bareSt, &g_Context);
 
-        // Sync ForgeUI requested cursor to native OS GLFW cursor (resize arrows, I-beam, hand).
-        {
-            static GLFWcursor* s_Cursors[9] = {};
-            static bool s_CursorsInit = false;
-            static forge::ForgeMouseCursor s_LastCursor = forge::ForgeMouseCursor::Arrow;
-            if (!s_CursorsInit) {
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::Arrow)]      = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::IBeam)]      = glfwCreateStandardCursor(GLFW_IBEAM_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeNS)]   = glfwCreateStandardCursor(GLFW_VRESIZE_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeEW)]   = glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
-#ifdef GLFW_RESIZE_NWSE_CURSOR
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeNWSE)] = glfwCreateStandardCursor(GLFW_RESIZE_NWSE_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeNESW)] = glfwCreateStandardCursor(GLFW_RESIZE_NESW_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeAll)]  = glfwCreateStandardCursor(GLFW_RESIZE_ALL_CURSOR);
-#else
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeNWSE)] = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeNESW)] = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::ResizeAll)]  = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR);
-#endif
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::Hand)]       = glfwCreateStandardCursor(GLFW_HAND_CURSOR);
-                s_Cursors[static_cast<size_t>(forge::ForgeMouseCursor::NotAllowed)] = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
-                s_CursorsInit = true;
+            forge::ForgeSliderStyle leftSt = forge::ForgeSliderStyle::FromTheme(activeTheme);
+            leftSt.layout = forge::ForgeSliderLayout::LabelLeft;
+            leftSt.thumbShape = forge::ForgeSliderThumbShape::Circle;
+            leftSt.trackHeight = 5.0f;
+            leftSt.thumbWidth = 12.0f;
+            leftSt.thumbHeight = 12.0f;
+            forge::SliderFloat("Bloom", &s_LeftVal, 0.0f, 1.0f, forge::ForgeDimension::Px(scaledW), leftSt, &g_Context);
+
+            forge::ForgeSliderStyle aboveSt = forge::ForgeSliderStyle::FromTheme(activeTheme);
+            aboveSt.layout = forge::ForgeSliderLayout::LabelAbove;
+            aboveSt.trackHeight = 8.0f;
+            aboveSt.height = 30.0f;
+            forge::SliderFloat("Sharpness", &s_AboveVal, 0.0f, 1.0f, forge::ForgeDimension::Px(scaledW), aboveSt, &g_Context);
+
+            forge::ForgeSliderStyle rightSt = forge::ForgeSliderStyle::FromTheme(activeTheme);
+            rightSt.layout = forge::ForgeSliderLayout::LabelRight;
+            rightSt.thumbShape = forge::ForgeSliderThumbShape::Rect;
+            rightSt.trackHeight = 10.0f;
+            forge::SliderFloat("Bias", &s_RightVal, 0.0f, 1.0f, forge::ForgeDimension::Px(scaledW), rightSt, &g_Context);
+            forge::PopScale(&g_Context);
+            forge::PopContainerLayout();
+
+            // Right column.
+            forge::PushContainerLayout(rightX + 18.0f, cardY + 48.0f, innerW, 12.0f, false);
+            forge::Label("Overlays & Cross-Theme Override", 12.5f, activeTheme.textPrimary);
+            bool popupHovered = false;
+            forge::BeginRow(32.0f, 8.0f, forge::ForgeAlignment::Center, &g_Context);
+            if (forge::Button("Popup", forge::ForgeDimension::Px(84.0f), forge::ForgeDimension::Px(28.0f), {}, &g_Context)) {
+                forge::OpenPopup("DemoActionsPopup", &g_Context);
             }
-            const forge::ForgeMouseCursor want = g_Context.GetMouseCursor();
-            if (want != s_LastCursor) {
-                const size_t idx = static_cast<size_t>(want);
-                glfwSetCursor(window, (idx < 9 && s_Cursors[idx]) ? s_Cursors[idx] : s_Cursors[0]);
-                s_LastCursor = want;
+            popupHovered = forge::IsItemHovered(&g_Context);
+            if (forge::Button("Modal", forge::ForgeDimension::Px(84.0f), forge::ForgeDimension::Px(28.0f), {}, &g_Context)) {
+                s_ShowModal = true;
             }
+            const forge::ForgeTheme coral = forge::ForgeTheme::CarbonCoral();
+            forge::PushTheme(coral, &g_Context);
+            forge::ForgeButtonStyle coralBs = forge::ForgeButtonStyle::FromTheme(coral);
+            coralBs.normalBg = coral.accent;
+            coralBs.hoveredBg = coral.accentHover;
+            coralBs.borderColor = coral.accentHover;
+            coralBs.textColor = forge::ForgeColor(0.06f, 0.06f, 0.08f, 1.0f);
+            forge::Button("Coral Override", forge::ForgeDimension::Px(124.0f), forge::ForgeDimension::Px(28.0f), coralBs, &g_Context);
+            forge::PopTheme(&g_Context);
+            forge::ColorButton("AccentSwatch", themeAccent, forge::ForgeVec2(28.0f, 28.0f), &g_Context);
+            forge::EndRow(&g_Context);
+
+            char actionStatus[96];
+            snprintf(actionStatus, sizeof(actionStatus), "Last popup action: %s", s_LastPopupAction);
+            forge::Label(actionStatus, 11.5f, activeTheme.textMuted);
+
+            forge::Label("Drag & Drop Payload", 12.5f, activeTheme.textPrimary);
+            forge::BeginRow(30.0f, 10.0f, forge::ForgeAlignment::Center, &g_Context);
+            forge::Selectable("Hero.mesh", &s_SelItems[0], forge::ForgeVec2(116.0f, 26.0f), &g_Context);
+            if (forge::BeginDragDropSource(&g_Context)) {
+                const char asset[] = "Hero.mesh";
+                forge::SetDragDropPayload("ASSET", asset, sizeof(asset), &g_Context);
+                forge::EndDragDropSource(&g_Context);
+            }
+            forge::Button(s_DroppedAsset, forge::ForgeDimension::Px(180.0f), forge::ForgeDimension::Px(26.0f), {}, &g_Context);
+            if (forge::BeginDragDropTarget(&g_Context)) {
+                if (const auto* payload = forge::AcceptDragDropPayload("ASSET", &g_Context)) {
+                    snprintf(s_DroppedAsset, sizeof(s_DroppedAsset), "Got: %s", reinterpret_cast<const char*>(payload->data));
+                }
+                forge::EndDragDropTarget(&g_Context);
+            }
+            forge::EndRow(&g_Context);
+
+            forge::Label("Scrollable List (Wheel Down Scrolls Down)", 12.5f, activeTheme.textPrimary);
+            forge::ForgeScrollbarStyle sb = forge::ForgeScrollbarStyle::FromTheme(activeTheme);
+            sb.mode = forge::ForgeScrollbarMode::AlwaysShow;
+            const float scrollH = std::max(140.0f, cardH - 250.0f);
+            if (forge::BeginScrollViewStyled("GalleryScroll", forge::ForgeDimension::Px(innerW), forge::ForgeDimension::Px(scrollH), &s_InnerScroll, sb, &g_Context)) {
+                for (int ri = 0; ri < 16; ++ri) {
+                    char rlbl[32];
+                    snprintf(rlbl, sizeof(rlbl), "Scrollable Item %d", ri + 1);
+                    forge::Selectable(rlbl, ri == 0, forge::ForgeVec2(0.0f, 0.0f), &g_Context);
+                }
+                forge::EndScrollView(&g_Context);
+            }
+            forge::PopContainerLayout();
+
+            // Overlays drawn last so they appear above both columns without clipping.
+            if (popupHovered && !forge::IsPopupOpen("DemoActionsPopup", &g_Context)) {
+                forge::SetTooltip("Opens context menu popup above all widgets", &g_Context);
+            }
+            if (forge::BeginPopup("DemoActionsPopup", &g_Context)) {
+                if (forge::MenuItem("Duplicate", "Ctrl+D", false, true, &g_Context)) {
+                    snprintf(s_LastPopupAction, sizeof(s_LastPopupAction), "Duplicate");
+                    forge::CloseCurrentPopup(&g_Context);
+                }
+                if (forge::MenuItem("Delete", "Del", false, true, &g_Context)) {
+                    snprintf(s_LastPopupAction, sizeof(s_LastPopupAction), "Delete");
+                    forge::CloseCurrentPopup(&g_Context);
+                }
+                forge::EndPopup(&g_Context);
+            }
+            if (forge::ModalDialog("ForgeUI Modal", &s_ShowModal, forge::ForgeDimension::Px(360.0f), forge::ForgeDimension::Px(160.0f), &g_Context)) {
+                forge::Label("Centered modal rendered above active panels.", 12.0f, activeTheme.textPrimary);
+                forge::Label("Click outside or press Escape to dismiss.", 11.5f, activeTheme.textMuted);
+                if (forge::Button("Close", forge::ForgeDimension::Px(96.0f), forge::ForgeDimension::Px(28.0f), {}, &g_Context)) {
+                    s_ShowModal = false;
+                }
+                forge::EndModalDialog(&g_Context);
+            }
+        } else if (s_ActiveView == DemoView::Themes) {
+            struct ThemeCard { const char* title; int presetIdx; forge::ForgeTheme (*factory)(); };
+            static const ThemeCard kCards[4] = {
+                { "Obsidian Indigo (Default)", 0, forge::ForgeTheme::ObsidianIndigo },
+                { "Monochrome Slate",          1, forge::ForgeTheme::MonochromeSlate },
+                { "Deep Canvas Sky",           2, forge::ForgeTheme::DeepCanvasSky },
+                { "Carbon Coral",              3, forge::ForgeTheme::CarbonCoral }
+            };
+            static int32_t s_CardTab[4] = { 1, 1, 1, 1 };
+            static float s_CardFov[4] = { 95.0f, 95.0f, 95.0f, 95.0f };
+            static float s_CardSharp[4] = { 0.65f, 0.65f, 0.65f, 0.65f };
+            static float s_CardBlur[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            static float s_CardGamma[4] = { 2.2f, 2.2f, 2.2f, 2.2f };
+            static bool s_CardSr[4] = { true, true, true, true };
+            static bool s_CardRt[4] = { true, true, true, true };
+            static bool s_CardVsync[4] = { false, false, false, false };
+            const char* kSetTabs[4] = { "DISPLAY", "GRAPHICS", "AUDIO", "CONTROLS" };
+
+            auto& dl = g_Context.GetDrawList();
+            auto& font = g_Context.GetFont();
+            const float pad = 14.0f;
+            const float gap = 14.0f;
+            const float fW = static_cast<float>(windowW);
+            const float fH = static_cast<float>(windowH);
+            const float cellW = (fW - pad * 2.0f - gap) * 0.5f;
+            const float cellH = (fH - kTopBarH - pad * 2.0f - gap) * 0.5f;
+            int32_t pendingThemeIdx = -1;
+            for (int ci = 0; ci < 4; ++ci) {
+                const int col = ci % 2;
+                const int row = ci / 2;
+                const float cx = pad + col * (cellW + gap);
+                const float cy = kTopBarH + pad + row * (cellH + gap);
+                const forge::ForgeTheme cTheme = kCards[ci].factory();
+                forge::PushTheme(cTheme, &g_Context);
+                g_Context.PushID(1000 + ci);
+
+                // Card background matched to the preset being previewed.
+                dl.AddRoundedRectWithBorder(
+                    forge::ForgeVec2(cx, cy), forge::ForgeVec2(cx + cellW, cy + cellH), 10.0f,
+                    cTheme.background.ToRGBA8(), 1.0f, cTheme.border.ToRGBA8());
+                font.AppendTextToDrawList(&dl, kCards[ci].title, forge::ForgeVec2(cx + 16.0f, cy + 12.0f), 13.0f, cTheme.textPrimary.ToRGBA8());
+
+                const bool isActive = (activeThemeIdx == kCards[ci].presetIdx);
+                forge::ForgeButtonStyle useBs = forge::ForgeButtonStyle::FromTheme(cTheme);
+                useBs.fontSize = 11.0f;
+                if (isActive) {
+                    useBs.normalBg = cTheme.accent;
+                    useBs.hoveredBg = cTheme.accentHover;
+                    useBs.activeBg = cTheme.accent;
+                    useBs.borderColor = cTheme.accentHover;
+                    const float lum = 0.2126f * cTheme.accent.r + 0.7152f * cTheme.accent.g + 0.0722f * cTheme.accent.b;
+                    useBs.textColor = (lum > 0.55f) ? forge::ForgeColor(0.07f, 0.08f, 0.11f, 1.0f) : forge::ForgeColor(1.0f, 1.0f, 1.0f, 1.0f);
+                }
+                forge::PushContainerLayout(cx + cellW - 116.0f, cy + 8.0f, 100.0f, 4.0f, true);
+                if (forge::Button(isActive ? "Active Theme" : "Use Theme", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(24.0f), useBs, &g_Context)) {
+                    pendingThemeIdx = kCards[ci].presetIdx;
+                }
+                forge::PopContainerLayout();
+
+                // Inner settings panel.
+                const float px = cx + 18.0f;
+                const float py = cy + 40.0f;
+                const float pw = cellW - 36.0f;
+                const float ph = cellH - 54.0f;
+                dl.AddRoundedRectWithBorder(
+                    forge::ForgeVec2(px, py), forge::ForgeVec2(px + pw, py + ph), 8.0f,
+                    cTheme.panelBg.ToRGBA8(), 1.0f, cTheme.border.ToRGBA8());
+                dl.AddRoundedRectEx(
+                    forge::ForgeVec2(px + 1.0f, py + 1.0f), forge::ForgeVec2(px + pw - 1.0f, py + 24.0f), 7.0f,
+                    forge::FORGE_CORNER_TOP, cTheme.panelHeader.ToRGBA8());
+                dl.AddRect(
+                    forge::ForgeVec2(px + 1.0f, py + 24.0f), forge::ForgeVec2(px + pw - 1.0f, py + 25.0f),
+                    cTheme.border.ToRGBA8());
+                font.AppendTextToDrawList(&dl, "SETTINGS  //  VIDEO & GRAPHICS", forge::ForgeVec2(px + 12.0f, py + 6.0f), 10.5f, cTheme.textPrimary.ToRGBA8());
+
+                const float iw = pw - 24.0f;
+                forge::PushContainerLayout(px + 12.0f, py + 28.0f, iw, 4.0f, false);
+                forge::TabBar("ThemeCardTabs", kSetTabs, 4, &s_CardTab[ci], &g_Context);
+
+                forge::ForgeSliderStyle sl = forge::ForgeSliderStyle::FromTheme(cTheme);
+                sl.layout = forge::ForgeSliderLayout::LabelLeft;
+                sl.thumbShape = forge::ForgeSliderThumbShape::Circle;
+                sl.trackHeight = 5.0f;
+                sl.thumbWidth = 10.0f;
+                sl.thumbHeight = 10.0f;
+                sl.height = 20.0f;
+                sl.fontSize = 11.0f;
+                forge::SliderFloat("Field of View", &s_CardFov[ci], 60.0f, 120.0f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+                forge::SliderFloat("Image Sharpening", &s_CardSharp[ci], 0.0f, 1.0f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+                forge::SliderFloat("Motion Blur", &s_CardBlur[ci], 0.0f, 1.0f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+                forge::SliderFloat("Display Gamma", &s_CardGamma[ci], 1.6f, 2.8f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+
+                forge::ForgeCheckboxStyle cbSt = forge::ForgeCheckboxStyle::FromTheme(cTheme);
+                cbSt.fontSize = 11.0f;
+                forge::BeginRow(22.0f, 14.0f, forge::ForgeAlignment::Center, &g_Context);
+                forge::Checkbox("Super Resolution", &s_CardSr[ci], cbSt, &g_Context);
+                forge::Checkbox("Ray-Traced GI", &s_CardRt[ci], cbSt, &g_Context);
+                forge::Checkbox("VSync", &s_CardVsync[ci], cbSt, &g_Context);
+                forge::EndRow(&g_Context);
+
+                forge::ForgeButtonStyle btnSt = forge::ForgeButtonStyle::FromTheme(cTheme);
+                btnSt.fontSize = 11.0f;
+                forge::BeginRow(26.0f, 8.0f, forge::ForgeAlignment::Center, &g_Context);
+                if (forge::Button("Reset Defaults", forge::ForgeDimension::Px(120.0f), forge::ForgeDimension::Px(24.0f), btnSt, &g_Context)) {
+                    s_CardFov[ci] = 95.0f;
+                    s_CardSharp[ci] = 0.65f;
+                    s_CardBlur[ci] = 0.0f;
+                    s_CardGamma[ci] = 2.2f;
+                }
+                forge::Button("Apply Changes", forge::ForgeDimension::Px(120.0f), forge::ForgeDimension::Px(24.0f), btnSt, &g_Context);
+                forge::EndRow(&g_Context);
+                forge::PopContainerLayout();
+
+                g_Context.PopID();
+                forge::PopTheme(&g_Context);
+            }
+            if (pendingThemeIdx >= 0) {
+                applyThemePreset(pendingThemeIdx);
+                themeAccent = g_Context.GetTheme().accent;
+            }
+        } else if (s_ActiveView == DemoView::Radial) {
+            auto& dl = g_Context.GetDrawList();
+            auto& font = g_Context.GetFont();
+            const float fW = static_cast<float>(windowW);
+            const float fH = static_cast<float>(windowH);
+            const float cx = fW * 0.5f;
+            const float cy = kTopBarH + (fH - kTopBarH) * 0.5f;
+            const float maxR = std::min(fW, fH - kTopBarH) * 0.36f;
+            const float outerR = std::clamp(maxR, 170.0f, 230.0f);
+            const float innerR = outerR * 0.51f;
+            constexpr float kTwoPi = 6.28318530717958647692f;
+            constexpr float kHalfPi = 1.57079632679489661923f;
+            constexpr int kSlices = 8;
+            static const char* kItems[kSlices] = {
+                "PRIMARY", "SIDEARM", "GRENADE", "MEDKIT",
+                "SCANNER", "SHIELD",  "DRONE",   "MELEE"
+            };
+            static const char* kDetails[kSlices] = {
+                "MK-IV RIFLE  |  30 / 120",
+                "P-9 PISTOL  |  15 / 60",
+                "FRAG GRENADE  |  3",
+                "TRAUMA KIT  |  2",
+                "PULSE SCAN  |  READY",
+                "AEGIS CELL  |  64%",
+                "RECON DRONE  |  1",
+                "CARBON BLADE  |  EQUIPPED"
+            };
+            static const char* kKeys[kSlices] = { "1", "2", "3", "4", "5", "6", "7", "8" };
+
+            // Hover updates active slice via clockwise angle from 12 o'clock.
+            const auto& inp = g_Context.GetInput();
+            const float dx = inp.mousePos.x - cx;
+            const float dy = inp.mousePos.y - cy;
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            const float step = kTwoPi / static_cast<float>(kSlices);
+            if (dist >= innerR * 0.65f && dist <= outerR + 36.0f) {
+                float a = std::atan2(dx, -dy);
+                if (a < 0.0f) a += kTwoPi;
+                const int hovered = static_cast<int>(std::fmod(a + step * 0.5f, kTwoPi) / step) % kSlices;
+                s_RadialSelectedIdx = hovered;
+            }
+
+            const forge::ForgeColor panelCol(activeTheme.panelBg.r, activeTheme.panelBg.g, activeTheme.panelBg.b, 0.86f);
+            const forge::ForgeColor rimCol(activeTheme.border.r, activeTheme.border.g, activeTheme.border.b, 0.90f);
+            const forge::ForgeColor idleSlice(activeTheme.widgetBase.r, activeTheme.widgetBase.g, activeTheme.widgetBase.b, 0.72f);
+            const forge::ForgeColor selSlice(activeTheme.accent.r, activeTheme.accent.g, activeTheme.accent.b, 0.28f);
+            dl.AddCircle(forge::ForgeVec2(cx, cy), outerR + 18.0f, panelCol.ToRGBA8());
+            dl.AddRadialGauge(forge::ForgeVec2(cx, cy), outerR + 18.0f, outerR + 16.0f, 1.0f, rimCol.ToRGBA8());
+
+            const float gap = 0.045f;
+            for (int i = 0; i < kSlices; ++i) {
+                const float startA = -kHalfPi + static_cast<float>(i) * step - step * 0.5f + gap * 0.5f;
+                const float frac = (step - gap) / kTwoPi;
+                const bool selected = (i == s_RadialSelectedIdx);
+                dl.AddRadialGauge(forge::ForgeVec2(cx, cy), outerR, innerR, frac,
+                                  (selected ? selSlice : idleSlice).ToRGBA8(), startA, true, false);
+                if (selected) {
+                    dl.AddRadialGauge(forge::ForgeVec2(cx, cy), outerR, outerR - 3.5f, frac,
+                                      activeTheme.accent.ToRGBA8(), startA, true, false);
+                }
+                const float midA = startA + (step - gap) * 0.5f;
+                const float lr = (outerR + innerR) * 0.5f;
+                const float lx = cx + std::cos(midA) * lr;
+                const float ly = cy + std::sin(midA) * lr;
+                const forge::ForgeVec2 sz = font.MeasureText(kItems[i], 12.0f);
+                font.AppendTextToDrawList(&dl, kItems[i], forge::ForgeVec2(lx - sz.x * 0.5f, ly - 10.0f), 12.0f,
+                                          (selected ? activeTheme.textPrimary : activeTheme.textMuted).ToRGBA8());
+                const forge::ForgeVec2 ksz = font.MeasureText(kKeys[i], 10.5f);
+                font.AppendTextToDrawList(&dl, kKeys[i], forge::ForgeVec2(lx - ksz.x * 0.5f, ly + 6.0f), 10.5f,
+                                          activeTheme.textMuted.ToRGBA8());
+            }
+
+            dl.AddCircle(forge::ForgeVec2(cx, cy), innerR - 10.0f, activeTheme.panelHeader.ToRGBA8());
+            dl.AddRadialGauge(forge::ForgeVec2(cx, cy), innerR - 10.0f, innerR - 12.0f, 1.0f, rimCol.ToRGBA8());
+            const char* curTitle = kItems[s_RadialSelectedIdx];
+            const char* curSub = kDetails[s_RadialSelectedIdx];
+            const forge::ForgeVec2 titleSz = font.MeasureText(curTitle, 16.0f);
+            const forge::ForgeVec2 subSz = font.MeasureText(curSub, 11.0f);
+            font.AppendTextToDrawList(&dl, curTitle, forge::ForgeVec2(cx - titleSz.x * 0.5f, cy - 16.0f), 16.0f, activeTheme.textPrimary.ToRGBA8());
+            font.AppendTextToDrawList(&dl, curSub, forge::ForgeVec2(cx - subSz.x * 0.5f, cy + 8.0f), 11.0f, activeTheme.textMuted.ToRGBA8());
+
+            const char* hint = "Move cursor or press keys 1-8 to select slice";
+            const forge::ForgeVec2 hSz = font.MeasureText(hint, 11.0f);
+            font.AppendTextToDrawList(&dl, hint, forge::ForgeVec2(cx - hSz.x * 0.5f, cy + outerR + 34.0f), 11.0f, activeTheme.textMuted.ToRGBA8());
+        } else if (s_ActiveView == DemoView::HUD) {
+            for (int i = 0; i < 3; ++i) {
+                if (s_HudCooldownTimer[i] > 0.0f) {
+                    s_HudCooldownTimer[i] = std::max(0.0f, s_HudCooldownTimer[i] - 0.004f);
+                }
+            }
+            auto& dl = g_Context.GetDrawList();
+            auto& font = g_Context.GetFont();
+            const float fW = static_cast<float>(windowW);
+            const float fH = static_cast<float>(windowH);
+            const uint32_t glassBg = forge::ForgeColor(activeTheme.panelBg.r, activeTheme.panelBg.g, activeTheme.panelBg.b, 0.80f).ToRGBA8();
+            const uint32_t rimTop  = forge::ForgeColor(activeTheme.border.r, activeTheme.border.g, activeTheme.border.b, 0.90f).ToRGBA8();
+            const uint32_t rimBot  = forge::ForgeColor(activeTheme.border.r, activeTheme.border.g, activeTheme.border.b, 0.35f).ToRGBA8();
+            const uint32_t txtHi   = activeTheme.textPrimary.ToRGBA8();
+            const uint32_t txtMut  = activeTheme.textMuted.ToRGBA8();
+
+            const float compW = 460.0f, compH = 38.0f;
+            const float compX = (fW - compW) * 0.5f, compY = kTopBarH + 20.0f;
+            dl.AddRoundedRectWithBorderGradient({compX, compY}, {compX + compW, compY + compH}, 8.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+            for (int i = 0; i <= 16; ++i) {
+                const float tx = compX + 24.0f + i * ((compW - 48.0f) / 16.0f);
+                const float thk = (i % 4 == 0) ? 10.0f : 5.0f;
+                const uint32_t tickCol = (i % 4 == 0) ? txtHi : txtMut;
+                dl.AddRect({tx, compY + compH - thk - 4.0f}, {tx + 1.0f, compY + compH - 4.0f}, tickCol);
+            }
+            const char* dirs[5] = { "NW", "N", "045", "NE", "E" };
+            for (int i = 0; i < 5; ++i) {
+                const float dx = compX + 36.0f + i * 94.0f;
+                font.AppendTextToDrawList(&dl, dirs[i], {dx - 8.0f, compY + 9.0f}, 11.5f, i == 2 ? txtHi : txtMut);
+            }
+
+            const float objY = kTopBarH + 20.0f;
+            dl.AddRoundedRectWithBorderGradient({24.0f, objY}, {284.0f, objY + 84.0f}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+            font.AppendTextToDrawList(&dl, "OBJECTIVE  //  SECTOR 04", {38.0f, objY + 14.0f}, 11.0f, txtMut);
+            font.AppendTextToDrawList(&dl, "Disable Relay Array", {38.0f, objY + 34.0f}, 14.0f, txtHi);
+            font.AppendTextToDrawList(&dl, "142 m   |   2 / 3 Nodes", {38.0f, objY + 56.0f}, 11.5f, activeTheme.success.ToRGBA8());
+
+            const float mmS = 148.0f;
+            const float mmX = fW - mmS - 24.0f, mmY = kTopBarH + 20.0f;
+            dl.AddRoundedRectWithBorderGradient({mmX, mmY}, {mmX + mmS, mmY + mmS}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+            const uint32_t gridCol = forge::ForgeColor(activeTheme.textMuted.r, activeTheme.textMuted.g, activeTheme.textMuted.b, 0.14f).ToRGBA8();
+            for (int i = 1; i < 4; ++i) {
+                const float gx = mmX + i * (mmS / 4.0f), gy = mmY + i * (mmS / 4.0f);
+                dl.AddRect({gx, mmY + 8.0f}, {gx + 1.0f, mmY + mmS - 8.0f}, gridCol);
+                dl.AddRect({mmX + 8.0f, gy}, {mmX + mmS - 8.0f, gy + 1.0f}, gridCol);
+            }
+            dl.AddCircle({mmX + mmS * 0.5f, mmY + mmS * 0.5f}, 4.5f, txtHi);
+            const float stF = static_cast<float>(simTime);
+            const float blipX = mmX + mmS * (0.5f + 0.24f * std::cos(stF * 0.5f));
+            const float blipY = mmY + mmS * (0.5f + 0.24f * std::sin(stF * 0.5f));
+            dl.AddCircle({blipX, blipY}, 4.0f, activeTheme.success.ToRGBA8());
+
+            const float vitX = 24.0f, vitY = fH - 128.0f;
+            dl.AddRoundedRectWithBorderGradient({vitX, vitY}, {vitX + 320.0f, vitY + 104.0f}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+            auto drawBar = [&](float y, const char* lbl, const char* valTxt, float frac, uint32_t fill) {
+                font.AppendTextToDrawList(&dl, lbl, {vitX + 14.0f, y}, 10.5f, txtMut);
+                const float bx = vitX + 58.0f, bw = 200.0f, bh = 10.0f;
+                dl.AddRoundedRect({bx, y + 1.0f}, {bx + bw, y + 1.0f + bh}, 5.0f, activeTheme.widgetBase.ToRGBA8());
+                dl.AddRoundedRect({bx, y + 1.0f}, {bx + bw * frac, y + 1.0f + bh}, 5.0f, fill);
+                font.AppendTextToDrawList(&dl, valTxt, {bx + bw + 12.0f, y}, 10.5f, txtHi);
+            };
+            drawBar(vitY + 19.0f, "HP",  "86", 0.86f, forge::ForgeColor::FromHex(0x22C55EFF).ToRGBA8());
+            drawBar(vitY + 47.0f, "SHD", "64", 0.64f, forge::ForgeColor::FromHex(0x38BDF8FF).ToRGBA8());
+            drawBar(vitY + 75.0f, "STM", "92", 0.92f, activeTheme.textPrimary.ToRGBA8());
+
+            const float retX = fW * 0.5f, retY = kTopBarH + (fH - kTopBarH) * 0.5f;
+            dl.AddCircle({retX, retY}, 2.0f, txtHi);
+            dl.AddRect({retX - 12.0f, retY - 0.5f}, {retX - 5.0f, retY + 0.5f}, txtMut);
+            dl.AddRect({retX + 5.0f,  retY - 0.5f}, {retX + 12.0f, retY + 0.5f}, txtMut);
+            dl.AddRect({retX - 0.5f,  retY - 12.0f}, {retX + 0.5f, retY - 5.0f}, txtMut);
+            dl.AddRect({retX - 0.5f,  retY + 5.0f},  {retX + 0.5f, retY + 12.0f}, txtMut);
+
+            const float brW = 290.0f, brH = 98.0f;
+            const float brX = fW - brW - 24.0f, brY = fH - brH - 24.0f;
+            dl.AddRoundedRectWithBorderGradient({brX, brY}, {brX + brW, brY + brH}, 10.0f, glassBg, glassBg, 1.0f, rimTop, rimBot);
+            const char* cdKeys[3] = { "Q", "E", "R" };
+            for (int i = 0; i < 3; ++i) {
+                const float gcx = brX + 38.0f + i * 54.0f;
+                const float gcy = brY + 49.0f;
+                const float readyFrac = 1.0f - s_HudCooldownTimer[i];
+                dl.AddRadialGauge({gcx, gcy}, 21.0f, 16.0f, 1.0f, activeTheme.widgetBase.ToRGBA8());
+                dl.AddRadialGauge({gcx, gcy}, 21.0f, 16.0f, readyFrac,
+                                  (readyFrac >= 0.99f ? activeTheme.accent : activeTheme.accentHover).ToRGBA8());
+                const forge::ForgeVec2 ksz = font.MeasureText(cdKeys[i], 11.5f);
+                font.AppendTextToDrawList(&dl, cdKeys[i], {gcx - ksz.x * 0.5f, gcy - 6.0f}, 11.5f, txtHi);
+            }
+            font.AppendTextToDrawList(&dl, "30", {brX + 200.0f, brY + 26.0f}, 26.0f, txtHi);
+            font.AppendTextToDrawList(&dl, "/ 120", {brX + 240.0f, brY + 40.0f}, 12.0f, txtMut);
+            font.AppendTextToDrawList(&dl, "AUTO  |  5.56", {brX + 200.0f, brY + 64.0f}, 10.0f, txtMut);
+
+            const char* hint = "Press Q, E, or R to trigger ability cooldown rings";
+            const forge::ForgeVec2 hSz = font.MeasureText(hint, 11.0f);
+            font.AppendTextToDrawList(&dl, hint, {fW * 0.5f - hSz.x * 0.5f, fH - 36.0f}, 11.0f, txtMut);
+        } else if (s_ActiveView == DemoView::Settings) {
+            static int32_t s_FullSetTab = 1;
+            static float s_FullFov = 95.0f;
+            static float s_FullSharp = 0.65f;
+            static float s_FullBlur = 0.0f;
+            static float s_FullGamma = 2.2f;
+            static bool s_FullSr = true;
+            static bool s_FullRt = true;
+            static bool s_FullVsync = false;
+            static float s_AppliedFlash = 0.0f;
+            if (s_AppliedFlash > 0.0f) s_AppliedFlash = std::max(0.0f, s_AppliedFlash - 0.016f);
+
+            const float fW = static_cast<float>(windowW);
+            const float fH = static_cast<float>(windowH);
+            const float pw = std::min(760.0f, fW - 48.0f);
+            const float ph = std::min(460.0f, fH - kTopBarH - 48.0f);
+            const float px = (fW - pw) * 0.5f;
+            const float py = kTopBarH + (fH - kTopBarH - ph) * 0.5f;
+
+            auto& dl = g_Context.GetDrawList();
+            auto& font = g_Context.GetFont();
+            dl.AddRoundedRectWithBorder(
+                forge::ForgeVec2(px, py), forge::ForgeVec2(px + pw, py + ph), 10.0f,
+                activeTheme.panelBg.ToRGBA8(), 1.0f, activeTheme.border.ToRGBA8());
+            dl.AddRoundedRectEx(
+                forge::ForgeVec2(px + 1.0f, py + 1.0f), forge::ForgeVec2(px + pw - 1.0f, py + 34.0f), 9.0f,
+                forge::FORGE_CORNER_TOP, activeTheme.panelHeader.ToRGBA8());
+            dl.AddRect(
+                forge::ForgeVec2(px + 1.0f, py + 34.0f), forge::ForgeVec2(px + pw - 1.0f, py + 35.0f),
+                activeTheme.border.ToRGBA8());
+            font.AppendTextToDrawList(&dl, "SETTINGS  //  VIDEO & GRAPHICS", forge::ForgeVec2(px + 18.0f, py + 10.0f), 13.0f, activeTheme.textPrimary.ToRGBA8());
+
+            const float iw = pw - 40.0f;
+            forge::PushContainerLayout(px + 20.0f, py + 48.0f, iw, 10.0f, false);
+            const char* kSetTabs[4] = { "DISPLAY", "GRAPHICS", "AUDIO", "CONTROLS" };
+            forge::TabBar("FullSetTabs", kSetTabs, 4, &s_FullSetTab, &g_Context);
+
+            forge::ForgeSliderStyle sl = forge::ForgeSliderStyle::FromTheme(activeTheme);
+            sl.layout = forge::ForgeSliderLayout::LabelLeft;
+            sl.thumbShape = forge::ForgeSliderThumbShape::Circle;
+            sl.trackHeight = 6.0f;
+            sl.thumbWidth = 12.0f;
+            sl.thumbHeight = 12.0f;
+            sl.height = 30.0f;
+            forge::SliderFloat("Field of View", &s_FullFov, 60.0f, 120.0f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+            forge::SliderFloat("Image Sharpening", &s_FullSharp, 0.0f, 1.0f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+            forge::SliderFloat("Motion Blur", &s_FullBlur, 0.0f, 1.0f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+            forge::SliderFloat("Display Gamma", &s_FullGamma, 1.6f, 2.8f, forge::ForgeDimension::Px(iw), sl, &g_Context);
+
+            forge::Checkbox("Super Resolution (Quality)", &s_FullSr, {}, &g_Context);
+            forge::Checkbox("Ray-Traced Global Illumination", &s_FullRt, {}, &g_Context);
+            forge::Checkbox("Vertical Sync (VSync)", &s_FullVsync, {}, &g_Context);
+
+            forge::BeginRow(38.0f, 10.0f, forge::ForgeAlignment::Center, &g_Context);
+            if (forge::Button("Reset Defaults", forge::ForgeDimension::Px(150.0f), forge::ForgeDimension::Px(32.0f), {}, &g_Context)) {
+                s_FullFov = 95.0f;
+                s_FullSharp = 0.65f;
+                s_FullBlur = 0.0f;
+                s_FullGamma = 2.2f;
+                s_FullSr = true;
+                s_FullRt = true;
+                s_FullVsync = false;
+            }
+            if (forge::Button("Apply Changes", forge::ForgeDimension::Px(150.0f), forge::ForgeDimension::Px(32.0f), {}, &g_Context)) {
+                s_AppliedFlash = 2.0f;
+            }
+            if (s_AppliedFlash > 0.0f) {
+                forge::Label("Applied", 12.0f, activeTheme.success);
+            }
+            forge::EndRow(&g_Context);
+            forge::PopContainerLayout();
         }
+        forge::DrawLayoutDebugOverlay(s_ShowLayoutDebug && (s_ActiveView == DemoView::Studio || s_ActiveView == DemoView::Widgets), &g_Context);
+        g_ViewportBackend.SetViewportCursor(forge::FORGE_MAIN_VIEWPORT_ID, g_Context.GetMouseCursor());
 
         auto tLayoutStart = std::chrono::high_resolution_clock::now();
         g_Context.EndFrame();
@@ -1111,63 +1846,13 @@ int main(int argc, char** argv) {
 
         glfwSwapBuffers(window);
 
-        // Render & sync detached multi-monitor OS viewports (per-monitor DPI + auto re-attach on return).
-        auto updateDetachedViewport = [&](DetachedPanel& det, const char* title, bool isCfg) {
-            if (det.vpId == forge::FORGE_MAIN_VIEWPORT_ID) return;
-            if (g_ViewportBackend.ShouldClose(det.vpId)) {
-                reattachPanel(det);
-                return;
-            }
-            const forge::ForgeVec2 secPos  = g_ViewportBackend.GetWindowScreenPos(det.vpId);
-            const forge::ForgeVec2 secSize = g_ViewportBackend.GetWindowLogicalSize(det.vpId);
-            const forge::ForgeVec2 secDpi  = g_ViewportBackend.GetMonitorContentScale(det.vpId);
-            g_ViewportMgr.SyncViewportGeometry(det.vpId, secPos, secSize, secDpi);
-
-            const forge::ForgeVec2 secCenter = secPos + secSize * 0.5f;
-            if (!mainScreenRect.Contains(secCenter)) {
-                det.leftMainOnce = true;
-            } else if (det.leftMainOnce && !det.ctx.GetInput().mouseDown[0]) {
-                reattachPanel(det);
-                return;
-            }
-
-            if (secSize.x <= 40.0f || secSize.y <= 40.0f) return;
-
-            forge::SetCurrentContext(&det.ctx);
-            det.ctx.SetRootDimensions(secSize.x, secSize.y);
-            bool wantDockBack = false;
-            float panelX = 0.0f, panelY = 0.0f, panelW = secSize.x, panelH = secSize.y;
-            if (forge::BeginPanel(title, forge::ForgeDimension::Px(panelW), forge::ForgeDimension::Px(panelH), {}, &det.ctx)) {
-                if (forge::Button("Dock Back to Main Window", forge::ForgeDimension::Px(forge::GetContentWidth(&det.ctx)), forge::ForgeDimension::Px(26.0f))) {
-                    wantDockBack = true;
-                }
-                if (isCfg) {
-                    renderCfgBody(det.ctx, panelX, panelY + 32.0f, panelW, std::max(80.0f, panelH - 32.0f));
-                } else {
-                    GLFWwindow* secWin = g_ViewportBackend.GetGLFWWindow(det.vpId);
-                    int sFbW = static_cast<int>(secSize.x), sFbH = static_cast<int>(secSize.y);
-                    if (secWin) glfwGetFramebufferSize(secWin, &sFbW, &sFbH);
-                    renderVpBody(det.ctx, panelX, panelY + 32.0f, panelW, std::max(80.0f, panelH - 32.0f), sFbW, sFbH, secDpi.x);
-                }
-                forge::EndPanel(&det.ctx);
-            }
-            det.ctx.EndFrame();
-            forge::SetCurrentContext(&g_Context);
-
-            if (wantDockBack) {
-                reattachPanel(det);
-                return;
-            }
-
-            g_ViewportBackend.RenderViewport(det.vpId, &det.ctx.GetDrawList());
-            g_ViewportBackend.SwapViewportBuffers(det.vpId);
-        };
-        updateDetachedViewport(detCfg, kCfgTitle, true);
-        updateDetachedViewport(detVp,  kVpTitle,  false);
+        if (s_ActiveView == DemoView::Studio) {
+            g_Coordinator.RenderSecondaryViewports();
+        }
         forge::SetCurrentContext(&g_Context);
     }
 
-    g_ViewportMgr.DestroyAllSecondary();
+    g_Coordinator.Shutdown();
     g_ViewportBackend.Shutdown();
     backdrop.Shutdown();
     g_Backend.Shutdown();

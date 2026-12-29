@@ -49,6 +49,30 @@ enum class ForgeTabBarPlacement : uint8_t {
     Right = 3
 };
 
+enum class ForgeWindowFlags : uint8_t {
+    None       = 0,
+    NoClose    = 1 << 0, // Hide and disable close (x) button even when open != nullptr
+    NoCollapse = 1 << 1, // Hide and disable minimize/collapse button
+    NoResize   = 1 << 2  // Disable 8-way edge/corner resize and hide bottom-right grip
+};
+
+inline constexpr ForgeWindowFlags operator|(ForgeWindowFlags a, ForgeWindowFlags b) noexcept {
+    return static_cast<ForgeWindowFlags>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
+}
+
+inline constexpr ForgeWindowFlags operator&(ForgeWindowFlags a, ForgeWindowFlags b) noexcept {
+    return static_cast<ForgeWindowFlags>(static_cast<uint8_t>(a) & static_cast<uint8_t>(b));
+}
+
+inline constexpr ForgeWindowFlags& operator|=(ForgeWindowFlags& a, ForgeWindowFlags b) noexcept {
+    a = a | b;
+    return a;
+}
+
+inline constexpr bool HasWindowFlag(ForgeWindowFlags flags, ForgeWindowFlags flag) noexcept {
+    return (static_cast<uint8_t>(flags) & static_cast<uint8_t>(flag)) != 0;
+}
+
 struct ForgeButtonStyle {
     ForgeColor normalBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.085f);
     ForgeColor hoveredBg = ForgeColor(1.0f, 1.0f, 1.0f, 0.145f);
@@ -415,7 +439,7 @@ bool BeginRetainedPanel(std::string_view title, const ForgeDimension& width, con
                         const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr);
 void EndRetainedPanel(ForgeContext* ctx = nullptr);
 
-bool BeginWindow(std::string_view title, float* posX, float* posY, float* width, float* height, bool* open = nullptr, const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr);
+bool BeginWindow(std::string_view title, float* posX, float* posY, float* width, float* height, bool* open = nullptr, const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr, ForgeWindowFlags flags = ForgeWindowFlags::None);
 void EndWindow(ForgeContext* ctx = nullptr);
 
 bool Button(std::string_view label, const ForgeDimension& width = ForgeDimension::Fit(), const ForgeDimension& height = ForgeDimension::Fit(), const ForgeButtonStyle& style = {}, ForgeContext* ctx = nullptr);

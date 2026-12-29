@@ -1192,14 +1192,14 @@ int main(int argc, char** argv) {
     }
 
     // -------------------------------------------------------------------------
-    // 6. Game UI Scenes: Radial Menu, Gameplay HUD, AAAA Settings Menu
+    // 6. Game UI Scenes: Radial Menu, Gameplay HUD, Settings Menu
     // -------------------------------------------------------------------------
     {
         struct SceneEntry { const char* name; void (*forgeFn)(forge::ForgeContext&, int, int); void (*imguiFn)(int, int); };
         const SceneEntry scenes[3] = {
             { "Radial Menu (8-Slice Wheel)", RunForgeRadialMenu, RunImGuiRadialMenu },
             { "Gameplay HUD (Compass/Map/Vitals/CDs)", RunForgeGameplayHUD, RunImGuiGameplayHUD },
-            { "AAAA In-Game Settings Menu", RunForgeSettingsMenu, RunImGuiSettingsMenu }
+            { "In-Game Settings Menu", RunForgeSettingsMenu, RunImGuiSettingsMenu }
         };
         const int WARMUP = 20, FRAMES = 120;
         for (const auto& sc : scenes) {

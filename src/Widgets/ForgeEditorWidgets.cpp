@@ -19,6 +19,11 @@ inline ForgeColor ShadowColor(const ForgeTheme& theme, float alpha) noexcept {
     return ForgeColor(0.0f, 0.0f, 0.0f, (lum > 0.5f) ? (alpha * 0.35f) : alpha);
 }
 
+inline ForgeColor ContrastInk(const ForgeColor& bg) noexcept {
+    const float lum = 0.2126f * bg.r + 0.7152f * bg.g + 0.0722f * bg.b;
+    return (lum > 0.55f) ? ForgeColor(0.06f, 0.07f, 0.09f, 1.0f) : ForgeColor(0.98f, 0.99f, 1.0f, 1.0f);
+}
+
 inline bool IsHovered(const ForgeRect& rect, const ForgeVec2& mousePos) noexcept {
     return rect.Contains(mousePos);
 }
@@ -66,13 +71,13 @@ void CopyStringView(char* dst, size_t dstCap, std::string_view src) noexcept {
 }
 
 // -----------------------------------------------------------------------------
-// Fixed-capacity editor state pools (0 steady-state heap allocations)
+// Fixed-capacity state pools
 // -----------------------------------------------------------------------------
 constexpr size_t MAX_OPEN_POPUPS = 16;
 constexpr size_t MAX_TABLES = 8;
 constexpr size_t MAX_TABLE_COLS = 16;
 constexpr size_t MAX_TAB_BARS = 8;
-constexpr size_t MAX_DOCK_NODES = 32;
+constexpr size_t MAX_DOCK_NODES = 64;
 constexpr size_t MAX_DOCK_WINDOWS = 32;
 
 struct PopupEntry {
@@ -80,6 +85,7 @@ struct PopupEntry {
     ForgeVec2 pos = {0.0f, 0.0f};
     bool hasPos = false;
     float lastH = 140.0f;
+    uint64_t openedFrame = 0;
 };
 
 struct TableState {
@@ -145,24 +151,54 @@ ForgeDockNodeInfo g_DockNodes[MAX_DOCK_NODES];
 DockWindowEntry g_DockWindows[MAX_DOCK_WINDOWS];
 size_t g_DockWindowCount = 0;
 uint32_t g_ActiveDockSpaceId = 0;
+uint32_t g_NextDockNodeId = 100u;
 
 struct PendingDockCompass {
+    uint32_t rootDockSpaceId = 0;
     uint32_t nodeId = 0;
+    ForgeRect customBounds{};
     ForgeDockDropZone zone = ForgeDockDropZone::None;
+    bool hasCustomBounds = false;
+    bool isTabHeader = false;
     bool pending = false;
 };
-PendingDockCompass g_PendingDockCompass{};
+PendingDockCompass g_PendingDockCompasses[FORGE_MAX_VIEWPORTS]{};
+
+struct WindowFlagsEntry {
+    char name[48] = {};
+    ForgeWindowFlags flags = ForgeWindowFlags::None;
+    bool valid = false;
+};
+WindowFlagsEntry g_WindowFlags[MAX_DOCK_WINDOWS]{};
+
+struct FloatingWindowEntry {
+    char name[48] = {};
+    ForgeRect bounds{};
+    uint64_t frameIndex = 0;
+    bool valid = false;
+};
+FloatingWindowEntry g_FloatingWindows[MAX_DOCK_WINDOWS]{};
+
+ForgeSavedViewportEntry g_SavedViewports[FORGE_MAX_VIEWPORTS]{};
+size_t g_SavedViewportCount = 0;
+
+struct SavedWinViewportEntry {
+    char name[48] = {};
+    ForgeViewportID vpId = FORGE_MAIN_VIEWPORT_ID;
+};
+SavedWinViewportEntry g_SavedWinViewports[MAX_DOCK_WINDOWS]{};
+size_t g_SavedWinViewportCount = 0;
 
 struct DockCompassBtn {
     ForgeRect rect{};
     ForgeDockDropZone zone = ForgeDockDropZone::None;
 };
 
-int GetDockCompassBtns(const ForgeRect& bounds, DockCompassBtn outBtns[5]) noexcept {
+int GetDockCompassBtns(const ForgeRect& bounds, DockCompassBtn outBtns[5], const ForgeTheme* theme = nullptr) noexcept {
     const ForgeVec2 center(bounds.x + bounds.w * 0.5f, bounds.y + bounds.h * 0.5f);
-    const float sz = 24.0f;
+    const float sz = theme ? theme->dockCompassBtnSize : 24.0f;
     const float half = sz * 0.5f;
-    const float off = 28.0f;
+    const float off = theme ? theme->dockCompassOffset : 28.0f;
     const ForgeVec2 centers[5] = {
         center,
         center + ForgeVec2(-off, 0.0f),
@@ -184,6 +220,33 @@ int GetDockCompassBtns(const ForgeRect& bounds, DockCompassBtn outBtns[5]) noexc
     return 5;
 }
 
+ForgeDockDropZone HitTestRectEdgeZone(const ForgeRect& bounds, ForgeVec2 pos, float edgeRatio) noexcept {
+    if (!bounds.Contains(pos) || bounds.w <= 0.0f || bounds.h <= 0.0f) return ForgeDockDropZone::None;
+    const float r = std::clamp(edgeRatio, 0.05f, 0.45f);
+    const float relX = (pos.x - bounds.x) / bounds.w;
+    const float relY = (pos.y - bounds.y) / bounds.h;
+    if (relX < r) return ForgeDockDropZone::Left;
+    if (relX > 1.0f - r) return ForgeDockDropZone::Right;
+    if (relY < r) return ForgeDockDropZone::Top;
+    if (relY > 1.0f - r) return ForgeDockDropZone::Bottom;
+    return ForgeDockDropZone::None;
+}
+
+ForgeDockDropZone HitTestRectDropZone(const ForgeRect& bounds, ForgeVec2 pos, float headerDropH,
+                                      const ForgeTheme* theme) noexcept {
+    if (!bounds.Contains(pos)) return ForgeDockDropZone::None;
+    DockCompassBtn btns[5];
+    GetDockCompassBtns(bounds, btns, theme);
+    for (int i = 0; i < 5; ++i) {
+        if (btns[i].rect.Contains(pos)) return btns[i].zone;
+    }
+    if (headerDropH > 0.0f && pos.y <= bounds.y + headerDropH) {
+        return ForgeDockDropZone::Center;
+    }
+    const float edgeRatio = theme ? theme->dockEdgeDropRatio : 0.25f;
+    return HitTestRectEdgeZone(bounds, pos, edgeRatio);
+}
+
 ForgeDockNodeInfo* FindDockNode(uint32_t id) noexcept {
     if (id == 0) return nullptr;
     for (auto& node : g_DockNodes) {
@@ -203,6 +266,37 @@ ForgeDockNodeInfo* AllocDockNode(uint32_t id) noexcept {
         }
     }
     return nullptr;
+}
+
+uint32_t AllocUniqueDockNodeId() noexcept {
+    for (uint32_t attempt = 0; attempt < 4096u; ++attempt) {
+        uint32_t candidate = g_NextDockNodeId++;
+        if (candidate >= FORGE_VIEWPORT_DOCKSPACE_BASE &&
+            candidate < FORGE_VIEWPORT_DOCKSPACE_BASE + static_cast<uint32_t>(FORGE_MAX_VIEWPORTS) * 2u) {
+            candidate = FORGE_VIEWPORT_DOCKSPACE_BASE + static_cast<uint32_t>(FORGE_MAX_VIEWPORTS) * 2u;
+            g_NextDockNodeId = candidate + 1u;
+        }
+        if (!FindDockNode(candidate)) return candidate;
+    }
+    return g_NextDockNodeId++;
+}
+
+uint32_t FindDockRootId(uint32_t nodeId) noexcept {
+    if (nodeId == 0) return 0;
+    uint32_t cur = nodeId;
+    for (size_t depth = 0; depth < MAX_DOCK_NODES; ++depth) {
+        uint32_t parentId = 0;
+        for (const auto& node : g_DockNodes) {
+            if (!node.active || node.splitDir == ForgeSplitDir::None) continue;
+            if (node.childA == cur || node.childB == cur) {
+                parentId = node.id;
+                break;
+            }
+        }
+        if (parentId == 0) return cur;
+        cur = parentId;
+    }
+    return cur;
 }
 
 void RecomputeDockBounds(ForgeDockNodeInfo* node, const ForgeRect& rect) noexcept {
@@ -237,7 +331,7 @@ void RecomputeDockBounds(ForgeDockNodeInfo* node, const ForgeRect& rect) noexcep
 } // namespace
 
 // -----------------------------------------------------------------------------
-// Phase 2: Popups, Context Menus & Tooltips
+// Popups, Context Menus, and Tooltips
 // -----------------------------------------------------------------------------
 void OpenPopup(std::string_view strId, ForgeContext* ctx) noexcept {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
@@ -252,7 +346,7 @@ void OpenPopup(ForgeID id, ForgeContext* ctx) noexcept {
         if (g_PopupStack[i].id == id) return;
     }
     if (g_PopupStackDepth < MAX_OPEN_POPUPS) {
-        g_PopupStack[g_PopupStackDepth++] = {id, c->GetInput().mousePos, true};
+        g_PopupStack[g_PopupStackDepth++] = {id, c->GetInput().mousePos, true, 140.0f, c->FrameIndex()};
     }
 }
 
@@ -300,6 +394,13 @@ bool BeginPopup(std::string_view strId, ForgeContext* ctx) {
     }
     if (vpH > 0.0f && pos.y + h > vpH - 4.0f) {
         pos.y = std::max(4.0f, vpH - h - 4.0f);
+    }
+    if (input.mousePressed[0] && c->FrameIndex() > g_PopupStack[foundIdx].openedFrame) {
+        const ForgeRect popupBounds(pos.x, pos.y, w, h);
+        if (!popupBounds.Contains(input.mousePos)) {
+            g_PopupStackDepth = foundIdx;
+            return false;
+        }
     }
     ForgeDrawList& dl = c->GetDrawList();
     ForgeVec2 pMin = pos;
@@ -412,7 +513,7 @@ void SetTooltip(std::string_view text, ForgeContext* ctx) {
 }
 
 // -----------------------------------------------------------------------------
-// Phase 3: Missing Core Widgets
+// Core Editor Controls
 // -----------------------------------------------------------------------------
 bool InvisibleButton(std::string_view idStr, const ForgeVec2& size, ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
@@ -828,34 +929,60 @@ bool InputTextMultiline(std::string_view label, char* buffer, size_t bufferCapac
     bool modified = false;
     bool deactivated = false;
 
+    static ForgeID s_MultiCaretId = FORGE_INVALID_ID;
+    static float s_MultiCaretBlink = 0.0f;
+    static uint64_t s_MultiCaretFrame = 0;
+
     if (!disabled) {
         c->ConsumeKeyboardFocusRequest(id);
         if (hovered) c->SetMouseCursor(ForgeMouseCursor::IBeam);
-        if (hovered && input.mousePressed[0]) input.focusedId = id;
+        if (hovered && input.mousePressed[0]) {
+            input.focusedId = id;
+            s_MultiCaretId = id;
+            s_MultiCaretBlink = 0.0f;
+        }
         if (input.focusedId == id) {
+            if (s_MultiCaretId != id) {
+                s_MultiCaretId = id;
+                s_MultiCaretBlink = 0.0f;
+            }
             size_t len = std::strlen(buffer);
             if (input.keyBackspace && len > 0) {
                 buffer[len - 1] = '\0';
+                s_MultiCaretBlink = 0.0f;
                 modified = true;
             }
             if (input.keyEnter && len + 1 < bufferCapacity) {
                 buffer[len++] = '\n';
                 buffer[len] = '\0';
+                s_MultiCaretBlink = 0.0f;
                 modified = true;
             }
             if (input.textInputLength > 0 && len + input.textInputLength < bufferCapacity) {
                 std::memcpy(buffer + len, input.textInputBuffer, input.textInputLength);
                 buffer[len + input.textInputLength] = '\0';
+                s_MultiCaretBlink = 0.0f;
                 modified = true;
             }
             if (input.mousePressed[0] && !hovered) {
                 input.focusedId = FORGE_INVALID_ID;
+                if (s_MultiCaretId == id) s_MultiCaretId = FORGE_INVALID_ID;
                 deactivated = true;
             }
         }
     }
 
     const bool focused = (input.focusedId == id);
+    bool showCaret = false;
+    if (focused) {
+        if (s_MultiCaretFrame != c->FrameIndex()) {
+            s_MultiCaretFrame = c->FrameIndex();
+            const float dt = std::min(c->GetDeltaTime(), 0.25f);
+            s_MultiCaretBlink += dt;
+            if (s_MultiCaretBlink >= 1.06f) s_MultiCaretBlink = 0.0f;
+        }
+        showCaret = (s_MultiCaretBlink < 0.53f);
+    }
     c->RecordLastItem(id, bounds, hovered, focused, focused, deactivated, hovered && input.mousePressed[0]);
     if (!IsClippedOut(dl, bounds)) {
         const ForgeTheme& theme = c->GetTheme();
@@ -875,7 +1002,7 @@ bool InputTextMultiline(std::string_view label, char* buffer, size_t bufferCapac
             if (cp > 0) std::memcpy(lineBuf, cur, cp);
             lineBuf[cp] = '\0';
             font.AppendTextToDrawList(&dl, lineBuf, ForgeVec2(bounds.x + 8.0f, cy), 13.0f, theme.textPrimary.ToRGBA8());
-            if (!nl && focused) {
+            if (!nl && showCaret) {
                 const float caretX = bounds.x + 8.0f + font.MeasureText(lineBuf, 13.0f).x + 1.0f;
                 dl.AddRect(ForgeVec2(caretX, cy), ForgeVec2(caretX + 1.5f, cy + lineH - 2.0f), theme.accent.ToRGBA8());
             }
@@ -883,7 +1010,7 @@ bool InputTextMultiline(std::string_view label, char* buffer, size_t bufferCapac
             if (!nl) break;
             cur = nl + 1;
         }
-        if (focused && buffer[0] == '\0') {
+        if (showCaret && buffer[0] == '\0') {
             dl.AddRect(ForgeVec2(bounds.x + 9.0f, bounds.y + 8.0f), ForgeVec2(bounds.x + 10.5f, bounds.y + 8.0f + lineH - 2.0f), theme.accent.ToRGBA8());
         }
         dl.PopClipRect();
@@ -993,7 +1120,7 @@ void EndTabBar(ForgeContext*) {
 }
 
 // -----------------------------------------------------------------------------
-// Phase 4: Menus, Trees, Tables & Drag & Drop
+// Menus, Trees, Tables, and Drag-Drop
 // -----------------------------------------------------------------------------
 bool BeginMenuBar(ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
@@ -1346,7 +1473,7 @@ const ForgeDragDropPayload* GetDragDropPayload(ForgeContext*) noexcept {
 }
 
 // -----------------------------------------------------------------------------
-// Phase 5: Layout Persistence & Docking
+// Docking and Layout Persistence
 // -----------------------------------------------------------------------------
 bool Splitter(std::string_view idStr, const ForgeRect& parentBounds, float* ratio, ForgeSplitDir dir,
               float minRatio, float maxRatio, ForgeContext* ctx) {
@@ -1429,15 +1556,16 @@ bool Splitter(std::string_view idStr, const ForgeRect& parentBounds, float* rati
     return changed;
 }
 
-uint32_t DockSpace(uint32_t id, const ForgeVec2& size, ForgeContext* ctx) {
+uint32_t DockSpace(uint32_t id, const ForgeVec2& size, ForgeContext* ctx, const ForgeVec2& origin) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c) return 0;
     g_ActiveDockSpaceId = id;
+    c->SetActiveDockSpaceId(id);
     ForgeDockNodeInfo* root = AllocDockNode(id);
     if (!root) return 0;
-    const float w = (size.x > 0.0f) ? size.x : c->RootWidth();
-    const float h = (size.y > 0.0f) ? size.y : c->RootHeight();
-    const ForgeRect rootRect(0.0f, 0.0f, w, h);
+    const float w = (size.x > 0.0f) ? size.x : std::max(0.0f, c->RootWidth() - origin.x);
+    const float h = (size.y > 0.0f) ? size.y : std::max(0.0f, c->RootHeight() - origin.y);
+    const ForgeRect rootRect(origin.x, origin.y, w, h);
     RecomputeDockBounds(root, rootRect);
 
     bool anyRatioChanged = false;
@@ -1479,8 +1607,8 @@ uint32_t DockBuilderSplitNode(uint32_t nodeId, ForgeSplitDir dir, float sizeRati
                               uint32_t* outIdAtDir, uint32_t* outIdOpposite, ForgeContext*) noexcept {
     auto* parent = FindDockNode(nodeId);
     if (!parent) return 0;
-    const uint32_t idA = nodeId * 31u + 1u;
-    const uint32_t idB = nodeId * 31u + 2u;
+    const uint32_t idA = AllocUniqueDockNodeId();
+    const uint32_t idB = AllocUniqueDockNodeId();
     AllocDockNode(idA);
     AllocDockNode(idB);
     parent->splitDir = dir;
@@ -1518,21 +1646,16 @@ ForgeRect GetDockNodeRect(uint32_t nodeId, ForgeContext*) noexcept {
     return n ? n->bounds : ForgeRect{};
 }
 
-static uint32_t FindLeafRecursive(ForgeDockNodeInfo* node, ForgeVec2 pos, ForgeDockDropZone* outZone) noexcept {
+static uint32_t FindLeafRecursive(ForgeDockNodeInfo* node, ForgeVec2 pos, ForgeDockDropZone* outZone, float edgeRatio) noexcept {
     if (!node || !node->active || !node->bounds.Contains(pos)) return 0;
     if (node->splitDir != ForgeSplitDir::None && node->childA != 0 && node->childB != 0) {
-        if (uint32_t a = FindLeafRecursive(FindDockNode(node->childA), pos, outZone)) return a;
-        if (uint32_t b = FindLeafRecursive(FindDockNode(node->childB), pos, outZone)) return b;
+        if (uint32_t a = FindLeafRecursive(FindDockNode(node->childA), pos, outZone, edgeRatio)) return a;
+        if (uint32_t b = FindLeafRecursive(FindDockNode(node->childB), pos, outZone, edgeRatio)) return b;
         return 0;
     }
     if (outZone) {
-        const float relX = (node->bounds.w > 0.0f) ? (pos.x - node->bounds.x) / node->bounds.w : 0.5f;
-        const float relY = (node->bounds.h > 0.0f) ? (pos.y - node->bounds.y) / node->bounds.h : 0.5f;
-        if (relX < 0.25f) *outZone = ForgeDockDropZone::Left;
-        else if (relX > 0.75f) *outZone = ForgeDockDropZone::Right;
-        else if (relY < 0.25f) *outZone = ForgeDockDropZone::Top;
-        else if (relY > 0.75f) *outZone = ForgeDockDropZone::Bottom;
-        else *outZone = ForgeDockDropZone::Center;
+        const ForgeDockDropZone edge = HitTestRectEdgeZone(node->bounds, pos, edgeRatio);
+        *outZone = (edge != ForgeDockDropZone::None) ? edge : ForgeDockDropZone::Center;
     }
     return node->id;
 }
@@ -1563,81 +1686,244 @@ size_t GetDockNodeWindowCount(uint32_t nodeId) noexcept {
     return count;
 }
 
-ForgeDockDropZone HitTestDockCompass(uint32_t nodeId, ForgeVec2 pos) noexcept {
+ForgeDockDropZone HitTestDockCompass(uint32_t nodeId, ForgeVec2 pos, ForgeContext* ctx) noexcept {
     auto* n = FindDockNode(nodeId);
     if (!n) return ForgeDockDropZone::None;
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    const ForgeTheme* theme = c ? &c->GetTheme() : nullptr;
     DockCompassBtn btns[5];
-    GetDockCompassBtns(n->bounds, btns);
+    GetDockCompassBtns(n->bounds, btns, theme);
     for (int i = 0; i < 5; ++i) {
         if (btns[i].rect.Contains(pos)) return btns[i].zone;
     }
     return ForgeDockDropZone::None;
 }
 
+ForgeDockDropZone HitTestDockDropZone(uint32_t nodeId, ForgeVec2 pos, ForgeContext* ctx) noexcept {
+    auto* n = FindDockNode(nodeId);
+    if (!n) return ForgeDockDropZone::None;
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    const ForgeTheme* theme = c ? &c->GetTheme() : nullptr;
+    const size_t winCount = GetDockNodeWindowCount(nodeId);
+    const float headerH = theme
+        ? ((winCount >= 2) ? theme->dockTabBarHeight : theme->windowHeaderHeight)
+        : ((winCount >= 2) ? 26.0f : 38.0f);
+    return HitTestRectDropZone(n->bounds, pos, headerH, theme);
+}
+
+void SetDockWindowFlags(std::string_view windowName, ForgeWindowFlags flags) noexcept {
+    if (windowName.empty()) return;
+    for (auto& e : g_WindowFlags) {
+        if (e.valid && std::string_view(e.name) == windowName) {
+            e.flags = flags;
+            return;
+        }
+    }
+    for (auto& e : g_WindowFlags) {
+        if (!e.valid) {
+            CopyStringView(e.name, sizeof(e.name), windowName);
+            e.flags = flags;
+            e.valid = true;
+            return;
+        }
+    }
+}
+
+ForgeWindowFlags GetDockWindowFlags(std::string_view windowName) noexcept {
+    for (const auto& e : g_WindowFlags) {
+        if (e.valid && std::string_view(e.name) == windowName) return e.flags;
+    }
+    return ForgeWindowFlags::None;
+}
+
+void RegisterFloatingWindow(std::string_view windowName, const ForgeRect& bounds, ForgeContext* ctx) noexcept {
+    if (windowName.empty()) return;
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    const uint64_t frame = c ? c->FrameIndex() : 0;
+    for (auto& e : g_FloatingWindows) {
+        if (e.valid && std::string_view(e.name) == windowName) {
+            e.bounds = bounds;
+            e.frameIndex = frame;
+            return;
+        }
+    }
+    FloatingWindowEntry* slot = nullptr;
+    for (auto& e : g_FloatingWindows) {
+        if (!e.valid) { slot = &e; break; }
+    }
+    if (!slot) {
+        slot = &g_FloatingWindows[0];
+        for (auto& e : g_FloatingWindows) {
+            if (e.frameIndex < slot->frameIndex) slot = &e;
+        }
+    }
+    CopyStringView(slot->name, sizeof(slot->name), windowName);
+    slot->bounds = bounds;
+    slot->frameIndex = frame;
+    slot->valid = true;
+}
+
+bool FindFloatingWindowDropTarget(std::string_view draggedName, ForgeVec2 pos,
+                                  std::string_view* outTargetName, ForgeDockDropZone* outZone,
+                                  ForgeRect* outTargetBounds, ForgeContext* ctx) noexcept {
+    if (outTargetName) *outTargetName = {};
+    if (outZone) *outZone = ForgeDockDropZone::None;
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    const uint64_t frame = c ? c->FrameIndex() : 0;
+    const ForgeTheme* theme = c ? &c->GetTheme() : nullptr;
+    const float headerH = theme ? theme->windowHeaderHeight : 38.0f;
+
+    for (size_t i = MAX_DOCK_WINDOWS; i > 0; --i) {
+        const auto& e = g_FloatingWindows[i - 1];
+        if (!e.valid) continue;
+        if (frame > 0 && e.frameIndex > 0 && frame > e.frameIndex + 1) continue;
+        if (std::string_view(e.name) == draggedName) continue;
+        if (GetWindowDockNode(e.name, c) != 0) continue;
+        if (!e.bounds.Contains(pos)) continue;
+
+        const ForgeDockDropZone zone = HitTestRectDropZone(e.bounds, pos, headerH, theme);
+        if (outTargetName) *outTargetName = e.name;
+        if (outZone) *outZone = zone;
+        if (outTargetBounds) *outTargetBounds = e.bounds;
+        return true;
+    }
+    return false;
+}
+
+void QueueDockCompassOverlayForRect(uint32_t rootDockSpaceId, const ForgeRect& bounds,
+                                    ForgeDockDropZone activeZone, bool isTabHeader) noexcept {
+    for (auto& slot : g_PendingDockCompasses) {
+        if (slot.pending && slot.rootDockSpaceId == rootDockSpaceId) {
+            slot.nodeId = 0;
+            slot.customBounds = bounds;
+            slot.zone = activeZone;
+            slot.hasCustomBounds = true;
+            slot.isTabHeader = isTabHeader;
+            return;
+        }
+    }
+    for (auto& slot : g_PendingDockCompasses) {
+        if (!slot.pending) {
+            slot.rootDockSpaceId = rootDockSpaceId;
+            slot.nodeId = 0;
+            slot.customBounds = bounds;
+            slot.zone = activeZone;
+            slot.hasCustomBounds = true;
+            slot.isTabHeader = isTabHeader;
+            slot.pending = true;
+            return;
+        }
+    }
+}
+
 void QueueDockCompassOverlay(uint32_t nodeId, ForgeDockDropZone activeZone) noexcept {
-    g_PendingDockCompass.nodeId = nodeId;
-    g_PendingDockCompass.zone = activeZone;
-    g_PendingDockCompass.pending = (nodeId != 0);
+    if (nodeId == 0) return;
+    const uint32_t rootId = FindDockRootId(nodeId);
+    for (auto& slot : g_PendingDockCompasses) {
+        if (slot.pending && slot.rootDockSpaceId == rootId) {
+            slot.nodeId = nodeId;
+            slot.zone = activeZone;
+            slot.hasCustomBounds = false;
+            slot.isTabHeader = false;
+            return;
+        }
+    }
+    for (auto& slot : g_PendingDockCompasses) {
+        if (!slot.pending) {
+            slot.rootDockSpaceId = rootId;
+            slot.nodeId = nodeId;
+            slot.zone = activeZone;
+            slot.hasCustomBounds = false;
+            slot.isTabHeader = false;
+            slot.pending = true;
+            return;
+        }
+    }
 }
 
 void FlushDockCompassOverlay(ForgeContext* ctx) noexcept {
-    if (!g_PendingDockCompass.pending) return;
-    const uint32_t nodeId = g_PendingDockCompass.nodeId;
-    const ForgeDockDropZone zone = g_PendingDockCompass.zone;
-    g_PendingDockCompass.pending = false;
-    g_PendingDockCompass.nodeId = 0;
-    g_PendingDockCompass.zone = ForgeDockDropZone::None;
-    DrawDockCompass(nodeId, zone, ctx);
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    const uint32_t ctxRoot = (c && c->GetActiveDockSpaceId() != 0) ? c->GetActiveDockSpaceId() : g_ActiveDockSpaceId;
+    for (auto& slot : g_PendingDockCompasses) {
+        if (!slot.pending) continue;
+        if (ctxRoot != 0 && slot.rootDockSpaceId != ctxRoot) continue;
+        const uint32_t nodeId = slot.nodeId;
+        const ForgeRect customBounds = slot.customBounds;
+        const bool hasCustom = slot.hasCustomBounds;
+        const bool isTabHeader = slot.isTabHeader;
+        const ForgeDockDropZone zone = slot.zone;
+        slot = {};
+        if (hasCustom) {
+            DrawDockCompassForRect(customBounds, zone, c, isTabHeader);
+        } else {
+            DrawDockCompass(nodeId, zone, c);
+        }
+        if (ctxRoot != 0) return;
+    }
 }
 
 uint32_t DockFindLeafAt(uint32_t rootId, ForgeVec2 pos, ForgeDockDropZone* outZone) noexcept {
     if (outZone) *outZone = ForgeDockDropZone::None;
+    ForgeContext* c = GetCurrentContext();
+    const float edgeRatio = c ? c->GetTheme().dockEdgeDropRatio : 0.25f;
     const uint32_t effectiveRoot = (rootId != 0) ? rootId : g_ActiveDockSpaceId;
     if (effectiveRoot != 0) {
-        return FindLeafRecursive(FindDockNode(effectiveRoot), pos, outZone);
+        return FindLeafRecursive(FindDockNode(effectiveRoot), pos, outZone, edgeRatio);
     }
     for (auto& node : g_DockNodes) {
         if (!node.active || node.splitDir != ForgeSplitDir::None) continue;
         if (node.bounds.Contains(pos)) {
-            return FindLeafRecursive(&node, pos, outZone);
+            return FindLeafRecursive(&node, pos, outZone, edgeRatio);
         }
     }
     return 0;
 }
 
-void DrawDockDropPreview(uint32_t nodeId, ForgeDockDropZone zone, ForgeContext* ctx) noexcept {
+void DrawDockDropPreviewRect(const ForgeRect& bounds, ForgeDockDropZone zone, ForgeContext* ctx,
+                             bool isTabHeader) noexcept {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c || zone == ForgeDockDropZone::None) return;
-    auto* n = FindDockNode(nodeId);
-    if (!n) return;
-    ForgeRect r = n->bounds;
+    ForgeRect r = bounds;
     if (zone == ForgeDockDropZone::Left) r.w *= 0.5f;
     else if (zone == ForgeDockDropZone::Right) { r.x += r.w * 0.5f; r.w *= 0.5f; }
     else if (zone == ForgeDockDropZone::Top) r.h *= 0.5f;
     else if (zone == ForgeDockDropZone::Bottom) { r.y += r.h * 0.5f; r.h *= 0.5f; }
 
     ForgeDrawList& dl = c->GetDrawList();
-    const ForgeColor& acc = c->GetTheme().accent;
+    const ForgeTheme& theme = c->GetTheme();
+    const ForgeColor& acc = theme.accent;
     dl.AddRoundedRectWithBorder(r.Position(), r.Position() + r.Size(), 6.0f,
                                 ScaleAlpha(acc, 0.20f).ToRGBA8(), 1.5f, ScaleAlpha(acc, 0.75f).ToRGBA8());
+    if (zone == ForgeDockDropZone::Center && isTabHeader) {
+        const float stripH = std::min(bounds.h, theme.dockTabBarHeight);
+        dl.AddRoundedRectEx(bounds.Position(), ForgeVec2(bounds.x + bounds.w, bounds.y + stripH), 6.0f,
+                            FORGE_CORNER_TOP, ScaleAlpha(acc, 0.42f).ToRGBA8());
+    }
+}
+
+void DrawDockDropPreview(uint32_t nodeId, ForgeDockDropZone zone, ForgeContext* ctx) noexcept {
+    auto* n = FindDockNode(nodeId);
+    if (!n) return;
+    DrawDockDropPreviewRect(n->bounds, zone, ctx, false);
 }
 
 uint32_t DockWindowAt(std::string_view windowName, uint32_t targetNodeId, ForgeDockDropZone zone,
                       float splitRatio, ForgeContext* ctx) noexcept {
     if (targetNodeId == 0 || zone == ForgeDockDropZone::None) return 0;
 
-    // Prevent self-splitting a leaf node that already only holds this window.
+    // Ignore self-split on a leaf that contains only windowName.
     if (DockLeafHasOnlyWindow(targetNodeId, windowName)) {
         return targetNodeId;
     }
 
-    // Undock from previous node and collapse empty splits BEFORE re-docking
-    // so repeated drags never accumulate irreversible nested splits.
+    // Detach and collapse before splitting so repeated re-docks do not leave empty ancestors.
+    const uint32_t targetRootId = FindDockRootId(targetNodeId);
     const uint32_t prevNodeId = GetWindowDockNode(windowName, ctx);
     if (prevNodeId != 0) {
         if (prevNodeId == targetNodeId && zone == ForgeDockDropZone::Center) {
             return targetNodeId;
         }
+        const uint32_t prevRootId = FindDockRootId(prevNodeId);
         ForgeVec2 targetCenter{};
         bool haveCenter = false;
         if (const auto* tn = FindDockNode(targetNodeId)) {
@@ -1645,13 +1931,13 @@ uint32_t DockWindowAt(std::string_view windowName, uint32_t targetNodeId, ForgeD
             haveCenter = true;
         }
         UndockWindow(windowName, ctx);
-        CollapseEmptyDockNodes(g_ActiveDockSpaceId, ctx);
+        if (prevRootId != 0) CollapseEmptyDockNodes(prevRootId, ctx);
         if (!FindDockNode(targetNodeId)) {
-            if (haveCenter) {
-                targetNodeId = DockFindLeafAt(g_ActiveDockSpaceId, targetCenter, nullptr);
+            if (haveCenter && targetRootId != 0) {
+                targetNodeId = DockFindLeafAt(targetRootId, targetCenter, nullptr);
             }
             if (targetNodeId == 0) {
-                targetNodeId = g_ActiveDockSpaceId;
+                targetNodeId = (targetRootId != 0) ? targetRootId : g_ActiveDockSpaceId;
             }
             if (targetNodeId == 0 || !FindDockNode(targetNodeId)) {
                 return 0;
@@ -1659,10 +1945,11 @@ uint32_t DockWindowAt(std::string_view windowName, uint32_t targetNodeId, ForgeD
         }
     }
 
+    const uint32_t finalRootId = FindDockRootId(targetNodeId);
     if (zone == ForgeDockDropZone::Center) {
         DockBuilderDockWindow(windowName, targetNodeId, ctx);
-        if (g_ActiveDockSpaceId != 0) {
-            if (auto* root = FindDockNode(g_ActiveDockSpaceId)) RecomputeDockBounds(root, root->bounds);
+        if (finalRootId != 0) {
+            if (auto* root = FindDockNode(finalRootId)) RecomputeDockBounds(root, root->bounds);
         }
         return targetNodeId;
     }
@@ -1674,8 +1961,7 @@ uint32_t DockWindowAt(std::string_view windowName, uint32_t targetNodeId, ForgeD
     uint32_t outDir = 0, outOpp = 0;
     const uint32_t dockedId = DockBuilderSplitNode(targetNodeId, dir, splitRatio, &outDir, &outOpp, ctx);
     if (dockedId != 0) {
-        // Move any existing windows on targetNodeId into the surviving opposite child
-        // so they remain visible alongside the newly docked window.
+        // Keep existing windows in the opposite child after splitting targetNodeId.
         const uint32_t targetChild = (dir == ForgeSplitDir::Right || dir == ForgeSplitDir::Down) ? outOpp : outDir;
         const uint32_t otherChild  = (targetChild == outDir) ? outOpp : outDir;
         for (size_t i = 0; i < g_DockWindowCount; ++i) {
@@ -1684,12 +1970,44 @@ uint32_t DockWindowAt(std::string_view windowName, uint32_t targetNodeId, ForgeD
             }
         }
         DockBuilderDockWindow(windowName, targetChild, ctx);
-        if (g_ActiveDockSpaceId != 0) {
-            if (auto* root = FindDockNode(g_ActiveDockSpaceId)) RecomputeDockBounds(root, root->bounds);
+        if (finalRootId != 0) {
+            if (auto* root = FindDockNode(finalRootId)) RecomputeDockBounds(root, root->bounds);
         }
         return targetChild;
     }
     return 0;
+}
+
+uint32_t DockFloatingWindowOnto(std::string_view windowName, std::string_view targetFloatingName,
+                                ForgeDockDropZone zone, float splitRatio,
+                                ForgeContext* ctx) noexcept {
+    if (windowName.empty() || targetFloatingName.empty() || windowName == targetFloatingName) return 0;
+    if (zone == ForgeDockDropZone::None) return 0;
+
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    uint32_t targetNode = GetWindowDockNode(targetFloatingName, c);
+    if (targetNode == 0) {
+        const uint32_t rootId = (c && c->GetActiveDockSpaceId() != 0) ? c->GetActiveDockSpaceId() : g_ActiveDockSpaceId;
+        ForgeRect targetBounds(0.0f, 0.0f, 400.0f, 300.0f);
+        for (const auto& e : g_FloatingWindows) {
+            if (e.valid && std::string_view(e.name) == targetFloatingName) {
+                targetBounds = e.bounds;
+                break;
+            }
+        }
+        if (rootId != 0 && FindDockNode(rootId)) {
+            const ForgeVec2 targetCenter(targetBounds.x + targetBounds.w * 0.5f, targetBounds.y + targetBounds.h * 0.5f);
+            targetNode = DockFindLeafAt(rootId, targetCenter, nullptr);
+            if (targetNode == 0) targetNode = rootId;
+        } else {
+            targetNode = AllocUniqueDockNodeId();
+            if (auto* n = AllocDockNode(targetNode)) {
+                n->bounds = targetBounds;
+            }
+        }
+        DockBuilderDockWindow(targetFloatingName, targetNode, c);
+    }
+    return DockWindowAt(windowName, targetNode, zone, splitRatio, c);
 }
 
 static bool NodeHasAnyWindow(const ForgeDockNodeInfo* node) noexcept {
@@ -1715,7 +2033,7 @@ static void CollapseNodeRecursive(ForgeDockNodeInfo* node) noexcept {
     if (hasA && !hasB && a) {
         const ForgeRect savedBounds = node->bounds;
         if (b) b->active = false;
-        // Reassign any windows on childA to parent node so parent becomes the surviving leaf.
+        // Promote childA windows to the parent node before releasing childA.
         for (size_t i = 0; i < g_DockWindowCount; ++i) {
             if (g_DockWindows[i].nodeId == a->id) g_DockWindows[i].nodeId = node->id;
         }
@@ -1752,27 +2070,79 @@ void CollapseEmptyDockNodes(uint32_t rootId, ForgeContext*) noexcept {
     }
 }
 
-void DrawDockCompass(uint32_t nodeId, ForgeDockDropZone activeZone, ForgeContext* ctx) noexcept {
+void DrawDockCompassForRect(const ForgeRect& bounds, ForgeDockDropZone activeZone,
+                            ForgeContext* ctx, bool isTabHeader) noexcept {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c) return;
-    auto* n = FindDockNode(nodeId);
-    if (!n) return;
 
-    DrawDockDropPreview(nodeId, activeZone, c);
+    DrawDockDropPreviewRect(bounds, activeZone, c, isTabHeader);
 
     ForgeDrawList& dl = c->GetDrawList();
     const ForgeTheme& theme = c->GetTheme();
     DockCompassBtn btns[5];
-    GetDockCompassBtns(n->bounds, btns);
+    GetDockCompassBtns(bounds, btns, &theme);
     for (int i = 0; i < 5; ++i) {
         const auto& b = btns[i];
         const ForgeVec2 pMin = b.rect.Position();
         const ForgeVec2 pMax = pMin + b.rect.Size();
         const bool hot = (b.zone == activeZone);
-        const uint32_t bg = ScaleAlpha(hot ? theme.accent : theme.panelBg, hot ? 0.88f : 0.90f).ToRGBA8();
-        const uint32_t bd = ScaleAlpha(hot ? theme.accentHover : theme.border, 0.95f).ToRGBA8();
-        dl.AddRoundedRectWithBorder(pMin, pMax, 4.0f, bg, 1.0f, bd);
+        const ForgeColor bgSrc = hot ? theme.accent : theme.background;
+        const ForgeColor bgCol(bgSrc.r, bgSrc.g, bgSrc.b, hot ? 0.96f : 0.98f);
+        const uint32_t bd = ScaleAlpha(hot ? theme.accentHover : theme.border, 0.98f).ToRGBA8();
+        dl.AddRoundedRectWithBorder(pMin, pMax, 4.0f, bgCol.ToRGBA8(), 1.0f, bd);
+
+        // Miniature docked-panel directional icon inside each compass button.
+        const float inset = std::max(4.0f, b.rect.w * 0.22f);
+        const ForgeVec2 gMin(pMin.x + inset, pMin.y + inset);
+        const ForgeVec2 gMax(pMax.x - inset, pMax.y - inset);
+        const ForgeVec2 gSize = gMax - gMin;
+        const ForgeColor glyphBase = hot ? ContrastInk(theme.accent) : theme.textMuted;
+        const uint32_t frameCol = ScaleAlpha(glyphBase, hot ? 0.55f : 0.45f).ToRGBA8();
+        const uint32_t fillCol = ScaleAlpha(glyphBase, hot ? 0.95f : 0.85f).ToRGBA8();
+        dl.AddRoundedRectWithBorder(gMin, gMax, 2.0f, 0u, 1.0f, frameCol);
+        if (b.zone == ForgeDockDropZone::Center) {
+            const float stripH = std::max(2.5f, gSize.y * 0.30f);
+            dl.AddRect(gMin, ForgeVec2(gMax.x, gMin.y + stripH), fillCol);
+        } else if (b.zone == ForgeDockDropZone::Left) {
+            dl.AddRect(gMin, ForgeVec2(gMin.x + gSize.x * 0.48f, gMax.y), fillCol);
+        } else if (b.zone == ForgeDockDropZone::Right) {
+            dl.AddRect(ForgeVec2(gMax.x - gSize.x * 0.48f, gMin.y), gMax, fillCol);
+        } else if (b.zone == ForgeDockDropZone::Top) {
+            dl.AddRect(gMin, ForgeVec2(gMax.x, gMin.y + gSize.y * 0.48f), fillCol);
+        } else if (b.zone == ForgeDockDropZone::Bottom) {
+            dl.AddRect(ForgeVec2(gMin.x, gMax.y - gSize.y * 0.48f), gMax, fillCol);
+        }
     }
+}
+
+void DrawDockCompass(uint32_t nodeId, ForgeDockDropZone activeZone, ForgeContext* ctx) noexcept {
+    auto* n = FindDockNode(nodeId);
+    if (!n) return;
+    DrawDockCompassForRect(n->bounds, activeZone, ctx, false);
+}
+
+bool ReorderDockNodeTab(uint32_t nodeId, size_t fromIdx, size_t toIdx) noexcept {
+    if (nodeId == 0 || fromIdx == toIdx) return false;
+    size_t indices[MAX_DOCK_WINDOWS];
+    size_t count = 0;
+    for (size_t i = 0; i < g_DockWindowCount; ++i) {
+        if (g_DockWindows[i].nodeId == nodeId) {
+            indices[count++] = i;
+        }
+    }
+    if (fromIdx >= count || toIdx >= count) return false;
+    const DockWindowEntry moved = g_DockWindows[indices[fromIdx]];
+    if (fromIdx < toIdx) {
+        for (size_t k = fromIdx; k < toIdx; ++k) {
+            g_DockWindows[indices[k]] = g_DockWindows[indices[k + 1]];
+        }
+    } else {
+        for (size_t k = fromIdx; k > toIdx; --k) {
+            g_DockWindows[indices[k]] = g_DockWindows[indices[k - 1]];
+        }
+    }
+    g_DockWindows[indices[toIdx]] = moved;
+    return true;
 }
 
 bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view* outUndockedName,
@@ -1797,12 +2167,13 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
     ForgeInputState& input = c->GetInput();
     const ForgeTheme& theme = c->GetTheme();
 
-    const float barH = 26.0f;
+    const float barH = theme.dockTabBarHeight;
+    const float dragThresh = theme.dockDragThreshold;
     const float tabW = std::min(160.0f, std::max(64.0f, (n->bounds.w - 8.0f) / static_cast<float>(count)));
     float tx = n->bounds.x + 4.0f;
     const float ty = n->bounds.y + 2.0f;
     bool undocked = false;
-    const bool allowClose = (outClosedName != nullptr);
+    const bool barAllowClose = (outClosedName != nullptr);
 
     static ForgeID s_TabDragId = FORGE_INVALID_ID;
     static ForgeVec2 s_TabDragOrigin{};
@@ -1810,21 +2181,23 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
     dl.AddRect(ForgeVec2(n->bounds.x, n->bounds.y), ForgeVec2(n->bounds.x + n->bounds.w, n->bounds.y + barH),
                ScaleAlpha(theme.panelHeader, 0.90f).ToRGBA8());
 
+    const uint32_t nodeRootId = FindDockRootId(nodeId);
     for (size_t ti = 0; ti < count; ++ti) {
         const auto& win = g_DockWindows[indices[ti]];
+        const bool tabAllowClose = barAllowClose && !HasWindowFlag(GetDockWindowFlags(win.name), ForgeWindowFlags::NoClose);
         const ForgeRect tabRect(tx, ty, tabW - 2.0f, barH - 4.0f);
         const ForgeRect closeRect(tabRect.x + tabRect.w - 18.0f, tabRect.y + 3.0f, 15.0f, tabRect.h - 6.0f);
         const ForgeID tabId = HashCombine(static_cast<uint64_t>(nodeId), HashString(win.name, 0x544142ULL));
         const bool isActive = (static_cast<int32_t>(ti) == activeIdx);
         const bool hovered = tabRect.Contains(input.mousePos);
-        const bool closeHovered = allowClose && closeRect.Contains(input.mousePos);
+        const bool closeHovered = tabAllowClose && closeRect.Contains(input.mousePos);
 
         if (closeHovered && input.mousePressed[0]) {
             static char s_ClosedWinName[48] = {};
             CopyStringView(s_ClosedWinName, sizeof(s_ClosedWinName), win.name);
             if (outClosedName) *outClosedName = s_ClosedWinName;
             UndockWindow(s_ClosedWinName, c);
-            CollapseEmptyDockNodes(g_ActiveDockSpaceId, c);
+            if (nodeRootId != 0) CollapseEmptyDockNodes(nodeRootId, c);
             s_TabDragId = FORGE_INVALID_ID;
             undocked = true;
             break;
@@ -1834,19 +2207,35 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
             s_TabDragId = tabId;
             s_TabDragOrigin = input.mousePos;
         }
-        if (s_TabDragId == tabId) {
+        const bool draggingThis = (s_TabDragId == tabId);
+        if (draggingThis) {
             if (input.mouseDown[0]) {
                 const float dx = input.mousePos.x - s_TabDragOrigin.x;
                 const float dy = input.mousePos.y - s_TabDragOrigin.y;
-                if ((dx * dx + dy * dy) > 100.0f) { // > 10px drag threshold
+                const bool outsideVert = (input.mousePos.y < n->bounds.y - dragThresh) ||
+                                         (input.mousePos.y > n->bounds.y + barH + dragThresh);
+                const bool outsideHorz = (input.mousePos.x < n->bounds.x - dragThresh) ||
+                                         (input.mousePos.x > n->bounds.x + n->bounds.w + dragThresh);
+                const bool tearOffSingle = (count == 1) && ((dx * dx + dy * dy) > dragThresh * dragThresh);
+                if (outsideVert || outsideHorz || tearOffSingle) {
                     static char s_UndockedWinName[48] = {};
                     CopyStringView(s_UndockedWinName, sizeof(s_UndockedWinName), win.name);
                     if (outUndockedName) *outUndockedName = s_UndockedWinName;
                     UndockWindow(s_UndockedWinName, c);
-                    CollapseEmptyDockNodes(g_ActiveDockSpaceId, c);
+                    if (nodeRootId != 0) CollapseEmptyDockNodes(nodeRootId, c);
                     s_TabDragId = FORGE_INVALID_ID;
                     undocked = true;
                     break;
+                }
+                if (count >= 2 && std::fabs(dx) > 1.0f) {
+                    const float rel = std::max(0.0f, input.mousePos.x - (n->bounds.x + 4.0f));
+                    const size_t targetIdx = std::min(count - 1, static_cast<size_t>(rel / tabW));
+                    if (targetIdx != ti && ReorderDockNodeTab(nodeId, ti, targetIdx)) {
+                        activeIdx = static_cast<int32_t>(targetIdx);
+                        s_TabDragOrigin.x = input.mousePos.x;
+                        if (activeTabIdx) *activeTabIdx = activeIdx;
+                        break;
+                    }
                 }
             } else {
                 s_TabDragId = FORGE_INVALID_ID;
@@ -1856,15 +2245,17 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
         const uint32_t bg = isActive ? theme.widgetActive.ToRGBA8()
                           : hovered  ? theme.widgetHover.ToRGBA8()
                                      : theme.widgetBase.ToRGBA8();
-        dl.AddRoundedRectWithBorder(tabRect.Position(), tabRect.Position() + tabRect.Size(), 4.0f,
-                                    bg, 1.0f, isActive ? theme.accent.ToRGBA8() : theme.border.ToRGBA8());
-        const float textRightPad = allowClose ? 20.0f : 2.0f;
+        const uint32_t bd = draggingThis ? theme.accentHover.ToRGBA8()
+                          : isActive     ? theme.accent.ToRGBA8()
+                                         : theme.border.ToRGBA8();
+        dl.AddRoundedRectWithBorder(tabRect.Position(), tabRect.Position() + tabRect.Size(), 4.0f, bg, 1.0f, bd);
+        const float textRightPad = tabAllowClose ? 20.0f : 2.0f;
         dl.PushClipRect(ForgeVec4(tabRect.x + 2.0f, tabRect.y, tabRect.x + tabRect.w - textRightPad, tabRect.y + tabRect.h));
         font.AppendTextToDrawList(&dl, win.name,
                                   ForgeVec2(tabRect.x + 8.0f, CapCenterY(font, tabRect.y, tabRect.h, 11.5f)),
                                   11.5f, isActive ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8());
         dl.PopClipRect();
-        if (allowClose) {
+        if (tabAllowClose) {
             const ForgeVec2 cc(closeRect.x + closeRect.w * 0.5f, closeRect.y + closeRect.h * 0.5f);
             const float xr = 3.2f;
             const uint32_t xCol = closeHovered ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8();
@@ -1911,7 +2302,8 @@ void ClearDockLayout(ForgeContext*) noexcept {
     for (auto& node : g_DockNodes) node = {};
     g_DockWindowCount = 0;
     g_ActiveDockSpaceId = 0;
-    g_PendingDockCompass = {};
+    g_NextDockNodeId = 100u;
+    for (auto& slot : g_PendingDockCompasses) slot = {};
 }
 
 struct SavedWindowRectEntry {
@@ -1993,17 +2385,15 @@ void ClearSavedLayout(ForgeContext* ctx) noexcept {
     g_SavedWinRectCount = 0;
     g_TablePersistCount = 0;
     g_WinCollapseCount = 0;
+    for (auto& wf : g_WindowFlags) wf = {};
+    for (auto& fw : g_FloatingWindows) fw = {};
+    ClearSavedViewports();
 }
 
 void DrawLayoutDebugOverlay(bool enabled, ForgeContext* ctx) {
     if (!enabled) return;
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c) return;
-
-    const auto& storage = c->GetStorage();
-    const auto& layout = storage.Layout();
-    const size_t count = storage.Count();
-    if (count == 0 || !layout.computedX || !layout.computedY || !layout.computedWidth || !layout.computedHeight) return;
 
     ForgeDrawList& dl = c->GetDrawList();
     ForgeFont_MSDF& font = c->GetActiveFont();
@@ -2014,27 +2404,50 @@ void DrawLayoutDebugOverlay(bool enabled, ForgeContext* ctx) {
     const uint32_t hotFill = ForgeColor(theme.accent.r, theme.accent.g, theme.accent.b, 0.16f).ToRGBA8();
     const uint32_t hotBorder = theme.accentHover.ToRGBA8();
 
-    size_t hoveredIdx = SIZE_MAX;
-    for (size_t i = 0; i < count; ++i) {
-        const float w = layout.computedWidth[i];
-        const float h = layout.computedHeight[i];
-        if (w <= 0.0f || h <= 0.0f) continue;
-        const ForgeRect r(layout.computedX[i], layout.computedY[i], w, h);
-        dl.AddBorder(r.Position(), r.Position() + r.Size(), 0.0f, 1.0f, boxCol);
-        if (r.Contains(input.mousePos)) {
-            hoveredIdx = i;
+    ForgeRect hoveredRect{};
+    ForgeID hoveredId = FORGE_INVALID_ID;
+    bool hasHovered = false;
+
+    const size_t debugCount = c->GetDebugRectCount();
+    if (debugCount > 0) {
+        const auto* rects = c->GetDebugRects();
+        for (size_t i = 0; i < debugCount; ++i) {
+            const ForgeRect r = rects[i].bounds;
+            if (r.w <= 0.0f || r.h <= 0.0f) continue;
+            dl.AddBorder(r.Position(), r.Position() + r.Size(), 0.0f, 1.0f, boxCol);
+            if (r.Contains(input.mousePos)) {
+                hoveredRect = r;
+                hoveredId = rects[i].id;
+                hasHovered = true;
+            }
+        }
+    } else {
+        // Fall back to flexbox storage when no widget bounds were recorded.
+        c->ComputeLayout(c->RootWidth(), c->RootHeight());
+        const auto& storage = c->GetStorage();
+        const auto& layout = storage.Layout();
+        const size_t count = storage.Count();
+        if (count == 0 || !layout.computedX || !layout.computedY || !layout.computedWidth || !layout.computedHeight) return;
+        for (size_t i = 0; i < count; ++i) {
+            const float w = layout.computedWidth[i];
+            const float h = layout.computedHeight[i];
+            if (w <= 0.0f || h <= 0.0f) continue;
+            const ForgeRect r(layout.computedX[i], layout.computedY[i], w, h);
+            dl.AddBorder(r.Position(), r.Position() + r.Size(), 0.0f, 1.0f, boxCol);
+            if (r.Contains(input.mousePos)) {
+                hoveredRect = r;
+                hoveredId = layout.ids ? layout.ids[i] : FORGE_INVALID_ID;
+                hasHovered = true;
+            }
         }
     }
 
-    if (hoveredIdx != SIZE_MAX) {
-        const ForgeRect r(layout.computedX[hoveredIdx], layout.computedY[hoveredIdx],
-                          layout.computedWidth[hoveredIdx], layout.computedHeight[hoveredIdx]);
-        const ForgeID elemId = layout.ids ? layout.ids[hoveredIdx] : FORGE_INVALID_ID;
-        dl.AddRoundedRectWithBorder(r.Position(), r.Position() + r.Size(), 0.0f, hotFill, 1.5f, hotBorder);
+    if (hasHovered) {
+        dl.AddRoundedRectWithBorder(hoveredRect.Position(), hoveredRect.Position() + hoveredRect.Size(), 0.0f, hotFill, 1.5f, hotBorder);
 
         char tip[128];
         std::snprintf(tip, sizeof(tip), "ID 0x%llX  |  %.0f,%.0f  %.0fx%.0f",
-                      static_cast<unsigned long long>(elemId), r.x, r.y, r.w, r.h);
+                      static_cast<unsigned long long>(hoveredId), hoveredRect.x, hoveredRect.y, hoveredRect.w, hoveredRect.h);
         const ForgeVec2 ts = font.MeasureText(tip, 11.0f);
         ForgeVec2 tp = input.mousePos + ForgeVec2(14.0f, 14.0f);
         const float vpW = c->RootWidth();
@@ -2045,6 +2458,91 @@ void DrawLayoutDebugOverlay(bool enabled, ForgeContext* ctx) {
                                     ScaleAlpha(theme.panelBg, 0.96f).ToRGBA8(), 1.0f, theme.border.ToRGBA8());
         font.AppendTextToDrawList(&dl, tip, tp + ForgeVec2(6.0f, 4.0f), 11.0f, theme.textPrimary.ToRGBA8());
     }
+}
+
+void RegisterSavedViewport(const ForgeSavedViewportEntry& entry) noexcept {
+    if (!entry.valid || entry.id == FORGE_MAIN_VIEWPORT_ID) return;
+    for (size_t i = 0; i < g_SavedViewportCount; ++i) {
+        if (g_SavedViewports[i].id == entry.id) {
+            g_SavedViewports[i] = entry;
+            return;
+        }
+    }
+    if (g_SavedViewportCount < FORGE_MAX_VIEWPORTS) {
+        g_SavedViewports[g_SavedViewportCount++] = entry;
+    }
+}
+
+size_t GetSavedViewportCount() noexcept {
+    return g_SavedViewportCount;
+}
+
+const ForgeSavedViewportEntry* GetSavedViewportAt(size_t index) noexcept {
+    return (index < g_SavedViewportCount) ? &g_SavedViewports[index] : nullptr;
+}
+
+void RegisterSavedWindowViewport(std::string_view windowName, ForgeViewportID vpId) noexcept {
+    for (size_t i = 0; i < g_SavedWinViewportCount; ++i) {
+        if (std::string_view(g_SavedWinViewports[i].name) == windowName) {
+            g_SavedWinViewports[i].vpId = vpId;
+            return;
+        }
+    }
+    if (g_SavedWinViewportCount < MAX_DOCK_WINDOWS) {
+        CopyStringView(g_SavedWinViewports[g_SavedWinViewportCount].name, sizeof(g_SavedWinViewports[0].name), windowName);
+        g_SavedWinViewports[g_SavedWinViewportCount].vpId = vpId;
+        g_SavedWinViewportCount++;
+    }
+}
+
+bool GetSavedWindowViewport(std::string_view windowName, ForgeViewportID* outVpId) noexcept {
+    if (!outVpId) return false;
+    for (size_t i = 0; i < g_SavedWinViewportCount; ++i) {
+        if (std::string_view(g_SavedWinViewports[i].name) == windowName) {
+            *outVpId = g_SavedWinViewports[i].vpId;
+            return true;
+        }
+    }
+    return false;
+}
+
+void ClearSavedViewports() noexcept {
+    for (auto& v : g_SavedViewports) v = {};
+    g_SavedViewportCount = 0;
+    for (auto& w : g_SavedWinViewports) w = {};
+    g_SavedWinViewportCount = 0;
+}
+
+size_t GetDockNodeWindows(uint32_t nodeId, const char** outNames, size_t maxNames) noexcept {
+    if (nodeId == 0) return 0;
+    size_t count = 0;
+    for (size_t i = 0; i < g_DockWindowCount; ++i) {
+        if (g_DockWindows[i].nodeId == nodeId) {
+            if (outNames && count < maxNames) outNames[count] = g_DockWindows[i].name;
+            count++;
+        }
+    }
+    return count;
+}
+
+static void CollectLeavesImpl(uint32_t nodeId, uint32_t* outLeafIds, size_t maxLeaves, size_t* outCount) noexcept {
+    if (nodeId == 0 || !outCount) return;
+    const ForgeDockNodeInfo* node = FindDockNode(nodeId);
+    if (!node || !node->active) return;
+    if (node->splitDir != ForgeSplitDir::None && node->childA != 0 && node->childB != 0) {
+        CollectLeavesImpl(node->childA, outLeafIds, maxLeaves, outCount);
+        CollectLeavesImpl(node->childB, outLeafIds, maxLeaves, outCount);
+        return;
+    }
+    if (outLeafIds && *outCount < maxLeaves) {
+        outLeafIds[*outCount] = node->id;
+    }
+    (*outCount)++;
+}
+
+void GetDockNodeLeaves(uint32_t rootId, uint32_t* outLeafIds, size_t maxLeaves, size_t* outCount) noexcept {
+    if (outCount) *outCount = 0;
+    CollectLeavesImpl(rootId, outLeafIds, maxLeaves, outCount);
 }
 
 size_t SaveLayoutToMemory(char* outBuffer, size_t bufferCapacity, ForgeContext*) noexcept {
@@ -2082,6 +2580,25 @@ size_t SaveLayoutToMemory(char* outBuffer, size_t bufferCapacity, ForgeContext*)
         int w = snprintf(outBuffer + offset, bufferCapacity - offset,
                          "WinCollapsed=%s,%d,%.1f\n",
                          g_WinCollapse[i].name, g_WinCollapse[i].collapsed ? 1 : 0, g_WinCollapse[i].expandedH);
+        if (w > 0 && offset + static_cast<size_t>(w) < bufferCapacity) {
+            offset += static_cast<size_t>(w);
+        }
+    }
+    for (size_t i = 0; i < g_SavedViewportCount; ++i) {
+        const auto& v = g_SavedViewports[i];
+        if (!v.valid) continue;
+        int w = snprintf(outBuffer + offset, bufferCapacity - offset,
+                         "Viewport=%u,%u,%.1f,%.1f,%.1f,%.1f,%.3f,%.3f,%d\n",
+                         v.id, v.dockSpaceId, v.screenRect.x, v.screenRect.y,
+                         v.screenRect.w, v.screenRect.h, v.dpiScale.x, v.dpiScale.y, v.monitorIndex);
+        if (w > 0 && offset + static_cast<size_t>(w) < bufferCapacity) {
+            offset += static_cast<size_t>(w);
+        }
+    }
+    for (size_t i = 0; i < g_SavedWinViewportCount; ++i) {
+        int w = snprintf(outBuffer + offset, bufferCapacity - offset,
+                         "WinViewport=%s,%u\n",
+                         g_SavedWinViewports[i].name, g_SavedWinViewports[i].vpId);
         if (w > 0 && offset + static_cast<size_t>(w) < bufferCapacity) {
             offset += static_cast<size_t>(w);
         }
@@ -2139,6 +2656,21 @@ bool LoadLayoutFromMemory(std::string_view data, ForgeContext*) noexcept {
             if (sscanf(lineBuf + 13, "%47[^,],%d,%f", name, &col, &expH) == 3) {
                 SetWindowCollapsed(name, col != 0, expH);
             }
+        } else if (std::strncmp(lineBuf, "Viewport=", 9) == 0) {
+            ForgeSavedViewportEntry ve{};
+            if (sscanf(lineBuf + 9, "%u,%u,%f,%f,%f,%f,%f,%f,%d",
+                       &ve.id, &ve.dockSpaceId, &ve.screenRect.x, &ve.screenRect.y,
+                       &ve.screenRect.w, &ve.screenRect.h, &ve.dpiScale.x, &ve.dpiScale.y,
+                       &ve.monitorIndex) == 9) {
+                ve.valid = true;
+                RegisterSavedViewport(ve);
+            }
+        } else if (std::strncmp(lineBuf, "WinViewport=", 12) == 0) {
+            char name[48] = {};
+            uint32_t vpId = 0;
+            if (sscanf(lineBuf + 12, "%47[^,],%u", name, &vpId) == 2) {
+                RegisterSavedWindowViewport(name, static_cast<ForgeViewportID>(vpId));
+            }
         } else if (std::strncmp(lineBuf, "Table=", 6) == 0) {
             unsigned long long tid = 0;
             int32_t cols = 0;
@@ -2185,6 +2717,1031 @@ bool LoadIniSettingsFromDisk(const char* filename, ForgeContext* ctx) noexcept {
     std::fclose(f);
     buf[n] = '\0';
     return LoadLayoutFromMemory(std::string_view(buf, n), ctx);
+}
+
+// -----------------------------------------------------------------------------
+// Multi-Viewport Docking Coordinator
+// -----------------------------------------------------------------------------
+void ForgeViewportCoordinator::Initialize(ForgeViewportManager* mgr, ForgeContext* mainCtx,
+                                          uint32_t mainDockSpaceId,
+                                          const ForgeViewportHostCallbacks& callbacks) noexcept {
+    m_mgr = mgr;
+    m_mainCtx = mainCtx;
+    m_mainDockSpaceId = (mainDockSpaceId != 0) ? mainDockSpaceId : 1u;
+    m_cb = callbacks;
+    m_drag = {};
+    m_lastTrackedWinId = FORGE_INVALID_ID;
+}
+
+void ForgeViewportCoordinator::Shutdown() noexcept {
+    if (m_mgr) {
+        for (size_t i = 1; i < FORGE_MAX_VIEWPORTS; ++i) {
+            if (const auto* entry = m_mgr->GetEntryAtSlot(i)) {
+                DestroySecondaryContext(entry->id);
+            }
+        }
+        m_mgr->DestroyAllSecondary();
+    }
+    for (auto& s : m_ctxSlots) s = {};
+    for (auto& w : m_winVps) w = {};
+    for (auto& t : m_tabStates) t = {};
+    for (auto& sc : m_scrollStates) sc = {};
+    m_drag = {};
+}
+
+ForgeViewportID ForgeViewportCoordinator::GetWindowViewport(std::string_view title) const noexcept {
+    for (const auto& e : m_winVps) {
+        if (e.valid && std::string_view(e.name) == title) return e.vpId;
+    }
+    return FORGE_MAIN_VIEWPORT_ID;
+}
+
+void ForgeViewportCoordinator::SetWindowFlags(std::string_view title, ForgeWindowFlags flags) noexcept {
+    if (title.empty()) return;
+    SetDockWindowFlags(title, flags);
+    for (auto& e : m_winVps) {
+        if (e.valid && std::string_view(e.name) == title) {
+            e.flags = flags;
+            return;
+        }
+    }
+    for (auto& e : m_winVps) {
+        if (!e.valid) {
+            CopyStringView(e.name, sizeof(e.name), title);
+            e.vpId = FORGE_MAIN_VIEWPORT_ID;
+            e.flags = flags;
+            e.valid = true;
+            return;
+        }
+    }
+}
+
+ForgeWindowFlags ForgeViewportCoordinator::GetWindowFlags(std::string_view title) const noexcept {
+    for (const auto& e : m_winVps) {
+        if (e.valid && std::string_view(e.name) == title) return e.flags;
+    }
+    return GetDockWindowFlags(title);
+}
+
+bool ForgeViewportCoordinator::IsViewportResizable(ForgeViewportID vpId) const noexcept {
+    if (!m_mgr) return false;
+    const auto* entry = m_mgr->Find(vpId);
+    if (!entry || !entry->resizable) return false;
+    for (const auto& w : m_winVps) {
+        if (w.valid && w.vpId == vpId && HasWindowFlag(w.flags, ForgeWindowFlags::NoResize)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ForgeViewportCoordinator::IsWindowDetached(std::string_view title) const noexcept {
+    return GetWindowViewport(title) != FORGE_MAIN_VIEWPORT_ID;
+}
+
+void ForgeViewportCoordinator::SetWindowViewportInternal(std::string_view title, ForgeViewportID vpId) noexcept {
+    for (auto& e : m_winVps) {
+        if (e.valid && std::string_view(e.name) == title) {
+            e.vpId = vpId;
+            return;
+        }
+    }
+    for (auto& e : m_winVps) {
+        if (!e.valid) {
+            CopyStringView(e.name, sizeof(e.name), title);
+            e.vpId = vpId;
+            e.valid = true;
+            return;
+        }
+    }
+}
+
+size_t ForgeViewportCoordinator::CountWindowsInViewport(ForgeViewportID vpId) const noexcept {
+    if (vpId == FORGE_MAIN_VIEWPORT_ID) {
+        size_t n = 0;
+        for (const auto& e : m_winVps) {
+            if (e.valid && e.vpId == FORGE_MAIN_VIEWPORT_ID) n++;
+        }
+        return n;
+    }
+    size_t n = 0;
+    for (const auto& e : m_winVps) {
+        if (e.valid && e.vpId == vpId) n++;
+    }
+    return n;
+}
+
+ForgeContext* ForgeViewportCoordinator::GetSecondaryContext(ForgeViewportID vpId) const noexcept {
+    for (const auto& s : m_ctxSlots) {
+        if (s.active && s.vpId == vpId) return s.ctx;
+    }
+    return nullptr;
+}
+
+ForgeContext* ForgeViewportCoordinator::GetOrFindContext(ForgeViewportID vpId) const noexcept {
+    if (vpId == FORGE_MAIN_VIEWPORT_ID) return m_mainCtx;
+    return GetSecondaryContext(vpId);
+}
+
+void ForgeViewportCoordinator::DestroySecondaryContext(ForgeViewportID vpId) noexcept {
+    for (auto& s : m_ctxSlots) {
+        if (s.active && s.vpId == vpId) {
+            if (m_cb.onDestroyContext && s.ctx) {
+                m_cb.onDestroyContext(m_cb.userData, vpId, s.ctx);
+            }
+            s = {};
+            return;
+        }
+    }
+}
+
+uint32_t ForgeViewportCoordinator::GetDockSpaceIdForViewport(ForgeViewportID vpId) const noexcept {
+    if (vpId == FORGE_MAIN_VIEWPORT_ID) return m_mainDockSpaceId;
+    if (m_mgr) {
+        if (const auto* e = m_mgr->Find(vpId)) {
+            if (e->dockSpaceId != 0) return e->dockSpaceId;
+        }
+    }
+    return FORGE_VIEWPORT_DOCKSPACE_BASE + vpId;
+}
+
+int32_t* ForgeViewportCoordinator::GetTabIndexSlot(uint32_t nodeId) noexcept {
+    for (auto& t : m_tabStates) {
+        if (t.valid && t.nodeId == nodeId) return &t.activeIdx;
+    }
+    for (auto& t : m_tabStates) {
+        if (!t.valid) {
+            t.nodeId = nodeId;
+            t.activeIdx = 0;
+            t.valid = true;
+            return &t.activeIdx;
+        }
+    }
+    return nullptr;
+}
+
+ForgeViewportCoordinator::PanelScrollState* ForgeViewportCoordinator::GetScrollSlot(std::string_view title) noexcept {
+    for (auto& sc : m_scrollStates) {
+        if (sc.valid && std::string_view(sc.name) == title) return &sc;
+    }
+    for (auto& sc : m_scrollStates) {
+        if (!sc.valid) {
+            CopyStringView(sc.name, sizeof(sc.name), title);
+            sc.scrollY = 0.0f;
+            sc.lastContentH = 0.0f;
+            sc.valid = true;
+            return &sc;
+        }
+    }
+    return nullptr;
+}
+
+bool ForgeViewportCoordinator::QueryCursorAndButton(ForgeVec2* outScreenPos, bool* outLeftDown) const noexcept {
+    if (!m_mgr) return false;
+    bool havePos = false;
+    bool backendHasGlobalCursor = false;
+    bool leftDown = false;
+    if (const auto* be = m_mgr->GetBackend()) {
+        ForgeVec2 dummy{};
+        if (be->GetGlobalCursorPos(outScreenPos ? outScreenPos : &dummy)) {
+            havePos = true;
+            backendHasGlobalCursor = true;
+        }
+        leftDown = be->IsPrimaryMouseDown();
+    }
+    // Fallback for headless backends that feed only ForgeContext input.
+    if (!backendHasGlobalCursor) {
+        ForgeContext* refCtx = GetOrFindContext(m_drag.active ? m_drag.draggedVpId : FORGE_MAIN_VIEWPORT_ID);
+        if (!refCtx) refCtx = m_mainCtx;
+        if (refCtx) {
+            const ForgeViewportID refVp = m_drag.active ? m_drag.draggedVpId : FORGE_MAIN_VIEWPORT_ID;
+            if (outScreenPos) *outScreenPos = m_mgr->LocalToScreen(refVp, refCtx->GetInput().mousePos);
+            leftDown = leftDown || refCtx->GetInput().mouseDown[0];
+            havePos = true;
+        }
+    }
+    if (outLeftDown) *outLeftDown = leftDown;
+    return havePos;
+}
+
+void ForgeViewportCoordinator::CollectLeafNodes(uint32_t nodeId, uint32_t* outLeafIds, size_t maxLeaves, size_t* outCount) const noexcept {
+    GetDockNodeLeaves(nodeId, outLeafIds, maxLeaves, outCount);
+}
+
+size_t ForgeViewportCoordinator::CollectNodeWindows(uint32_t nodeId, const char** outNames, size_t maxNames) const noexcept {
+    return GetDockNodeWindows(nodeId, outNames, maxNames);
+}
+
+bool ForgeViewportCoordinator::BeginDetachedWindowDrag(ForgeViewportID vpId, std::string_view title,
+                                                       const ForgeVec2& grabOffset) noexcept {
+    if (!m_mgr || vpId == FORGE_MAIN_VIEWPORT_ID) return false;
+    m_drag = {};
+    m_drag.active = true;
+    m_drag.isResizing = false;
+    m_drag.draggedVpId = vpId;
+    m_drag.sourceVpId = vpId;
+    m_drag.grabOffset = grabOffset;
+    CopyStringView(m_drag.windowTitle, sizeof(m_drag.windowTitle), title);
+    m_mgr->NotifyFocused(vpId);
+    return true;
+}
+
+bool ForgeViewportCoordinator::BeginDetachedWindowResize(ForgeViewportID vpId, uint8_t edgeMask,
+                                                         const ForgeVec2& cursorScreenPos,
+                                                         const ForgeRect& startRect) noexcept {
+    if (!m_mgr || vpId == FORGE_MAIN_VIEWPORT_ID || edgeMask == 0 || !IsViewportResizable(vpId)) return false;
+    m_drag = {};
+    m_drag.active = true;
+    m_drag.isResizing = true;
+    m_drag.resizeEdgeMask = edgeMask;
+    m_drag.draggedVpId = vpId;
+    m_drag.sourceVpId = vpId;
+    m_drag.resizeStartCursor = cursorScreenPos;
+    m_drag.resizeStartRect = startRect;
+    m_mgr->NotifyFocused(vpId);
+    return true;
+}
+
+bool ForgeViewportCoordinator::TearOffWindow(std::string_view title, const ForgeVec2& screenPos,
+                                             const ForgeVec2& size, bool beginDrag,
+                                             const ForgeVec2& grabOffset) noexcept {
+    if (!m_mgr || title.empty()) return false;
+    const ForgeViewportID prevVp = GetWindowViewport(title);
+
+    ForgeViewportDesc desc{};
+    desc.pos = screenPos;
+    desc.size = ForgeVec2(std::max(240.0f, size.x), std::max(160.0f, size.y));
+    char titleBuf[64] = {};
+    CopyStringView(titleBuf, sizeof(titleBuf), title);
+    desc.title = titleBuf;
+    desc.focused = true;
+    desc.decorated = false;
+    desc.topMost = true;
+    desc.resizable = !HasWindowFlag(GetWindowFlags(title), ForgeWindowFlags::NoResize);
+
+    const ForgeViewportID newId = m_mgr->CreateSecondaryViewport(desc, ForgeVec2(1.0f, 1.0f));
+    if (newId == FORGE_MAIN_VIEWPORT_ID) return false;
+
+    ForgeContext* secCtx = nullptr;
+    if (m_cb.onCreateContext) {
+        secCtx = m_cb.onCreateContext(m_cb.userData, newId, desc);
+    }
+    if (secCtx) {
+        for (auto& s : m_ctxSlots) {
+            if (!s.active) {
+                s.vpId = newId;
+                s.ctx = secCtx;
+                s.active = true;
+                break;
+            }
+        }
+        secCtx->SetRootDimensions(desc.size.x, desc.size.y);
+        secCtx->SetActiveDockSpaceId(GetDockSpaceIdForViewport(newId));
+        if (m_mainCtx) {
+            secCtx->SetTheme(m_mainCtx->GetTheme());
+        }
+    }
+
+    if (m_mgr->GetBackend()) {
+        ForgeVec2 pos = desc.pos, sz = desc.size, dpi(1.0f, 1.0f);
+        if (m_mgr->GetBackend()->GetViewportGeometry(newId, &pos, &sz, &dpi)) {
+            m_mgr->SyncViewportGeometry(newId, pos, sz, dpi, m_mgr->GetBackend()->GetViewportMonitorIndex(newId));
+        }
+    }
+
+    // Detach from the source dock node and collapse empty splits.
+    const uint32_t prevNodeId = GetWindowDockNode(title, GetOrFindContext(prevVp));
+    if (prevNodeId != 0) {
+        const uint32_t prevRootId = FindDockRootId(prevNodeId);
+        UndockWindow(title, GetOrFindContext(prevVp));
+        if (prevRootId != 0) CollapseEmptyDockNodes(prevRootId, GetOrFindContext(prevVp));
+    }
+
+    // Clear source capture before transferring drag ownership.
+    if (ForgeContext* srcCtx = GetOrFindContext(prevVp)) {
+        srcCtx->GetInput().activeId = FORGE_INVALID_ID;
+        srcCtx->GetInput().mouseDown[0] = false;
+    }
+
+    // Bind the torn-off panel to the new viewport root DockSpace.
+    const uint32_t newRootId = GetDockSpaceIdForViewport(newId);
+    DockBuilderAddNode(newRootId, secCtx);
+    DockBuilderSetNodeSize(newRootId, desc.size, secCtx);
+    if (auto* rn = FindDockNode(newRootId)) {
+        RecomputeDockBounds(rn, ForgeRect(0.0f, 0.0f, desc.size.x, desc.size.y));
+    }
+    DockBuilderDockWindow(title, newRootId, secCtx);
+    SetWindowViewportInternal(title, newId);
+    m_mgr->NotifyFocused(newId);
+
+    if (beginDrag) {
+        m_drag = {};
+        m_drag.active = true;
+        m_drag.isResizing = false;
+        m_drag.draggedVpId = newId;
+        m_drag.sourceVpId = prevVp;
+        m_drag.grabOffset = grabOffset;
+        CopyStringView(m_drag.windowTitle, sizeof(m_drag.windowTitle), title);
+    }
+
+    RemoveEmptySecondaryViewports();
+    return true;
+}
+
+bool ForgeViewportCoordinator::DockWindowToViewport(std::string_view title, ForgeViewportID targetVpId,
+                                                    uint32_t targetLeafId, ForgeDockDropZone zone,
+                                                    float splitRatio) noexcept {
+    if (!m_mgr || targetLeafId == 0 || zone == ForgeDockDropZone::None) return false;
+    const ForgeViewportID prevVp = GetWindowViewport(title);
+    const uint32_t targetRootId = GetDockSpaceIdForViewport(targetVpId);
+    ForgeContext* targetCtx = GetOrFindContext(targetVpId);
+
+    // Detach only the specified panel.
+    const uint32_t prevNodeId = GetWindowDockNode(title, GetOrFindContext(prevVp));
+    if (prevNodeId != 0) {
+        const uint32_t prevRootId = FindDockRootId(prevNodeId);
+        UndockWindow(title, GetOrFindContext(prevVp));
+        if (prevRootId != 0) CollapseEmptyDockNodes(prevRootId, GetOrFindContext(prevVp));
+    }
+
+    uint32_t leaf = targetLeafId;
+    if (!FindDockNode(leaf)) {
+        leaf = targetRootId;
+        if (!FindDockNode(leaf)) DockBuilderAddNode(leaf, targetCtx);
+    }
+
+    const uint32_t dockedNode = DockWindowAt(title, leaf, zone, splitRatio, targetCtx);
+    if (dockedNode == 0) return false;
+
+    SetWindowViewportInternal(title, targetVpId);
+    if (targetCtx) {
+        targetCtx->GetInput().activeId = FORGE_INVALID_ID;
+        targetCtx->GetInput().mouseDown[0] = false;
+    }
+    if (m_mgr->GetBackend()) {
+        m_mgr->GetBackend()->FocusViewport(targetVpId);
+    }
+    m_mgr->NotifyFocused(targetVpId);
+    RemoveEmptySecondaryViewports();
+    return true;
+}
+
+bool ForgeViewportCoordinator::ReattachWindowToMain(std::string_view title,
+                                                    float* outX, float* outY, float* outW, float* outH) noexcept {
+    if (!m_mgr) return false;
+    const ForgeViewportID prevVp = GetWindowViewport(title);
+    if (prevVp == FORGE_MAIN_VIEWPORT_ID) return false;
+
+    if (const auto* mainVp = m_mgr->Find(FORGE_MAIN_VIEWPORT_ID)) {
+        const auto* secVp = m_mgr->Find(prevVp);
+        if (secVp) {
+            const float fMainW = std::max(240.0f, mainVp->size.x);
+            const float fMainH = std::max(160.0f, mainVp->size.y);
+            const float w = std::clamp(secVp->size.x, 220.0f, fMainW - 16.0f);
+            const float h = std::clamp(secVp->size.y, 140.0f, fMainH - 16.0f);
+            const float x = std::clamp(secVp->screenPos.x - mainVp->screenPos.x, 8.0f, std::max(8.0f, fMainW - w - 8.0f));
+            const float y = std::clamp(secVp->screenPos.y - mainVp->screenPos.y, 8.0f, std::max(8.0f, fMainH - h - 8.0f));
+            if (outX) *outX = x;
+            if (outY) *outY = y;
+            if (outW) *outW = w;
+            if (outH) *outH = h;
+        }
+    }
+
+    const uint32_t prevNodeId = GetWindowDockNode(title, GetOrFindContext(prevVp));
+    if (prevNodeId != 0) {
+        const uint32_t prevRootId = FindDockRootId(prevNodeId);
+        UndockWindow(title, GetOrFindContext(prevVp));
+        if (prevRootId != 0) CollapseEmptyDockNodes(prevRootId, GetOrFindContext(prevVp));
+    }
+
+    if (ForgeContext* secCtx = GetSecondaryContext(prevVp)) {
+        secCtx->GetInput().activeId = FORGE_INVALID_ID;
+        secCtx->GetInput().mouseDown[0] = false;
+    }
+    if (m_mainCtx) {
+        m_mainCtx->GetInput().activeId = FORGE_INVALID_ID;
+    }
+    SetWindowViewportInternal(title, FORGE_MAIN_VIEWPORT_ID);
+    RemoveEmptySecondaryViewports();
+    if (m_mgr->GetBackend()) m_mgr->GetBackend()->FocusViewport(FORGE_MAIN_VIEWPORT_ID);
+    return true;
+}
+
+void ForgeViewportCoordinator::RemoveEmptySecondaryViewports() noexcept {
+    if (!m_mgr) return;
+    ForgeViewportID toDestroy[FORGE_MAX_VIEWPORTS]{};
+    size_t destroyCount = 0;
+    for (size_t i = 1; i < FORGE_MAX_VIEWPORTS; ++i) {
+        const auto* entry = m_mgr->GetEntryAtSlot(i);
+        if (!entry) continue;
+        if (CountWindowsInViewport(entry->id) == 0) {
+            toDestroy[destroyCount++] = entry->id;
+        }
+    }
+    for (size_t i = 0; i < destroyCount; ++i) {
+        const ForgeViewportID id = toDestroy[i];
+        const uint32_t rootId = GetDockSpaceIdForViewport(id);
+        if (auto* rn = FindDockNode(rootId)) rn->active = false;
+        DestroySecondaryContext(id);
+        m_mgr->DestroyViewport(id);
+        if (m_drag.active && m_drag.draggedVpId == id) {
+            m_drag = {};
+        }
+    }
+}
+
+void ForgeViewportCoordinator::TrackMainWindowTearOff(std::string_view title, ForgeID winId,
+                                                      float* posX, float* posY, float* width, float* height,
+                                                      float tearOffMargin) noexcept {
+    if (!m_mgr || !m_mainCtx || !posX || !posY || !width || !height) return;
+    if (IsWindowDetached(title)) return;
+    const auto& input = m_mainCtx->GetInput();
+    if (input.activeId != winId || !input.mouseDown[0]) {
+        if (m_lastTrackedWinId == winId) m_lastTrackedWinId = FORGE_INVALID_ID;
+        return;
+    }
+    if (m_lastTrackedWinId != winId) {
+        m_lastTrackedWinId = winId;
+        m_lastTrackedGrabOffset = ForgeVec2(std::clamp(input.mousePos.x - *posX, 8.0f, std::max(8.0f, *width - 8.0f)),
+                                            std::clamp(input.mousePos.y - *posY, 8.0f, 36.0f));
+    }
+
+    const auto* mainVp = m_mgr->Find(FORGE_MAIN_VIEWPORT_ID);
+    if (!mainVp) return;
+    ForgeVec2 cursorScreen = m_mgr->LocalToScreen(FORGE_MAIN_VIEWPORT_ID, input.mousePos);
+    bool leftDown = input.mouseDown[0];
+    if (const auto* be = m_mgr->GetBackend()) {
+        ForgeVec2 globalPos{};
+        if (be->GetGlobalCursorPos(&globalPos)) cursorScreen = globalPos;
+        if (be->IsPrimaryMouseDown()) leftDown = true;
+    }
+    if (!leftDown) return;
+
+    const ForgeRect mainRect(mainVp->screenPos.x, mainVp->screenPos.y, mainVp->size.x, mainVp->size.y);
+    const bool outsideMain = (cursorScreen.x < mainRect.x - tearOffMargin ||
+                              cursorScreen.y < mainRect.y - tearOffMargin ||
+                              cursorScreen.x > mainRect.x + mainRect.w + tearOffMargin ||
+                              cursorScreen.y > mainRect.y + mainRect.h + tearOffMargin);
+    if (!outsideMain) return;
+
+    // Detach mid-drag while preserving grab offset in screen coordinates.
+    const ForgeVec2 targetPos = cursorScreen - m_lastTrackedGrabOffset;
+    const ForgeVec2 targetSize(std::max(300.0f, *width), std::max(220.0f, *height));
+    m_lastTrackedWinId = FORGE_INVALID_ID;
+    TearOffWindow(title, targetPos, targetSize, true, m_lastTrackedGrabOffset);
+}
+
+void ForgeViewportCoordinator::BeginSecondaryFrames() noexcept {
+    if (!m_mgr) return;
+    for (size_t i = 1; i < FORGE_MAX_VIEWPORTS; ++i) {
+        const auto* entry = m_mgr->GetEntryAtSlot(i);
+        if (!entry) continue;
+        if (ForgeContext* secCtx = GetSecondaryContext(entry->id)) {
+            secCtx->BeginFrame();
+        }
+    }
+}
+
+void ForgeViewportCoordinator::UpdateDragAndTearOff() noexcept {
+    if (!m_mgr || !m_drag.active) return;
+    ForgeVec2 cursorScreen{};
+    bool leftDown = false;
+    if (!QueryCursorAndButton(&cursorScreen, &leftDown)) return;
+
+    if (m_drag.isResizing) {
+        if (!leftDown) {
+            m_drag = {};
+            return;
+        }
+        const ForgeVec2 delta = cursorScreen - m_drag.resizeStartCursor;
+        const ForgeTheme& th = m_mainCtx ? m_mainCtx->GetTheme() : ForgeTheme::ObsidianIndigo();
+        const float minW = th.windowMinWidth;
+        const float minH = th.windowMinHeight;
+        float x = m_drag.resizeStartRect.x;
+        float y = m_drag.resizeStartRect.y;
+        float w = m_drag.resizeStartRect.w;
+        float h = m_drag.resizeStartRect.h;
+        if (m_drag.resizeEdgeMask & 1u) {
+            const float nextW = std::max(minW, m_drag.resizeStartRect.w - delta.x);
+            x = (m_drag.resizeStartRect.x + m_drag.resizeStartRect.w) - nextW;
+            w = nextW;
+        }
+        if (m_drag.resizeEdgeMask & 2u) {
+            w = std::max(minW, m_drag.resizeStartRect.w + delta.x);
+        }
+        if (m_drag.resizeEdgeMask & 4u) {
+            const float nextH = std::max(minH, m_drag.resizeStartRect.h - delta.y);
+            y = (m_drag.resizeStartRect.y + m_drag.resizeStartRect.h) - nextH;
+            h = nextH;
+        }
+        if (m_drag.resizeEdgeMask & 8u) {
+            h = std::max(minH, m_drag.resizeStartRect.h + delta.y);
+        }
+        m_mgr->SetViewportPos(m_drag.draggedVpId, ForgeVec2(x, y));
+        m_mgr->SetViewportSize(m_drag.draggedVpId, ForgeVec2(w, h));
+        return;
+    }
+
+    // Track OS window directly in global screen coordinates and evaluate compass drop zones.
+    const ForgeViewportID draggedVp = m_drag.draggedVpId;
+    if (leftDown) {
+        m_mgr->SetViewportPos(draggedVp, cursorScreen - m_drag.grabOffset);
+    }
+
+    const ForgeViewportID targetVp = m_mgr->FindViewportAtScreenPos(cursorScreen, draggedVp);
+    uint32_t dropLeaf = 0;
+    ForgeDockDropZone btnZone = ForgeDockDropZone::None;
+    if (targetVp != static_cast<ForgeViewportID>(-1)) {
+        const uint32_t targetRoot = GetDockSpaceIdForViewport(targetVp);
+        ForgeContext* targetCtx = GetOrFindContext(targetVp);
+        const ForgeVec2 localCursor = m_mgr->ScreenToLocal(targetVp, cursorScreen);
+        dropLeaf = DockFindLeafAt(targetRoot, localCursor, nullptr);
+        if (dropLeaf != 0) {
+            btnZone = HitTestDockDropZone(dropLeaf, localCursor, targetCtx);
+            if (leftDown) {
+                const ForgeRect leafRect = GetDockNodeRect(dropLeaf, targetCtx);
+                const float hdrH = targetCtx
+                    ? ((GetDockNodeWindowCount(dropLeaf) >= 2) ? targetCtx->GetTheme().dockTabBarHeight : targetCtx->GetTheme().windowHeaderHeight)
+                    : 38.0f;
+                const bool onHeader = (btnZone == ForgeDockDropZone::Center) &&
+                                      (localCursor.y <= leafRect.y + hdrH);
+                if (onHeader) {
+                    QueueDockCompassOverlayForRect(targetRoot, leafRect, btnZone, true);
+                } else {
+                    QueueDockCompassOverlay(dropLeaf, btnZone);
+                }
+            }
+        }
+    }
+
+    if (!leftDown) {
+        if (targetVp != static_cast<ForgeViewportID>(-1) && dropLeaf != 0 && btnZone != ForgeDockDropZone::None) {
+            char titleCopy[48] = {};
+            CopyStringView(titleCopy, sizeof(titleCopy), m_drag.windowTitle);
+            m_drag = {};
+            DockWindowToViewport(titleCopy, targetVp, dropLeaf, btnZone, 0.5f);
+        } else {
+            // Release outside any compass button keeps the viewport floating.
+            m_drag = {};
+        }
+    }
+}
+
+void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
+    if (!m_mgr) return;
+    ForgeViewportID activeIds[FORGE_MAX_VIEWPORTS]{};
+    size_t activeCount = 0;
+    for (size_t i = 1; i < FORGE_MAX_VIEWPORTS; ++i) {
+        if (const auto* e = m_mgr->GetEntryAtSlot(i)) {
+            activeIds[activeCount++] = e->id;
+        }
+    }
+
+    ForgeContext* prevCtx = GetCurrentContext();
+    for (size_t ai = 0; ai < activeCount; ++ai) {
+        const ForgeViewportID vpId = activeIds[ai];
+        const auto* entry = m_mgr->Find(vpId);
+        if (!entry) continue;
+        auto* be = m_mgr->GetBackend();
+        if (be && be->ShouldCloseViewport(vpId)) {
+            // Close all panels owned by this viewport (reattach to main if no close callback is bound).
+            const char* winNames[MAX_DOCK_WINDOWS]{};
+            size_t wn = 0;
+            for (const auto& w : m_winVps) {
+                if (w.valid && w.vpId == vpId && wn < MAX_DOCK_WINDOWS) winNames[wn++] = w.name;
+            }
+            for (size_t wi = 0; wi < wn; ++wi) {
+                char nm[48] = {};
+                CopyStringView(nm, sizeof(nm), winNames[wi]);
+                if (m_cb.onWindowClosed) {
+                    const uint32_t pn = GetWindowDockNode(nm, GetSecondaryContext(vpId));
+                    if (pn != 0) {
+                        const uint32_t pr = FindDockRootId(pn);
+                        UndockWindow(nm, GetSecondaryContext(vpId));
+                        if (pr != 0) CollapseEmptyDockNodes(pr, GetSecondaryContext(vpId));
+                    }
+                    SetWindowViewportInternal(nm, FORGE_MAIN_VIEWPORT_ID);
+                    m_cb.onWindowClosed(m_cb.userData, nm);
+                } else {
+                    ReattachWindowToMain(nm);
+                }
+            }
+            RemoveEmptySecondaryViewports();
+            continue;
+        }
+
+        if (be) {
+            ForgeVec2 pos = entry->screenPos, sz = entry->size, dpi = entry->dpiScale;
+            if (be->GetViewportGeometry(vpId, &pos, &sz, &dpi)) {
+                m_mgr->SyncViewportGeometry(vpId, pos, sz, dpi, be->GetViewportMonitorIndex(vpId));
+                entry = m_mgr->Find(vpId);
+            }
+        }
+        if (!entry || entry->size.x <= 40.0f || entry->size.y < 24.0f) continue;
+
+        ForgeContext* vpCtx = GetSecondaryContext(vpId);
+        if (!vpCtx) continue;
+        SetCurrentContext(vpCtx);
+        vpCtx->SetRootDimensions(entry->size.x, entry->size.y);
+        if (m_mainCtx) vpCtx->SetTheme(m_mainCtx->GetTheme());
+
+        const ForgeTheme& theme = vpCtx->GetTheme();
+        const uint32_t rootId = GetDockSpaceIdForViewport(vpId);
+        ForgeDrawList& dl = vpCtx->GetDrawList();
+        ForgeFont_MSDF& font = vpCtx->GetActiveFont();
+        ForgeInputState& input = vpCtx->GetInput();
+
+        if (input.mousePressed[0]) m_mgr->NotifyFocused(vpId);
+
+        // Viewport background and outer border.
+        const bool isFocusedOrDragged = (m_drag.active && m_drag.draggedVpId == vpId);
+        const uint32_t outerBd = isFocusedOrDragged
+            ? ScaleAlpha(theme.accent, 0.85f).ToRGBA8()
+            : theme.border.ToRGBA8();
+        dl.AddRoundedRectWithBorderGradient(
+            ForgeVec2(0.0f, 0.0f), entry->size, 6.0f,
+            theme.panelBg.ToRGBA8(), theme.background.ToRGBA8(),
+            1.0f, outerBd, ScaleAlpha(outerBd == theme.border.ToRGBA8() ? theme.border : theme.accent, 0.45f).ToRGBA8());
+
+        // Check whether a single-panel viewport is currently collapsed (disables vertical/corner resize).
+        uint32_t preLeafIds[16]{};
+        size_t preLeafCount = 0;
+        CollectLeafNodes(rootId, preLeafIds, 16, &preLeafCount);
+        bool singlePanelCollapsed = false;
+        if (preLeafCount == 1) {
+            const char* preWins[MAX_DOCK_WINDOWS]{};
+            if (CollectNodeWindows(preLeafIds[0], preWins, MAX_DOCK_WINDOWS) == 1) {
+                const ForgeWindowFlags pf = GetWindowFlags(preWins[0]);
+                singlePanelCollapsed = !HasWindowFlag(pf, ForgeWindowFlags::NoCollapse) &&
+                                       IsWindowCollapsed(preWins[0], vpCtx);
+            }
+        }
+
+        // Eight-way edge and corner resize hit-testing.
+        const bool vpAllowResize = IsViewportResizable(vpId) && !singlePanelCollapsed;
+        const float edgeGrip = theme.windowEdgeGrip;
+        const float cornerGrip = theme.windowCornerGrip;
+        const float winW = entry->size.x;
+        const float winH = entry->size.y;
+        uint8_t hoverMask = 0;
+        if (vpAllowResize) {
+            if (input.mousePos.x <= edgeGrip) hoverMask |= 1u;
+            else if (input.mousePos.x >= winW - edgeGrip) hoverMask |= 2u;
+            if (input.mousePos.y <= edgeGrip) hoverMask |= 4u;
+            else if (input.mousePos.y >= winH - edgeGrip) hoverMask |= 8u;
+            if (input.mousePos.x <= cornerGrip && input.mousePos.y <= cornerGrip) hoverMask = 1u | 4u;
+            else if (input.mousePos.x >= winW - cornerGrip && input.mousePos.y <= cornerGrip) hoverMask = 2u | 4u;
+            else if (input.mousePos.x <= cornerGrip && input.mousePos.y >= winH - cornerGrip) hoverMask = 1u | 8u;
+            else if (input.mousePos.x >= winW - cornerGrip && input.mousePos.y >= winH - cornerGrip) hoverMask = 2u | 8u;
+
+            if (!m_drag.active && hoverMask != 0 && input.activeId == FORGE_INVALID_ID) {
+                if (hoverMask == (1u | 4u) || hoverMask == (2u | 8u)) vpCtx->SetMouseCursor(ForgeMouseCursor::ResizeNWSE);
+                else if (hoverMask == (2u | 4u) || hoverMask == (1u | 8u)) vpCtx->SetMouseCursor(ForgeMouseCursor::ResizeNESW);
+                else if (hoverMask & (1u | 2u)) vpCtx->SetMouseCursor(ForgeMouseCursor::ResizeEW);
+                else vpCtx->SetMouseCursor(ForgeMouseCursor::ResizeNS);
+
+                if (input.mousePressed[0]) {
+                    ForgeVec2 curScreen = entry->screenPos + input.mousePos;
+                    if (be) be->GetGlobalCursorPos(&curScreen);
+                    BeginDetachedWindowResize(vpId, hoverMask, curScreen,
+                                              ForgeRect(entry->screenPos.x, entry->screenPos.y, winW, winH));
+                }
+            }
+        }
+
+        DockSpace(rootId, entry->size, vpCtx);
+
+        uint32_t leafIds[16]{};
+        size_t leafCount = 0;
+        CollectLeafNodes(rootId, leafIds, 16, &leafCount);
+        bool destroyedSelf = false;
+
+        for (size_t li = 0; li < leafCount; ++li) {
+            const uint32_t leafId = leafIds[li];
+            const ForgeRect leafRect = GetDockNodeRect(leafId, vpCtx);
+            const char* leafWins[MAX_DOCK_WINDOWS]{};
+            const size_t winCount = CollectNodeWindows(leafId, leafWins, MAX_DOCK_WINDOWS);
+            if (winCount == 0 || leafRect.w < 40.0f || leafRect.h < 24.0f) continue;
+
+            const char* activeWinName = leafWins[0];
+            float headerH = theme.windowHeaderHeight;
+            bool leafCollapsed = false;
+            if (winCount >= 2) {
+                headerH = theme.dockTabBarHeight;
+                int32_t* tabSlot = GetTabIndexSlot(leafId);
+                std::string_view undockedName;
+                std::string_view closedName;
+                // Each tab individually checks ForgeWindowFlags::NoClose inside DrawDockNodeTabBar.
+                const bool tabChanged = DrawDockNodeTabBar(leafId, tabSlot, &undockedName, vpCtx, &closedName);
+                if (!closedName.empty()) {
+                    char closedBuf[48] = {};
+                    CopyStringView(closedBuf, sizeof(closedBuf), closedName);
+                    SetWindowViewportInternal(closedBuf, FORGE_MAIN_VIEWPORT_ID);
+                    if (m_cb.onWindowClosed) m_cb.onWindowClosed(m_cb.userData, closedBuf);
+                    RemoveEmptySecondaryViewports();
+                    destroyedSelf = (m_mgr->Find(vpId) == nullptr);
+                    break;
+                }
+                if (tabChanged && !undockedName.empty()) {
+                    char tearBuf[48] = {};
+                    CopyStringView(tearBuf, sizeof(tearBuf), undockedName);
+                    ForgeVec2 curScreen = entry->screenPos + input.mousePos;
+                    if (be) be->GetGlobalCursorPos(&curScreen);
+                    const ForgeVec2 grab(80.0f, 16.0f);
+                    vpCtx->EndFrame();
+                    SetCurrentContext(prevCtx);
+                    TearOffWindow(tearBuf, curScreen - grab, ForgeVec2(480.0f, 520.0f), true, grab);
+                    return;
+                }
+                const int32_t idx = tabSlot ? std::clamp(*tabSlot, 0, static_cast<int32_t>(winCount) - 1) : 0;
+                activeWinName = leafWins[idx];
+
+                // Empty space to the right of tabs drags the OS window.
+                const float tabW = std::min(160.0f, std::max(64.0f, (leafRect.w - 8.0f) / static_cast<float>(winCount)));
+                const float emptyX = leafRect.x + 4.0f + tabW * static_cast<float>(winCount);
+                const ForgeRect emptyBar(emptyX, leafRect.y, std::max(0.0f, leafRect.x + leafRect.w - emptyX), headerH);
+                if (!m_drag.active && hoverMask == 0 && input.mousePressed[0] && emptyBar.Contains(input.mousePos)) {
+                    BeginDetachedWindowDrag(vpId, activeWinName, input.mousePos);
+                }
+            } else {
+                // Single-panel header handles OS window drag, optional collapse, and optional close.
+                const ForgeWindowFlags panelFlags = GetWindowFlags(activeWinName);
+                const bool panelAllowClose = !HasWindowFlag(panelFlags, ForgeWindowFlags::NoClose);
+                const bool panelAllowCollapse = !HasWindowFlag(panelFlags, ForgeWindowFlags::NoCollapse);
+                leafCollapsed = panelAllowCollapse && IsWindowCollapsed(activeWinName, vpCtx);
+
+                const ForgeRect headerRect(leafRect.x, leafRect.y, leafRect.w, headerH);
+                float nextBtnX = leafRect.x + leafRect.w - 30.0f;
+                ForgeRect closeRect{};
+                ForgeRect collapseRect{};
+                if (panelAllowClose) {
+                    closeRect = ForgeRect(nextBtnX, leafRect.y + (headerH - 22.0f) * 0.5f, 22.0f, 22.0f);
+                    nextBtnX -= 24.0f;
+                }
+                if (panelAllowCollapse) {
+                    collapseRect = ForgeRect(nextBtnX, leafRect.y + (headerH - 22.0f) * 0.5f, 22.0f, 22.0f);
+                }
+                const bool closeHovered = panelAllowClose && closeRect.Contains(input.mousePos);
+                const bool collapseHovered = panelAllowCollapse && collapseRect.Contains(input.mousePos);
+
+                dl.AddRoundedRectEx(headerRect.Position(), headerRect.Position() + headerRect.Size(), 6.0f,
+                                    leafCollapsed ? FORGE_CORNER_ALL : FORGE_CORNER_TOP, theme.panelHeader.ToRGBA8());
+                if (!leafCollapsed) {
+                    dl.AddRect(ForgeVec2(leafRect.x + 1.0f, leafRect.y + headerH - 1.0f),
+                               ForgeVec2(leafRect.x + leafRect.w - 1.0f, leafRect.y + headerH),
+                               ScaleAlpha(theme.border, 0.65f).ToRGBA8());
+                }
+                if (panelAllowCollapse) {
+                    if (collapseHovered) {
+                        dl.AddRoundedRect(collapseRect.Position(), collapseRect.Position() + collapseRect.Size(), 5.0f,
+                                          theme.widgetHover.ToRGBA8());
+                    }
+                    const ForgeVec2 mc(collapseRect.x + collapseRect.w * 0.5f, collapseRect.y + collapseRect.h * 0.5f);
+                    const uint32_t mCol = collapseHovered ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8();
+                    if (leafCollapsed) {
+                        dl.AddLine(mc + ForgeVec2(-4.0f, -2.0f), mc + ForgeVec2(0.0f, 2.5f), 1.4f, mCol);
+                        dl.AddLine(mc + ForgeVec2(0.0f, 2.5f), mc + ForgeVec2(4.0f, -2.0f), 1.4f, mCol);
+                    } else {
+                        dl.AddLine(mc + ForgeVec2(-4.5f, 0.0f), mc + ForgeVec2(4.5f, 0.0f), 1.4f, mCol);
+                    }
+                }
+                if (panelAllowClose) {
+                    if (closeHovered) {
+                        dl.AddRoundedRect(closeRect.Position(), closeRect.Position() + closeRect.Size(), 5.0f,
+                                          ScaleAlpha(theme.error, 0.30f).ToRGBA8());
+                    }
+                    const ForgeVec2 cc(closeRect.x + closeRect.w * 0.5f, closeRect.y + closeRect.h * 0.5f);
+                    const uint32_t xCol = closeHovered ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8();
+                    dl.AddLine(cc + ForgeVec2(-4.2f, -4.2f), cc + ForgeVec2(4.2f, 4.2f), 1.4f, xCol);
+                    dl.AddLine(cc + ForgeVec2(4.2f, -4.2f), cc + ForgeVec2(-4.2f, 4.2f), 1.4f, xCol);
+                }
+
+                const int btnCount = (panelAllowClose ? 1 : 0) + (panelAllowCollapse ? 1 : 0);
+                const float rightReserve = (btnCount > 0) ? (10.0f + 24.0f * static_cast<float>(btnCount)) : 16.0f;
+                const float titleRight = leafRect.x + std::max(14.0f, leafRect.w - rightReserve);
+                dl.PushClipRect(ForgeVec4(leafRect.x + 12.0f, leafRect.y, titleRight, leafRect.y + headerH));
+                font.AppendTextToDrawList(&dl, activeWinName,
+                                          ForgeVec2(leafRect.x + 14.0f, CapCenterY(font, leafRect.y, headerH, 13.0f)),
+                                          13.0f, theme.textPrimary.ToRGBA8());
+                dl.PopClipRect();
+
+                if (closeHovered && input.mousePressed[0]) {
+                    char closedBuf[48] = {};
+                    CopyStringView(closedBuf, sizeof(closedBuf), activeWinName);
+                    UndockWindow(closedBuf, vpCtx);
+                    if (rootId != 0) CollapseEmptyDockNodes(rootId, vpCtx);
+                    SetWindowViewportInternal(closedBuf, FORGE_MAIN_VIEWPORT_ID);
+                    if (m_cb.onWindowClosed) m_cb.onWindowClosed(m_cb.userData, closedBuf);
+                    RemoveEmptySecondaryViewports();
+                    destroyedSelf = (m_mgr->Find(vpId) == nullptr);
+                    break;
+                }
+                if (collapseHovered && input.mousePressed[0]) {
+                    if (!leafCollapsed) {
+                        SetWindowCollapsed(activeWinName, true, entry->size.y, vpCtx);
+                        m_mgr->SetViewportSize(vpId, ForgeVec2(entry->size.x, headerH));
+                        leafCollapsed = true;
+                    } else {
+                        float savedH = GetWindowExpandedHeight(activeWinName, vpCtx);
+                        if (savedH < theme.windowMinHeight) savedH = std::max(theme.windowMinHeight, 240.0f);
+                        SetWindowCollapsed(activeWinName, false, savedH, vpCtx);
+                        m_mgr->SetViewportSize(vpId, ForgeVec2(entry->size.x, savedH));
+                        leafCollapsed = false;
+                    }
+                    continue;
+                }
+                if (!m_drag.active && hoverMask == 0 && input.mousePressed[0] &&
+                    headerRect.Contains(input.mousePos) && !closeHovered && !collapseHovered) {
+                    BeginDetachedWindowDrag(vpId, activeWinName, input.mousePos);
+                }
+            }
+
+            if (leafCollapsed) continue;
+
+            // Resize indicator.
+            if (vpAllowResize) {
+                const uint32_t gripCol = ScaleAlpha((hoverMask == (2u | 8u)) ? theme.accentHover : theme.textMuted,
+                                                    (hoverMask == (2u | 8u)) ? 0.90f : 0.35f).ToRGBA8();
+                dl.AddLine(ForgeVec2(winW - 10.0f, winH - 3.0f), ForgeVec2(winW - 3.0f, winH - 10.0f), 1.25f, gripCol);
+                dl.AddLine(ForgeVec2(winW - 6.0f, winH - 3.0f), ForgeVec2(winW - 3.0f, winH - 6.0f), 1.25f, gripCol);
+            }
+
+            // Clipped scrollable body region.
+            const float padX = theme.windowPaddingX;
+            const float padY = theme.windowPaddingY;
+            const ForgeRect bodyRect(leafRect.x + 1.0f, leafRect.y + headerH,
+                                     std::max(1.0f, leafRect.w - 2.0f),
+                                     std::max(1.0f, leafRect.h - headerH - 1.0f));
+            PanelScrollState* sc = GetScrollSlot(activeWinName);
+            const float maxScroll = sc ? std::max(0.0f, sc->lastContentH - bodyRect.h) : 0.0f;
+            if (sc) {
+                if (input.scrollDelta.y != 0.0f && input.activeId == FORGE_INVALID_ID && bodyRect.Contains(input.mousePos)) {
+                    sc->scrollY -= input.scrollDelta.y * theme.scrollWheelStep;
+                }
+                sc->scrollY = (maxScroll > 0.0f) ? std::clamp(sc->scrollY, 0.0f, maxScroll) : 0.0f;
+            }
+            const float sbReserve = (maxScroll > 0.5f) ? 10.0f : 0.0f;
+            const float scrollOffset = sc ? sc->scrollY : 0.0f;
+            const float contentStartY = bodyRect.y + padY - scrollOffset;
+            dl.PushClipRect(ForgeVec4(bodyRect.x, bodyRect.y, bodyRect.x + bodyRect.w, bodyRect.y + bodyRect.h));
+            PushContainerLayout(bodyRect.x + padX, contentStartY, std::max(40.0f, bodyRect.w - padX * 2.0f - sbReserve), theme.itemSpacing, false);
+            if (m_cb.onRenderWindowBody) {
+                m_cb.onRenderWindowBody(m_cb.userData, *vpCtx, activeWinName,
+                                        ForgeRect(bodyRect.x, bodyRect.y, bodyRect.w - sbReserve, bodyRect.h),
+                                        vpId, entry->dpiScale);
+            }
+            const float endY = GetLayoutCursor().y;
+            PopContainerLayout();
+            dl.PopClipRect();
+            if (sc) {
+                const float used = (endY > contentStartY) ? (endY - contentStartY) : 0.0f;
+                sc->lastContentH = padY * 2.0f + used;
+            }
+            if (maxScroll > 0.5f && sc && bodyRect.h > 16.0f) {
+                const float trackW = 6.0f;
+                const float trackX = bodyRect.x + bodyRect.w - trackW - 6.0f;
+                const float trackY = bodyRect.y + 4.0f;
+                const float trackH = bodyRect.h - 8.0f;
+                const float ratio = std::clamp(bodyRect.h / sc->lastContentH, 0.0f, 1.0f);
+                const float thumbH = std::max(std::min(24.0f, trackH), trackH * ratio);
+                const float thumbY = trackY + (sc->scrollY / maxScroll) * std::max(0.0f, trackH - thumbH);
+                dl.AddRoundedRect(ForgeVec2(trackX, trackY), ForgeVec2(trackX + trackW, trackY + trackH), 3.0f,
+                                  ScaleAlpha(theme.widgetBase, 0.55f).ToRGBA8());
+                dl.AddRoundedRect(ForgeVec2(trackX, thumbY), ForgeVec2(trackX + trackW, thumbY + thumbH), 3.0f,
+                                  ScaleAlpha(theme.textMuted, 0.70f).ToRGBA8());
+            }
+        }
+
+        if (destroyedSelf) {
+            SetCurrentContext(prevCtx);
+            continue;
+        }
+
+        FlushDockCompassOverlay(vpCtx);
+        if (be) be->SetViewportCursor(vpId, vpCtx->GetMouseCursor());
+
+        vpCtx->EndFrame();
+        if (be) {
+            be->RenderViewport(vpId, &vpCtx->GetDrawList());
+            be->SwapViewportBuffers(vpId);
+        }
+    }
+    SetCurrentContext(prevCtx);
+}
+
+void ForgeViewportCoordinator::ResetToMain() noexcept {
+    if (!m_mgr) return;
+    for (auto& w : m_winVps) {
+        if (w.valid && w.vpId != FORGE_MAIN_VIEWPORT_ID) {
+            w.vpId = FORGE_MAIN_VIEWPORT_ID;
+        }
+    }
+    for (size_t i = 1; i < FORGE_MAX_VIEWPORTS; ++i) {
+        if (const auto* entry = m_mgr->GetEntryAtSlot(i)) {
+            DestroySecondaryContext(entry->id);
+        }
+    }
+    m_mgr->DestroyAllSecondary();
+    for (auto& t : m_tabStates) t = {};
+    m_drag = {};
+    if (m_mainCtx) {
+        m_mainCtx->GetInput().activeId = FORGE_INVALID_ID;
+        ClearSavedLayout(m_mainCtx);
+    }
+}
+
+void ForgeViewportCoordinator::SyncPersistenceSnapshot() const noexcept {
+    ClearSavedViewports();
+    if (!m_mgr) return;
+    for (size_t i = 1; i < FORGE_MAX_VIEWPORTS; ++i) {
+        const auto* e = m_mgr->GetEntryAtSlot(i);
+        if (!e) continue;
+        ForgeSavedViewportEntry sv{};
+        sv.id = e->id;
+        sv.dockSpaceId = e->dockSpaceId;
+        sv.screenRect = ForgeRect(e->screenPos.x, e->screenPos.y, e->size.x, e->size.y);
+        sv.dpiScale = e->dpiScale;
+        sv.monitorIndex = e->monitorIndex;
+        sv.valid = true;
+        RegisterSavedViewport(sv);
+    }
+    for (const auto& w : m_winVps) {
+        if (w.valid && w.vpId != FORGE_MAIN_VIEWPORT_ID) {
+            RegisterSavedWindowViewport(w.name, w.vpId);
+        }
+    }
+}
+
+void ForgeViewportCoordinator::RestoreSavedViewports() noexcept {
+    if (!m_mgr) return;
+    for (size_t i = 1; i < FORGE_MAX_VIEWPORTS; ++i) {
+        if (const auto* entry = m_mgr->GetEntryAtSlot(i)) {
+            DestroySecondaryContext(entry->id);
+        }
+    }
+    m_mgr->DestroyAllSecondary();
+
+    const size_t vpCount = GetSavedViewportCount();
+    for (size_t i = 0; i < vpCount; ++i) {
+        const auto* sv = GetSavedViewportAt(i);
+        if (!sv || !sv->valid || sv->id == FORGE_MAIN_VIEWPORT_ID) continue;
+        ForgeViewportDesc desc{};
+        desc.id = sv->id;
+        desc.pos = sv->screenRect.Position();
+        desc.size = ForgeVec2(std::max(240.0f, sv->screenRect.w), std::max(160.0f, sv->screenRect.h));
+        desc.title = "ForgeUI Viewport";
+        desc.decorated = false;
+        desc.topMost = true;
+        desc.focused = false;
+        desc.resizable = true;
+        for (size_t wi = 0; wi < g_SavedWinViewportCount; ++wi) {
+            if (g_SavedWinViewports[wi].vpId == sv->id &&
+                HasWindowFlag(GetWindowFlags(g_SavedWinViewports[wi].name), ForgeWindowFlags::NoResize)) {
+                desc.resizable = false;
+                break;
+            }
+        }
+        const ForgeViewportID created = m_mgr->CreateSecondaryViewport(desc, sv->dpiScale, sv->dockSpaceId, sv->monitorIndex);
+        if (created == FORGE_MAIN_VIEWPORT_ID) continue;
+        ForgeContext* secCtx = m_cb.onCreateContext ? m_cb.onCreateContext(m_cb.userData, created, desc) : nullptr;
+        if (secCtx) {
+            for (auto& s : m_ctxSlots) {
+                if (!s.active) {
+                    s.vpId = created;
+                    s.ctx = secCtx;
+                    s.active = true;
+                    break;
+                }
+            }
+            secCtx->SetRootDimensions(desc.size.x, desc.size.y);
+            secCtx->SetActiveDockSpaceId(sv->dockSpaceId != 0 ? sv->dockSpaceId : (FORGE_VIEWPORT_DOCKSPACE_BASE + created));
+            if (m_mainCtx) secCtx->SetTheme(m_mainCtx->GetTheme());
+        }
+    }
+
+    for (size_t i = 0; i < g_SavedWinViewportCount; ++i) {
+        const auto& sw = g_SavedWinViewports[i];
+        if (sw.vpId != FORGE_MAIN_VIEWPORT_ID && m_mgr->Find(sw.vpId)) {
+            SetWindowViewportInternal(sw.name, sw.vpId);
+        } else {
+            SetWindowViewportInternal(sw.name, FORGE_MAIN_VIEWPORT_ID);
+        }
+    }
+    RemoveEmptySecondaryViewports();
+}
+
+bool ForgeViewportCoordinator::SaveIniToDisk(const char* filename) noexcept {
+    SyncPersistenceSnapshot();
+    return SaveIniSettingsToDisk(filename, m_mainCtx);
+}
+
+bool ForgeViewportCoordinator::LoadIniFromDisk(const char* filename) noexcept {
+    if (!filename) return false;
+    ClearSavedLayout(m_mainCtx);
+    if (!LoadIniSettingsFromDisk(filename, m_mainCtx)) return false;
+    RestoreSavedViewports();
+    return true;
 }
 
 } // namespace forge

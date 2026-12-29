@@ -52,6 +52,7 @@ void ForgeContext::BeginFrame() noexcept {
     m_scaleStack[0] = 1.0f;
     m_mouseCursor = ForgeMouseCursor::Arrow;
     m_lastItem = {};
+    m_debugRectCount = 0;
     m_focusNextOffset = -1;
 }
 
@@ -147,6 +148,7 @@ void ForgeContext::RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hove
     if (focusable && !IsDisabled()) {
         m_nav.RegisterItem(id, bounds);
     }
+    RecordDebugRect(id, bounds);
 }
 
 bool ForgeContext::ConsumeKeyboardFocusRequest(ForgeID id) noexcept {

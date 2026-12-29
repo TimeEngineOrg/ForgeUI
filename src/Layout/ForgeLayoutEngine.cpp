@@ -117,7 +117,7 @@ uint32_t ForgeLayoutEngine::ComputeLayoutIncremental(ForgeStorage& storage, floa
         }
     }
 
-    // Check if root itself is clean — early exit in O(1)!
+    // Exit in O(1) when root and all descendants are clean.
     const bool rootDirty = (dirty[0] != ForgeDirtyFlags::Clean);
     if (!rootDirty && processed == 0) {
         return 0;

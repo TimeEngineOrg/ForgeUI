@@ -57,6 +57,13 @@ struct ForgeTheme {
     float windowCornerGrip{14.0f};
     float scrollWheelStep{28.0f};
 
+    // Docking chrome metrics (zero overhead; read directly by docking helpers & viewports).
+    float dockTabBarHeight{26.0f};
+    float dockEdgeDropRatio{0.25f};
+    float dockCompassBtnSize{24.0f};
+    float dockCompassOffset{28.0f};
+    float dockDragThreshold{10.0f};
+
     ForgeColor focusRingColor{0.506f, 0.549f, 0.973f, 0.90f};
     float focusRingThickness{2.0f};
     float focusRingOffset{2.0f};

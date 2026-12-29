@@ -5,6 +5,7 @@
 #include "ForgeUI/Render/ForgeViewportManager.h"
 #include <string>
 #include <functional>
+#include <memory>
 
 extern void RegisterTest(const std::string& name, std::function<bool()> func);
 #define FORGE_TEST(name) \
@@ -179,11 +180,15 @@ FORGE_TEST(Widgets_ScrollViewClipping) {
     ctx.BeginFrame();
     forge::ForgeInputState& input = ctx.GetInput();
     input.mousePos = forge::ForgeVec2(50.0f, 50.0f);
-    input.scrollDelta = forge::ForgeVec2(0.0f, 2.0f);
+    input.scrollDelta = forge::ForgeVec2(0.0f, -2.0f);
 
     bool ok = forge::BeginScrollView("ScrollView1", forge::ForgeDimension::Px(200.0f), forge::ForgeDimension::Px(300.0f), &scrollY);
     if (!ok) return false;
-    if (scrollY != 40.0f) return false;
+    const float expectedScroll = 2.0f * ctx.GetTheme().scrollWheelStep;
+    if (std::fabs(scrollY - expectedScroll) > 0.01f) {
+        forge::EndScrollView();
+        return false;
+    }
 
     forge::Label("Inner Item 1");
     forge::Label("Inner Item 2");
@@ -1468,7 +1473,7 @@ static bool Test_Widgets_LightThemeAndThemeChromeMetrics() {
     }
     ctx.EndFrame();
 
-    // Confirm light theme's dark text color actually reaches vertices (zero dark-mode hardcoded white override).
+    // Verify theme foreground color is emitted without hardcoded overrides.
     bool sawDarkText = false;
     const auto* verts = ctx.GetDrawList().GetVertices();
     const uint32_t vCount = ctx.GetDrawList().GetVertexCount();
@@ -1479,6 +1484,754 @@ static bool Test_Widgets_LightThemeAndThemeChromeMetrics() {
         }
     }
     return sawDarkText && vCount > 0;
+}
+
+struct MockInteractiveViewportBackend final : forge::IForgeViewportBackend {
+    struct Rec {
+        forge::ForgeViewportID id = 0;
+        forge::ForgeVec2 pos{};
+        forge::ForgeVec2 size{};
+        forge::ForgeVec2 dpi{1.0f, 1.0f};
+        bool decorated = true;
+        bool topMost = false;
+        bool resizable = true;
+        int32_t monitor = 0;
+        bool active = false;
+    };
+    Rec recs[16]{};
+    forge::ForgeVec2 cursorScreen{};
+    bool leftDown = false;
+    int created = 0;
+    int destroyed = 0;
+    int renderCalls = 0;
+
+    bool CreateViewport(const forge::ForgeViewportDesc& desc) override {
+        for (auto& r : recs) {
+            if (!r.active) {
+                r = {};
+                r.id = desc.id;
+                r.pos = desc.pos;
+                r.size = desc.size;
+                r.decorated = desc.decorated;
+                r.topMost = desc.topMost;
+                r.resizable = desc.resizable;
+                r.active = true;
+                created++;
+                return true;
+            }
+        }
+        return false;
+    }
+    void DestroyViewport(forge::ForgeViewportID id) override {
+        for (auto& r : recs) {
+            if (r.active && r.id == id) { r.active = false; destroyed++; return; }
+        }
+    }
+    void SetViewportPos(forge::ForgeViewportID id, const forge::ForgeVec2& pos) override {
+        for (auto& r : recs) if (r.active && r.id == id) r.pos = pos;
+    }
+    void SetViewportSize(forge::ForgeViewportID id, const forge::ForgeVec2& size) override {
+        for (auto& r : recs) if (r.active && r.id == id) r.size = size;
+    }
+    void FocusViewport(forge::ForgeViewportID) override {}
+    void RenderViewport(forge::ForgeViewportID, const forge::ForgeDrawList*) override { renderCalls++; }
+    void SwapViewportBuffers(forge::ForgeViewportID) override {}
+    bool GetGlobalCursorPos(forge::ForgeVec2* outPos) const noexcept override {
+        if (outPos) *outPos = cursorScreen;
+        return true;
+    }
+    bool IsPrimaryMouseDown() const noexcept override { return leftDown; }
+    bool GetViewportGeometry(forge::ForgeViewportID id, forge::ForgeVec2* outPos,
+                             forge::ForgeVec2* outSize, forge::ForgeVec2* outDpi) const noexcept override {
+        for (const auto& r : recs) {
+            if (r.active && r.id == id) {
+                if (outPos) *outPos = r.pos;
+                if (outSize) *outSize = r.size;
+                if (outDpi) *outDpi = r.dpi;
+                return true;
+            }
+        }
+        return false;
+    }
+    int32_t GetViewportMonitorIndex(forge::ForgeViewportID id) const noexcept override {
+        for (const auto& r : recs) if (r.active && r.id == id) return r.monitor;
+        return 0;
+    }
+};
+
+static bool Test_Viewport_ContinuousTearOffAndCompassRedock() {
+    auto mainCtxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& mainCtx = *mainCtxPtr;
+    forge::SetCurrentContext(&mainCtx);
+    mainCtx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&mainCtx);
+
+    MockInteractiveViewportBackend backend;
+    forge::ForgeViewportManager mgr;
+    mgr.SetBackend(&backend);
+    mgr.RegisterMainViewport(forge::ForgeVec2(100.0f, 100.0f), forge::ForgeVec2(1000.0f, 700.0f), forge::ForgeVec2(1.0f, 1.0f), 1u, 0);
+
+    auto secPoolPtr = std::make_unique<forge::ForgeContext[]>(4);
+    size_t secUsed = 0;
+    struct PoolState { forge::ForgeContext* pool; size_t* used; };
+    PoolState ps{ secPoolPtr.get(), &secUsed };
+    forge::ForgeViewportHostCallbacks cb{};
+    cb.userData = &ps;
+    cb.onCreateContext = [](void* ud, forge::ForgeViewportID, const forge::ForgeViewportDesc&) -> forge::ForgeContext* {
+        auto* s = static_cast<PoolState*>(ud);
+        return (*s->used < 4) ? &s->pool[(*s->used)++] : nullptr;
+    };
+
+    forge::ForgeViewportCoordinator coord;
+    coord.Initialize(&mgr, &mainCtx, 1u, cb);
+
+    // Drag PanelA past the right edge of main (x > 1116) while keeping primary button down.
+    float wx = 40.0f, wy = 40.0f, ww = 320.0f, wh = 240.0f;
+    bool open = true;
+    const forge::ForgeID winId = mainCtx.GetID("PanelA");
+    mainCtx.BeginFrame();
+    forge::DockSpace(1u, forge::ForgeVec2(1000.0f, 700.0f), &mainCtx);
+    mainCtx.GetInput().activeId = winId;
+    mainCtx.GetInput().mousePos = forge::ForgeVec2(100.0f, 52.0f);
+    mainCtx.GetInput().mouseDown[0] = true;
+    backend.cursorScreen = forge::ForgeVec2(1250.0f, 200.0f); // >16px past right edge of main (1100)
+    backend.leftDown = true;
+    coord.TrackMainWindowTearOff("PanelA", winId, &wx, &wy, &ww, &wh, 16.0f);
+    mainCtx.EndFrame();
+
+    // Verify mid-drag tear-off produced a frameless, floating viewport.
+    if (!coord.IsWindowDetached("PanelA") || !coord.IsDraggingDetached()) return false;
+    const forge::ForgeViewportID detId = coord.GetWindowViewport("PanelA");
+    const auto* detEntry = mgr.Find(detId);
+    if (!detEntry || detEntry->decorated || !detEntry->topMost) return false;
+
+    // Release over main interior outside header, edge bands, and compass buttons; viewport must remain detached.
+    backend.cursorScreen = forge::ForgeVec2(450.0f, 350.0f);
+    coord.UpdateDragAndTearOff();
+    backend.leftDown = false;
+    coord.UpdateDragAndTearOff();
+    if (!coord.IsWindowDetached("PanelA") || mgr.ActiveCount() != 2) return false;
+
+    // Drag over main center compass button (600, 450 screen coords).
+    coord.BeginDetachedWindowDrag(detId, "PanelA", forge::ForgeVec2(40.0f, 16.0f));
+    backend.cursorScreen = forge::ForgeVec2(600.0f, 450.0f);
+    backend.leftDown = true;
+    mainCtx.BeginFrame();
+    forge::DockSpace(1u, forge::ForgeVec2(1000.0f, 700.0f), &mainCtx);
+    coord.UpdateDragAndTearOff();
+    const uint32_t vBefore = mainCtx.GetDrawList().GetVertexCount();
+    forge::FlushDockCompassOverlay(&mainCtx);
+    const uint32_t vAfter = mainCtx.GetDrawList().GetVertexCount();
+    mainCtx.EndFrame();
+    if (!(vAfter > vBefore)) return false; // Compass overlay must render on the target viewport.
+
+    // Release on center compass button to re-dock and destroy the empty secondary viewport.
+    backend.leftDown = false;
+    coord.UpdateDragAndTearOff();
+    const bool ok = !coord.IsWindowDetached("PanelA") && mgr.ActiveCount() == 1 &&
+                    forge::GetWindowDockNode("PanelA", &mainCtx) == 1u;
+    coord.Shutdown();
+    forge::ClearSavedLayout(&mainCtx);
+    (void)open;
+    return ok;
+}
+
+static bool Test_Viewport_SecondaryDockSpaceCrossDockingAnd8WayResize() {
+    auto mainCtxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& mainCtx = *mainCtxPtr;
+    forge::SetCurrentContext(&mainCtx);
+    mainCtx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&mainCtx);
+
+    MockInteractiveViewportBackend backend;
+    forge::ForgeViewportManager mgr;
+    mgr.SetBackend(&backend);
+    mgr.RegisterMainViewport(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(1000.0f, 700.0f), forge::ForgeVec2(1.0f, 1.0f), 1u, 0);
+
+    auto secPoolPtr = std::make_unique<forge::ForgeContext[]>(4);
+    size_t secUsed = 0;
+    struct PoolState { forge::ForgeContext* pool; size_t* used; };
+    PoolState ps{ secPoolPtr.get(), &secUsed };
+    forge::ForgeViewportHostCallbacks cb{};
+    cb.userData = &ps;
+    cb.onCreateContext = [](void* ud, forge::ForgeViewportID, const forge::ForgeViewportDesc&) -> forge::ForgeContext* {
+        auto* s = static_cast<PoolState*>(ud);
+        return (*s->used < 4) ? &s->pool[(*s->used)++] : nullptr;
+    };
+
+    forge::ForgeViewportCoordinator coord;
+    coord.Initialize(&mgr, &mainCtx, 1u, cb);
+
+    if (!coord.TearOffWindow("PanelA", forge::ForgeVec2(1200.0f, 100.0f), forge::ForgeVec2(500.0f, 400.0f), false)) return false;
+    if (!coord.TearOffWindow("PanelB", forge::ForgeVec2(1800.0f, 100.0f), forge::ForgeVec2(400.0f, 360.0f), false)) return false;
+
+    const forge::ForgeViewportID vpA = coord.GetWindowViewport("PanelA");
+    const forge::ForgeViewportID vpB = coord.GetWindowViewport("PanelB");
+    if (vpA == vpB || mgr.ActiveCount() != 3) return false;
+
+    // Top-left corner resize (left | top).
+    backend.cursorScreen = forge::ForgeVec2(1200.0f, 100.0f);
+    backend.leftDown = true;
+    coord.BeginDetachedWindowResize(vpA, 1u | 4u, backend.cursorScreen, forge::ForgeRect(1200.0f, 100.0f, 500.0f, 400.0f));
+    backend.cursorScreen = forge::ForgeVec2(1150.0f, 80.0f);
+    coord.UpdateDragAndTearOff();
+    backend.leftDown = false;
+    coord.UpdateDragAndTearOff();
+    const auto* aAfter = mgr.Find(vpA);
+    if (!aAfter || std::fabs(aAfter->screenPos.x - 1150.0f) > 0.5f || std::fabs(aAfter->size.x - 550.0f) > 0.5f ||
+        std::fabs(aAfter->screenPos.y - 80.0f) > 0.5f || std::fabs(aAfter->size.y - 420.0f) > 0.5f) {
+        return false;
+    }
+
+    // Cross-dock PanelB onto PanelA right zone; viewport B must be destroyed.
+    const uint32_t rootA = aAfter->dockSpaceId;
+    if (!coord.DockWindowToViewport("PanelB", vpA, rootA, forge::ForgeDockDropZone::Right, 0.5f)) return false;
+    if (coord.GetWindowViewport("PanelB") != vpA || mgr.ActiveCount() != 2) return false;
+    uint32_t leaves[8]{};
+    size_t leafCount = 0;
+    forge::GetDockNodeLeaves(rootA, leaves, 8, &leafCount);
+    if (leafCount != 2) return false;
+
+    // Render detached viewport and verify RenderViewport dispatch.
+    coord.BeginSecondaryFrames();
+    coord.RenderSecondaryViewports();
+    const bool ok = backend.renderCalls == 1;
+    coord.Shutdown();
+    forge::ClearSavedLayout(&mainCtx);
+    return ok;
+}
+
+static bool Test_Viewport_MultiMonitorIniPersistenceRoundTrip() {
+    auto mainCtxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& mainCtx = *mainCtxPtr;
+    forge::SetCurrentContext(&mainCtx);
+    mainCtx.SetRootDimensions(1280.0f, 720.0f);
+    forge::ClearSavedLayout(&mainCtx);
+
+    MockInteractiveViewportBackend backend;
+    forge::ForgeViewportManager mgr;
+    mgr.SetBackend(&backend);
+    mgr.RegisterMainViewport(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(1280.0f, 720.0f), forge::ForgeVec2(1.0f, 1.0f), 1u, 0);
+
+    auto secPoolPtr = std::make_unique<forge::ForgeContext[]>(4);
+    size_t secUsed = 0;
+    struct PoolState { forge::ForgeContext* pool; size_t* used; };
+    PoolState ps{ secPoolPtr.get(), &secUsed };
+    forge::ForgeViewportHostCallbacks cb{};
+    cb.userData = &ps;
+    cb.onCreateContext = [](void* ud, forge::ForgeViewportID, const forge::ForgeViewportDesc&) -> forge::ForgeContext* {
+        auto* s = static_cast<PoolState*>(ud);
+        return (*s->used < 4) ? &s->pool[(*s->used)++] : nullptr;
+    };
+
+    forge::ForgeViewportCoordinator coord;
+    coord.Initialize(&mgr, &mainCtx, 1u, cb);
+
+    forge::ForgeViewportDesc desc{};
+    desc.id = 3u;
+    desc.pos = forge::ForgeVec2(1920.0f, 120.0f);
+    desc.size = forge::ForgeVec2(640.0f, 480.0f);
+    desc.decorated = false;
+    desc.topMost = true;
+    const forge::ForgeViewportID vpId = mgr.CreateSecondaryViewport(desc, forge::ForgeVec2(1.5f, 1.5f), 0x10003u, 1);
+    if (vpId != 3u) return false;
+    backend.recs[0].dpi = forge::ForgeVec2(1.5f, 1.5f);
+    backend.recs[0].monitor = 1;
+    forge::DockBuilderAddNode(0x10003u, &mainCtx);
+    forge::DockBuilderDockWindow("Inspector", 0x10003u, &mainCtx);
+    forge::RegisterSavedWindowViewport("Inspector", 3u);
+    forge::ForgeSavedViewportEntry sv{};
+    sv.id = 3u;
+    sv.dockSpaceId = 0x10003u;
+    sv.screenRect = forge::ForgeRect(1920.0f, 120.0f, 640.0f, 480.0f);
+    sv.dpiScale = forge::ForgeVec2(1.5f, 1.5f);
+    sv.monitorIndex = 1;
+    sv.valid = true;
+    forge::RegisterSavedViewport(sv);
+
+    char iniBuf[4096] = {};
+    const size_t n = forge::SaveLayoutToMemory(iniBuf, sizeof(iniBuf), &mainCtx);
+    if (n == 0) return false;
+
+    forge::ClearSavedLayout(&mainCtx);
+    mgr.DestroyAllSecondary();
+    if (forge::GetSavedViewportCount() != 0 || mgr.ActiveCount() != 1) return false;
+
+    if (!forge::LoadLayoutFromMemory(std::string_view(iniBuf, n), &mainCtx)) return false;
+    if (forge::GetSavedViewportCount() != 1) return false;
+    const auto* loaded = forge::GetSavedViewportAt(0);
+    if (!loaded || loaded->id != 3u || loaded->dockSpaceId != 0x10003u || loaded->monitorIndex != 1) return false;
+    if (std::fabs(loaded->screenRect.x - 1920.0f) > 0.5f || std::fabs(loaded->dpiScale.x - 1.5f) > 0.01f) return false;
+
+    forge::ForgeViewportID savedWinVp = 0;
+    if (!forge::GetSavedWindowViewport("Inspector", &savedWinVp) || savedWinVp != 3u) return false;
+
+    // Restore recreates the detached viewport at the saved monitor, rect, and DPI.
+    coord.RestoreSavedViewports();
+    const auto* restored = mgr.Find(3u);
+    const bool ok = restored != nullptr && restored->monitorIndex == 1 &&
+                    std::fabs(restored->screenPos.x - 1920.0f) < 0.5f &&
+                    std::fabs(restored->dpiScale.x - 1.5f) < 0.01f &&
+                    coord.GetWindowViewport("Inspector") == 3u;
+    coord.Shutdown();
+    forge::ClearSavedLayout(&mainCtx);
+    return ok;
+}
+
+static bool Test_Widgets_WindowOptionalFlags() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+    forge::ClearSavedLayout(&ctx);
+
+    auto& input = ctx.GetInput();
+
+    // Compare vertex count between default chrome and NoClose|NoCollapse|NoResize.
+    float dx = 50.0f, dy = 50.0f, dw = 300.0f, dh = 200.0f;
+    bool openDefault = true;
+    ctx.BeginFrame();
+    if (forge::BeginWindow("FlagCmp", &dx, &dy, &dw, &dh, &openDefault)) forge::EndWindow();
+    const uint32_t defaultVerts = ctx.GetDrawList().GetVertexCount();
+    ctx.EndFrame();
+
+    const auto noChrome = forge::ForgeWindowFlags::NoClose | forge::ForgeWindowFlags::NoCollapse | forge::ForgeWindowFlags::NoResize;
+    ctx.BeginFrame();
+    if (forge::BeginWindow("FlagCmp", &dx, &dy, &dw, &dh, &openDefault, {}, &ctx, noChrome)) forge::EndWindow();
+    const uint32_t bareVerts = ctx.GetDrawList().GetVertexCount();
+    ctx.EndFrame();
+    if (!(bareVerts < defaultVerts)) return false;
+
+    // NoClose shifts collapse button to rightmost slot (x+w-19, y+19) and prevents closing.
+    float x = 50.0f, y = 50.0f, w = 300.0f, h = 200.0f;
+    bool open = true;
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(x + w - 19.0f, y + 19.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    if (forge::BeginWindow("NoCloseWin", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoClose)) forge::EndWindow();
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    input.mousePressed[0] = false;
+    input.mouseDown[0] = false;
+    const bool visibleAfterClick = forge::BeginWindow("NoCloseWin", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoClose);
+    if (visibleAfterClick) forge::EndWindow();
+    ctx.EndFrame();
+    if (!open || visibleAfterClick || !forge::IsWindowCollapsed("NoCloseWin", &ctx)) return false;
+
+    // NoCollapse ignores pre-existing collapsed state so window cannot get trapped collapsed.
+    forge::SetWindowCollapsed("NoColWin", true, 200.0f, &ctx);
+    ctx.BeginFrame();
+    const bool forcedOpen = forge::BeginWindow("NoColWin", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoCollapse);
+    if (forcedOpen) forge::EndWindow();
+    ctx.EndFrame();
+    if (!forcedOpen) return false;
+
+    // NoCollapse keeps close button at rightmost slot and still allows closing.
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(x + w - 19.0f, y + 19.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    if (forge::BeginWindow("NoColWin", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoCollapse)) forge::EndWindow();
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    input.mousePressed[0] = false;
+    input.mouseDown[0] = false;
+    if (forge::BeginWindow("NoColWin", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoCollapse)) forge::EndWindow();
+    ctx.EndFrame();
+    if (open) return false;
+
+    // NoResize blocks edge/corner resize and leaves mouse cursor as Arrow.
+    open = true;
+    x = 100.0f; y = 100.0f; w = 300.0f; h = 200.0f;
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(x + w - 2.0f, y + h - 2.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    input.mouseDelta = forge::ForgeVec2(40.0f, 30.0f);
+    if (forge::BeginWindow("NoResizeWin", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoResize)) forge::EndWindow();
+    ctx.EndFrame();
+    if (std::fabs(w - 300.0f) > 0.01f || std::fabs(h - 200.0f) > 0.01f) return false;
+    if (ctx.GetMouseCursor() != forge::ForgeMouseCursor::Arrow) return false;
+
+    // NoClose|NoCollapse drags instead of closing/collapsing at the right header area.
+    input.activeId = forge::FORGE_INVALID_ID;
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(x + w - 19.0f, y + 19.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    input.mouseDelta = forge::ForgeVec2(25.0f, 15.0f);
+    if (forge::BeginWindow("BareWin", &x, &y, &w, &h, &open, {}, &ctx, noChrome)) forge::EndWindow();
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    input.mousePressed[0] = false;
+    input.mouseDown[0] = false;
+    input.mouseDelta = forge::ForgeVec2(0.0f, 0.0f);
+    if (forge::BeginWindow("BareWin", &x, &y, &w, &h, &open, {}, &ctx, noChrome)) forge::EndWindow();
+    ctx.EndFrame();
+    if (!open || forge::IsWindowCollapsed("BareWin", &ctx) || std::fabs(x - 125.0f) > 0.5f || std::fabs(y - 115.0f) > 0.5f) {
+        return false;
+    }
+
+    // Dynamic switch to NoResize mid-drag cancels active resize cleanly.
+    input.activeId = forge::FORGE_INVALID_ID;
+    x = 100.0f; y = 100.0f; w = 300.0f; h = 200.0f;
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(x + w - 2.0f, y + h - 2.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    input.mouseDelta = forge::ForgeVec2(10.0f, 10.0f);
+    if (forge::BeginWindow("DynResize", &x, &y, &w, &h, &open)) forge::EndWindow();
+    ctx.EndFrame();
+    const float wBefore = w;
+    ctx.BeginFrame();
+    input.mousePressed[0] = false;
+    input.mouseDown[0] = true;
+    input.mouseDelta = forge::ForgeVec2(50.0f, 50.0f);
+    if (forge::BeginWindow("DynResize", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoResize)) forge::EndWindow();
+    ctx.EndFrame();
+    if (input.activeId != forge::FORGE_INVALID_ID || std::fabs(w - wBefore) > 0.01f) return false;
+
+    forge::ClearSavedLayout(&ctx);
+    return true;
+}
+
+static bool Test_Viewport_DetachedWindowOptionalFlags() {
+    auto mainCtxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& mainCtx = *mainCtxPtr;
+    forge::SetCurrentContext(&mainCtx);
+    mainCtx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&mainCtx);
+
+    MockInteractiveViewportBackend backend;
+    forge::ForgeViewportManager mgr;
+    mgr.SetBackend(&backend);
+    mgr.RegisterMainViewport(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(1000.0f, 700.0f), forge::ForgeVec2(1.0f, 1.0f), 1u, 0);
+
+    auto secPoolPtr = std::make_unique<forge::ForgeContext[]>(4);
+    size_t secUsed = 0;
+    int closeCount = 0;
+    struct HostState { forge::ForgeContext* pool; size_t* used; int* closed; };
+    HostState hs{ secPoolPtr.get(), &secUsed, &closeCount };
+    forge::ForgeViewportHostCallbacks cb{};
+    cb.userData = &hs;
+    cb.onCreateContext = [](void* ud, forge::ForgeViewportID, const forge::ForgeViewportDesc&) -> forge::ForgeContext* {
+        auto* s = static_cast<HostState*>(ud);
+        return (*s->used < 4) ? &s->pool[(*s->used)++] : nullptr;
+    };
+    cb.onWindowClosed = [](void* ud, std::string_view) {
+        (*static_cast<HostState*>(ud)->closed)++;
+    };
+
+    forge::ForgeViewportCoordinator coord;
+    coord.Initialize(&mgr, &mainCtx, 1u, cb);
+    coord.SetWindowFlags("LockedPanel", forge::ForgeWindowFlags::NoResize | forge::ForgeWindowFlags::NoClose | forge::ForgeWindowFlags::NoCollapse);
+
+    if (!coord.TearOffWindow("LockedPanel", forge::ForgeVec2(1200.0f, 100.0f), forge::ForgeVec2(400.0f, 300.0f), false)) return false;
+    const forge::ForgeViewportID vpLocked = coord.GetWindowViewport("LockedPanel");
+    const auto* entry = mgr.Find(vpLocked);
+    if (!entry || entry->resizable || backend.recs[0].resizable) return false;
+
+    // BeginDetachedWindowResize must reject non-resizable viewports.
+    if (coord.BeginDetachedWindowResize(vpLocked, 2u | 8u, forge::ForgeVec2(1600.0f, 400.0f),
+                                        forge::ForgeRect(1200.0f, 100.0f, 400.0f, 300.0f))) {
+        return false;
+    }
+
+    // Hovering edge and clicking header close area must neither set resize cursor nor close the panel.
+    forge::ForgeContext* secCtx = coord.GetSecondaryContext(vpLocked);
+    if (!secCtx) return false;
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mousePos = forge::ForgeVec2(399.0f, 299.0f);
+    secCtx->GetInput().mousePressed[0] = true;
+    secCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+    if (secCtx->GetMouseCursor() != forge::ForgeMouseCursor::Arrow || coord.IsResizingDetached()) return false;
+
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mousePos = forge::ForgeVec2(400.0f - 19.0f, 19.0f);
+    secCtx->GetInput().mousePressed[0] = true;
+    secCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+    if (closeCount != 0 || !coord.IsWindowDetached("LockedPanel") || !coord.IsDraggingDetached()) return false;
+    // Release the header drag before testing FreePanel.
+    backend.leftDown = false;
+    secCtx->GetInput().mouseDown[0] = false;
+    coord.UpdateDragAndTearOff();
+
+    // Default-flag detached viewport stays resizable and closable (positive control).
+    if (!coord.TearOffWindow("FreePanel", forge::ForgeVec2(1700.0f, 100.0f), forge::ForgeVec2(320.0f, 240.0f), false)) return false;
+    const forge::ForgeViewportID vpFree = coord.GetWindowViewport("FreePanel");
+    if (!mgr.Find(vpFree) || !mgr.Find(vpFree)->resizable) return false;
+    forge::ForgeContext* freeCtx = coord.GetSecondaryContext(vpFree);
+    if (!freeCtx) return false;
+    coord.BeginSecondaryFrames();
+    freeCtx->GetInput().mousePos = forge::ForgeVec2(319.0f, 239.0f);
+    freeCtx->GetInput().mousePressed[0] = false;
+    freeCtx->GetInput().mouseDown[0] = false;
+    coord.RenderSecondaryViewports();
+    if (freeCtx->GetMouseCursor() != forge::ForgeMouseCursor::ResizeNWSE) return false;
+    coord.BeginSecondaryFrames();
+    freeCtx->GetInput().mousePos = forge::ForgeVec2(320.0f - 19.0f, 19.0f);
+    freeCtx->GetInput().mousePressed[0] = true;
+    freeCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+    if (closeCount != 1 || coord.IsWindowDetached("FreePanel")) return false;
+
+    // Docking a default-flag window into the locked viewport keeps NoClose on LockedPanel while TabPanel remains closable.
+    if (!coord.TearOffWindow("TabPanel", forge::ForgeVec2(1700.0f, 100.0f), forge::ForgeVec2(320.0f, 240.0f), false)) return false;
+    if (!coord.DockWindowToViewport("TabPanel", vpLocked, entry->dockSpaceId, forge::ForgeDockDropZone::Center, 0.5f)) return false;
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mousePos = forge::ForgeVec2(152.0f, 13.0f);
+    secCtx->GetInput().mousePressed[0] = true;
+    secCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+    if (closeCount != 1 || coord.CountWindowsInViewport(vpLocked) != 2) return false;
+    // Release mouse before clicking TabPanel's close button so tab drag state does not reorder LockedPanel.
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mouseDown[0] = false;
+    coord.RenderSecondaryViewports();
+    // TabPanel is the second tab spanning [164..322], closeRect center is around (312, 13).
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mousePos = forge::ForgeVec2(312.0f, 13.0f);
+    secCtx->GetInput().mousePressed[0] = true;
+    secCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+    if (closeCount != 2 || coord.CountWindowsInViewport(vpLocked) != 1 || !coord.IsWindowDetached("LockedPanel")) return false;
+
+    coord.Shutdown();
+    forge::ClearSavedLayout(&mainCtx);
+    return true;
+}
+
+static bool Test_Widgets_DockHeaderAndEdgeDropZones() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(1000.0f, 600.0f);
+    forge::ClearSavedLayout(&ctx);
+
+    forge::ForgeTheme th = ctx.GetTheme();
+    th.dockEdgeDropRatio = 0.20f;
+    th.dockCompassBtnSize = 20.0f;
+    th.dockCompassOffset = 32.0f;
+    th.windowHeaderHeight = 40.0f;
+    th.dockTabBarHeight = 28.0f;
+    ctx.SetTheme(th);
+
+    const uint32_t rootId = 710;
+    ctx.BeginFrame();
+    forge::DockSpace(rootId, forge::ForgeVec2(1000.0f, 600.0f), &ctx);
+    ctx.EndFrame();
+
+    // Header band (y <= 40) merges as Center.
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(500.0f, 20.0f), &ctx) != forge::ForgeDockDropZone::Center) return false;
+    // Custom 20% edge bands: x=150 (0.15) -> Left, x=850 (0.85) -> Right, y=90 (0.15) -> Top, y=510 (0.85) -> Bottom.
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(150.0f, 300.0f), &ctx) != forge::ForgeDockDropZone::Left) return false;
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(850.0f, 300.0f), &ctx) != forge::ForgeDockDropZone::Right) return false;
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(500.0f, 90.0f), &ctx) != forge::ForgeDockDropZone::Top) return false;
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(500.0f, 510.0f), &ctx) != forge::ForgeDockDropZone::Bottom) return false;
+    // Point at x=220 (0.22) is outside custom 0.20 edge band and off compass -> None.
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(220.0f, 300.0f), &ctx) != forge::ForgeDockDropZone::None) return false;
+    // Custom compass offset 32px hits Right button at (532, 300).
+    if (forge::HitTestDockCompass(rootId, forge::ForgeVec2(532.0f, 300.0f), &ctx) != forge::ForgeDockDropZone::Right) return false;
+
+    // With >= 2 docked windows, tab header height (dockTabBarHeight=28) is used instead of windowHeaderHeight (40).
+    forge::DockBuilderDockWindow("Tab1", rootId, &ctx);
+    forge::DockBuilderDockWindow("Tab2", rootId, &ctx);
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(500.0f, 20.0f), &ctx) != forge::ForgeDockDropZone::Center) return false;
+    if (forge::HitTestDockDropZone(rootId, forge::ForgeVec2(500.0f, 150.0f), &ctx) != forge::ForgeDockDropZone::None) return false;
+
+    forge::ClearSavedLayout(&ctx);
+    return true;
+}
+
+static bool Test_Widgets_DockTabReorderAndMixedClose() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+    forge::ClearSavedLayout(&ctx);
+
+    const uint32_t rootId = 720;
+    ctx.BeginFrame();
+    forge::DockSpace(rootId, forge::ForgeVec2(800.0f, 600.0f), &ctx);
+    forge::DockBuilderDockWindow("LockTab", rootId, &ctx);
+    forge::DockBuilderDockWindow("MidTab", rootId, &ctx);
+    forge::DockBuilderDockWindow("FreeTab", rootId, &ctx);
+    forge::SetDockWindowFlags("LockTab", forge::ForgeWindowFlags::NoClose);
+    ctx.EndFrame();
+
+    // Drag LockTab (slot 0) horizontally to slot 2 inside the tab bar band.
+    int32_t activeTab = 0;
+    std::string_view undocked;
+    std::string_view closed;
+    auto& input = ctx.GetInput();
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(40.0f, 13.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, &undocked, &ctx, &closed);
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(380.0f, 13.0f);
+    input.mouseDown[0] = true;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, &undocked, &ctx, &closed);
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    input.mouseDown[0] = false;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, &undocked, &ctx, &closed);
+    ctx.EndFrame();
+
+    const char* names[8]{};
+    size_t cnt = forge::GetDockNodeWindows(rootId, names, 8);
+    if (!undocked.empty() || cnt != 3) return false;
+    if (std::string_view(names[2]) != "LockTab" || activeTab != 2) return false;
+
+    // Clicking right side of LockTab (slot 2, [324..482]) must NOT close it.
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(474.0f, 13.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, &undocked, &ctx, &closed);
+    ctx.EndFrame();
+    if (!closed.empty() || forge::GetDockNodeWindowCount(rootId) != 3) return false;
+
+    // Clicking close button on FreeTab (now at slot 1, [164..322]) closes FreeTab cleanly.
+    const size_t freeSlot = (std::string_view(names[0]) == "FreeTab") ? 0u : 1u;
+    const float freeCloseX = 4.0f + static_cast<float>(freeSlot) * 160.0f + 150.0f;
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(freeCloseX, 13.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, &undocked, &ctx, &closed);
+    ctx.EndFrame();
+    if (closed != "FreeTab" || forge::GetDockNodeWindowCount(rootId) != 2) return false;
+
+    // Dragging MidTab vertically beyond tab bar + dragThreshold undocks it.
+    undocked = {};
+    closed = {};
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(40.0f, 13.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, &undocked, &ctx, &closed);
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(40.0f, 80.0f);
+    input.mouseDown[0] = true;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, &undocked, &ctx, &closed);
+    ctx.EndFrame();
+
+    forge::ClearSavedLayout(&ctx);
+    return undocked == "MidTab" && forge::GetWindowDockNode("MidTab", &ctx) == 0;
+}
+
+static bool Test_Widgets_FloatingWindowToFloatingDockAndCompassIcons() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&ctx);
+
+    float x1 = 100.0f, y1 = 100.0f, w1 = 300.0f, h1 = 220.0f;
+    float x2 = 520.0f, y2 = 120.0f, w2 = 260.0f, h2 = 180.0f;
+    bool open1 = true, open2 = true;
+    auto& input = ctx.GetInput();
+
+    // Frame 1: register both floating windows (no DockSpace active).
+    ctx.BeginFrame();
+    if (forge::BeginWindow("FloatOne", &x1, &y1, &w1, &h1, &open1)) forge::EndWindow();
+    if (forge::BeginWindow("FloatTwo", &x2, &y2, &w2, &h2, &open2)) forge::EndWindow();
+    ctx.EndFrame();
+
+    // Frame 2: start dragging FloatTwo by its header.
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(x2 + 60.0f, y2 + 16.0f);
+    input.mousePressed[0] = true;
+    input.mouseDown[0] = true;
+    if (forge::BeginWindow("FloatOne", &x1, &y1, &w1, &h1, &open1)) forge::EndWindow();
+    if (forge::BeginWindow("FloatTwo", &x2, &y2, &w2, &h2, &open2)) forge::EndWindow();
+    ctx.EndFrame();
+
+    // Frame 3: drag FloatTwo onto FloatOne's header -> queues compass overlay with icons.
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(x1 + 120.0f, y1 + 18.0f);
+    input.mouseDown[0] = true;
+    if (forge::BeginWindow("FloatOne", &x1, &y1, &w1, &h1, &open1)) forge::EndWindow();
+    if (forge::BeginWindow("FloatTwo", &x2, &y2, &w2, &h2, &open2)) forge::EndWindow();
+    const uint32_t vBefore = ctx.GetDrawList().GetVertexCount();
+    forge::FlushDockCompassOverlay(&ctx);
+    const uint32_t vAfter = ctx.GetDrawList().GetVertexCount();
+    ctx.EndFrame();
+    // 5 compass buttons * (outer box + inner frame + directional fill) + tab header preview must emit substantial verts.
+    if (vAfter - vBefore < 60u) return false;
+
+    // Frame 4: release over FloatOne's header -> both merge into the same dock node.
+    ctx.BeginFrame();
+    input.mouseDown[0] = false;
+    if (forge::BeginWindow("FloatOne", &x1, &y1, &w1, &h1, &open1)) forge::EndWindow();
+    if (forge::BeginWindow("FloatTwo", &x2, &y2, &w2, &h2, &open2)) forge::EndWindow();
+    ctx.EndFrame();
+
+    const uint32_t n1 = forge::GetWindowDockNode("FloatOne", &ctx);
+    const uint32_t n2 = forge::GetWindowDockNode("FloatTwo", &ctx);
+    forge::ClearSavedLayout(&ctx);
+    return n1 != 0 && n1 == n2;
+}
+
+static bool Test_Viewport_DetachedSinglePanelCollapse() {
+    auto mainCtxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& mainCtx = *mainCtxPtr;
+    forge::SetCurrentContext(&mainCtx);
+    mainCtx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&mainCtx);
+
+    MockInteractiveViewportBackend backend;
+    forge::ForgeViewportManager mgr;
+    mgr.SetBackend(&backend);
+    mgr.RegisterMainViewport(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(1000.0f, 700.0f), forge::ForgeVec2(1.0f, 1.0f), 1u, 0);
+
+    auto secPoolPtr = std::make_unique<forge::ForgeContext[]>(4);
+    size_t secUsed = 0;
+    struct HostState { forge::ForgeContext* pool; size_t* used; };
+    HostState hs{ secPoolPtr.get(), &secUsed };
+    forge::ForgeViewportHostCallbacks cb{};
+    cb.userData = &hs;
+    cb.onCreateContext = [](void* ud, forge::ForgeViewportID, const forge::ForgeViewportDesc&) -> forge::ForgeContext* {
+        auto* s = static_cast<HostState*>(ud);
+        return (*s->used < 4) ? &s->pool[(*s->used)++] : nullptr;
+    };
+
+    forge::ForgeViewportCoordinator coord;
+    coord.Initialize(&mgr, &mainCtx, 1u, cb);
+    if (!coord.TearOffWindow("DetachCol", forge::ForgeVec2(1200.0f, 100.0f), forge::ForgeVec2(400.0f, 300.0f), false)) return false;
+    const forge::ForgeViewportID vpId = coord.GetWindowViewport("DetachCol");
+    forge::ForgeContext* secCtx = coord.GetSecondaryContext(vpId);
+    if (!secCtx) return false;
+
+    // Click collapse (-) button at (400 - 43, 19).
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mousePos = forge::ForgeVec2(400.0f - 43.0f, 19.0f);
+    secCtx->GetInput().mousePressed[0] = true;
+    secCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+
+    const float headerH = mainCtx.GetTheme().windowHeaderHeight;
+    if (!forge::IsWindowCollapsed("DetachCol", secCtx)) return false;
+    if (std::fabs(backend.recs[0].size.y - headerH) > 0.5f) return false;
+
+    // While collapsed, clicking expand chevron on the thin header restores expanded height (300px).
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mousePos = forge::ForgeVec2(400.0f - 43.0f, 19.0f);
+    secCtx->GetInput().mousePressed[0] = true;
+    secCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+    const bool expanded = !forge::IsWindowCollapsed("DetachCol", secCtx) &&
+                          std::fabs(backend.recs[0].size.y - 300.0f) < 0.5f;
+
+    coord.Shutdown();
+    forge::ClearSavedLayout(&mainCtx);
+    return expanded;
 }
 
 void RegisterWidgetsTests() {
@@ -1517,4 +2270,13 @@ void RegisterWidgetsTests() {
     RegisterTest("Viewport_MultiMonitorCoordAndDpiIsolation", Test_Viewport_MultiMonitorCoordAndDpiIsolation);
     RegisterTest("Widgets_WindowAutoScrollbarAndWheelScroll", Test_Widgets_WindowAutoScrollbarAndWheelScroll);
     RegisterTest("Widgets_LightThemeAndThemeChromeMetrics", Test_Widgets_LightThemeAndThemeChromeMetrics);
+    RegisterTest("Viewport_ContinuousTearOffAndCompassRedock", Test_Viewport_ContinuousTearOffAndCompassRedock);
+    RegisterTest("Viewport_SecondaryDockSpaceCrossDockingAnd8WayResize", Test_Viewport_SecondaryDockSpaceCrossDockingAnd8WayResize);
+    RegisterTest("Viewport_MultiMonitorIniPersistenceRoundTrip", Test_Viewport_MultiMonitorIniPersistenceRoundTrip);
+    RegisterTest("Widgets_WindowOptionalFlags", Test_Widgets_WindowOptionalFlags);
+    RegisterTest("Viewport_DetachedWindowOptionalFlags", Test_Viewport_DetachedWindowOptionalFlags);
+    RegisterTest("Widgets_DockHeaderAndEdgeDropZones", Test_Widgets_DockHeaderAndEdgeDropZones);
+    RegisterTest("Widgets_DockTabReorderAndMixedClose", Test_Widgets_DockTabReorderAndMixedClose);
+    RegisterTest("Widgets_FloatingWindowToFloatingDockAndCompassIcons", Test_Widgets_FloatingWindowToFloatingDockAndCompassIcons);
+    RegisterTest("Viewport_DetachedSinglePanelCollapse", Test_Viewport_DetachedSinglePanelCollapse);
 }
