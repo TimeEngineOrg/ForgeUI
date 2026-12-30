@@ -168,7 +168,8 @@ ForgeCachedRegion* ForgeDrawCache::FindOrAllocate(ForgeID id, uint64_t frameInde
     return target;
 }
 
-bool ForgeDrawCache::BeginRegion(ForgeID id, uint64_t contentKey, ForgeDrawList& drawList, uint64_t frameIndex) noexcept {
+bool ForgeDrawCache::BeginRegion(ForgeID id, uint64_t contentKey, ForgeDrawList& drawList, uint64_t frameIndex,
+                                 const ForgeVec2& currentOrigin) noexcept {
     if (id == FORGE_INVALID_ID || m_activeRegion != nullptr) {
         return true;
     }
@@ -177,6 +178,8 @@ bool ForgeDrawCache::BeginRegion(ForgeID id, uint64_t contentKey, ForgeDrawList&
     if (!r) return true;
 
     if (r->valid && r->contentKey == contentKey) {
+        const float dx = currentOrigin.x - r->origin.x;
+        const float dy = currentOrigin.y - r->origin.y;
         bool ok = true;
         for (uint32_t ci = 0; ci < r->cmdCount; ++ci) {
             const ForgeCachedCmdSlice& cs = r->cmds[ci];
@@ -186,7 +189,8 @@ bool ForgeDrawCache::BeginRegion(ForgeID id, uint64_t contentKey, ForgeDrawList&
                 (cs.clipCount > 0 && r->clips) ? (r->clips + cs.clipOffset) : nullptr,
                 cs.clipCount,
                 cs.textureHandle,
-                cs.shapeType);
+                cs.shapeType,
+                dx, dy);
             if (!ok) break;
         }
         if (ok) {
@@ -198,6 +202,7 @@ bool ForgeDrawCache::BeginRegion(ForgeID id, uint64_t contentKey, ForgeDrawList&
     m_misses++;
     m_activeRegion = r;
     m_activeKey = contentKey;
+    m_activeOrigin = currentOrigin;
     m_activeCursor = drawList.CaptureCursor();
     return true;
 }
@@ -227,6 +232,7 @@ void ForgeDrawCache::EndRegion(ForgeDrawList& drawList) noexcept {
         r->idxCount = 0;
         r->clipCount = 0;
         r->cmdCount = 0;
+        r->origin = m_activeOrigin;
         r->contentKey = m_activeKey;
         r->valid = true;
         return;
@@ -347,6 +353,7 @@ void ForgeDrawCache::EndRegion(ForgeDrawList& drawList) noexcept {
     r->idxCount = writeI;
     r->clipCount = writeClip;
     r->cmdCount = outCmdCount;
+    r->origin = m_activeOrigin;
     r->contentKey = m_activeKey;
     r->valid = true;
 }

@@ -53,7 +53,8 @@ enum class ForgeWindowFlags : uint8_t {
     None       = 0,
     NoClose    = 1 << 0, // Hide and disable close (x) button even when open != nullptr
     NoCollapse = 1 << 1, // Hide and disable minimize/collapse button
-    NoResize   = 1 << 2  // Disable 8-way edge/corner resize and hide bottom-right grip
+    NoResize   = 1 << 2, // Disable 8-way edge/corner resize and hide bottom-right grip
+    NoTitleBar = 1 << 3  // Hide title bar, header divider, collapse, and close chrome
 };
 
 inline constexpr ForgeWindowFlags operator|(ForgeWindowFlags a, ForgeWindowFlags b) noexcept {
@@ -70,6 +71,29 @@ inline constexpr ForgeWindowFlags& operator|=(ForgeWindowFlags& a, ForgeWindowFl
 }
 
 inline constexpr bool HasWindowFlag(ForgeWindowFlags flags, ForgeWindowFlags flag) noexcept {
+    return (static_cast<uint8_t>(flags) & static_cast<uint8_t>(flag)) != 0;
+}
+
+enum class ForgeRowFlags : uint8_t {
+    None   = 0,
+    Wrap   = 1 << 0, // Wrap overflowing children onto the next line within contentW
+    Shrink = 1 << 1  // Clamp wide/greedy row children to remaining row width
+};
+
+inline constexpr ForgeRowFlags operator|(ForgeRowFlags a, ForgeRowFlags b) noexcept {
+    return static_cast<ForgeRowFlags>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
+}
+
+inline constexpr ForgeRowFlags operator&(ForgeRowFlags a, ForgeRowFlags b) noexcept {
+    return static_cast<ForgeRowFlags>(static_cast<uint8_t>(a) & static_cast<uint8_t>(b));
+}
+
+inline constexpr ForgeRowFlags& operator|=(ForgeRowFlags& a, ForgeRowFlags b) noexcept {
+    a = a | b;
+    return a;
+}
+
+inline constexpr bool HasRowFlag(ForgeRowFlags flags, ForgeRowFlags flag) noexcept {
     return (static_cast<uint8_t>(flags) & static_cast<uint8_t>(flag)) != 0;
 }
 
@@ -195,6 +219,52 @@ struct ForgeCheckboxStyle {
                borderWidth == rhs.borderWidth && fontSize == rhs.fontSize &&
                labelPlacement == rhs.labelPlacement &&
                boxSkin == rhs.boxSkin && hoverSkin == rhs.hoverSkin && checkedSkin == rhs.checkedSkin;
+    }
+};
+
+struct ForgeToggleSwitchStyle {
+    ForgeColor offTrackBg = ForgeColor(0.920f, 0.945f, 0.985f, 0.14f);
+    ForgeColor onTrackBg = ForgeColor(0.369f, 0.416f, 0.824f, 1.0f);
+    ForgeColor trackHoverBg = ForgeColor(0.940f, 0.960f, 1.000f, 0.22f);
+    ForgeColor thumbColor = ForgeColor(0.965f, 0.972f, 0.988f, 1.0f);
+    ForgeColor borderColor = ForgeColor(0.900f, 0.935f, 0.990f, 0.20f);
+    ForgeColor textColor = ForgeColor(0.965f, 0.972f, 0.988f, 1.0f);
+    float trackWidth = 36.0f;
+    float trackHeight = 20.0f;
+    float thumbPadding = 2.0f;
+    float borderWidth = 1.0f;
+    float fontSize = 13.0f;
+    float animSpeed = 16.0f;
+    uint8_t labelPlacement = 0; // matches ForgeLabelPlacement: 0=Right, 1=Above, 2=Left, 3=None (Bare)
+    ForgeNineSlice trackOffSkin{};
+    ForgeNineSlice trackOnSkin{};
+    ForgeNineSlice thumbSkin{};
+
+    static ForgeToggleSwitchStyle FromTheme(const ForgeTheme& theme) noexcept {
+        ForgeToggleSwitchStyle s;
+        s.offTrackBg = theme.widgetBase;
+        s.onTrackBg = theme.accent;
+        s.trackHoverBg = theme.widgetHover;
+        s.thumbColor = theme.textPrimary;
+        s.borderColor = theme.border;
+        s.textColor = theme.textPrimary;
+        s.borderWidth = theme.borderWidth;
+        s.trackOffSkin = theme.checkboxBoxSkin;
+        s.trackOnSkin = theme.checkboxCheckedSkin;
+        s.thumbSkin = theme.sliderThumbSkin;
+        return s;
+    }
+
+    constexpr bool operator==(const ForgeToggleSwitchStyle& rhs) const noexcept {
+        return offTrackBg == rhs.offTrackBg && onTrackBg == rhs.onTrackBg &&
+               trackHoverBg == rhs.trackHoverBg && thumbColor == rhs.thumbColor &&
+               borderColor == rhs.borderColor && textColor == rhs.textColor &&
+               trackWidth == rhs.trackWidth && trackHeight == rhs.trackHeight &&
+               thumbPadding == rhs.thumbPadding && borderWidth == rhs.borderWidth &&
+               fontSize == rhs.fontSize && animSpeed == rhs.animSpeed &&
+               labelPlacement == rhs.labelPlacement &&
+               trackOffSkin == rhs.trackOffSkin && trackOnSkin == rhs.trackOnSkin &&
+               thumbSkin == rhs.thumbSkin;
     }
 };
 
@@ -426,11 +496,18 @@ void BeginAlign(ForgeAlignment alignment, float gap = -1.0f, ForgeContext* ctx =
 void EndAlign(ForgeContext* ctx = nullptr) noexcept;
 void BeginCenter(ForgeContext* ctx = nullptr) noexcept;
 void EndCenter(ForgeContext* ctx = nullptr) noexcept;
-void BeginRow(float height = 0.0f, float gap = 8.0f, ForgeAlignment alignment = ForgeAlignment::Center, ForgeContext* ctx = nullptr) noexcept;
+void BeginRow(float height = 0.0f, float gap = 8.0f, ForgeAlignment alignment = ForgeAlignment::Center, ForgeContext* ctx = nullptr, ForgeRowFlags flags = ForgeRowFlags::None) noexcept;
 void EndRow(ForgeContext* ctx = nullptr) noexcept;
+float GetRemainingRowWidth(ForgeContext* ctx = nullptr) noexcept;
 
 bool BeginPanel(std::string_view title, const ForgeDimension& width, const ForgeDimension& height, const ForgePanelStyle& style = {}, ForgeContext* ctx = nullptr);
 void EndPanel(ForgeContext* ctx = nullptr);
+
+// Immediate-mode content-hugging card container: auto-fits height around its children
+// in a single pass via PatchRoundedBoxHeight and advances the parent layout cursor.
+bool BeginCard(std::string_view id, const ForgeDimension& width = ForgeDimension::Grow(),
+               const ForgePanelStyle& style = {}, float padding = 12.0f, ForgeContext* ctx = nullptr);
+float EndCard(float* outHeight = nullptr, ForgeContext* ctx = nullptr);
 
 // Signal-tracked retained panel: replays cached geometry in O(1) when bound signals
 // and panel inputs are unchanged (returns false on cache hit; caller skips child widgets).
@@ -450,6 +527,7 @@ bool SliderFloat(std::string_view label, float* value, float min, float max, con
 bool SliderInt(std::string_view label, int32_t* value, int32_t min, int32_t max, const ForgeDimension& width = ForgeDimension::Px(200.0f), const ForgeSliderStyle& style = {}, ForgeContext* ctx = nullptr);
 
 bool Checkbox(std::string_view label, bool* value, const ForgeCheckboxStyle& style = {}, ForgeContext* ctx = nullptr);
+bool ToggleSwitch(std::string_view label, bool* value, const ForgeToggleSwitchStyle& style = {}, ForgeContext* ctx = nullptr);
 
 enum class ForgeLabelPlacement : uint8_t {
     Right = 0, // Box on left, label to the right (default, matches Dear ImGui)

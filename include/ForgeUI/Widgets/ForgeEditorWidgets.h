@@ -6,6 +6,13 @@
 #include <cstdint>
 #include <string_view>
 
+#ifndef FORGE_MAX_DOCK_WINDOWS
+#define FORGE_MAX_DOCK_WINDOWS 32
+#endif
+#ifndef FORGE_MAX_DOCK_NODES
+#define FORGE_MAX_DOCK_NODES 64
+#endif
+
 namespace forge {
 
 // -----------------------------------------------------------------------------
@@ -223,7 +230,7 @@ struct ForgeViewportHostCallbacks {
 
 class ForgeViewportCoordinator {
 public:
-    static constexpr size_t MAX_WINDOWS = 32;
+    static constexpr size_t MAX_WINDOWS = FORGE_MAX_DOCK_WINDOWS;
 
     void Initialize(ForgeViewportManager* mgr, ForgeContext* mainCtx, uint32_t mainDockSpaceId = 1,
                     const ForgeViewportHostCallbacks& callbacks = {}) noexcept;

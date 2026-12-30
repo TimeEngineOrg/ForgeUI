@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.1.2] - 2026-12-30
+
+Hotfix and minor polish release adding `ForgeWindowFlags::NoTitleBar`, per-context top-most window input blocking, translucent border alpha preservation, content-hugging `BeginCard`/`EndCard`, `BeginRow()` wrap/shrink flags, configurable dock caps, a dedicated unclipped overlay draw list, dock tab color slots & horizontal overflow scrolling, cursor-relative `BeginRetainedPanel()`, and native `forge::ToggleSwitch` — zero-heap in steady state and source-compatible with `0.1.1`.
+
+### Added
+- **`ForgeWindowFlags::NoTitleBar` (`1 << 3`):** Hides the window title bar, header divider, collapse, and close chrome inside `BeginWindow(...)` (reclaiming `windowHeaderHeight` for body content and clearing the top 1 px border). 8-way resize remains active unless combined with `NoResize`. Turning on `NoTitleBar` mid-drag cancels active header drags cleanly.
+- **Detached Single-Panel & Drop-Zone `NoTitleBar` Parity:** `ForgeViewportCoordinator::RenderSecondaryViewports()` hides single-panel headers and ignores collapse state when `NoTitleBar` is set; `HitTestDockDropZone()`, `FindFloatingWindowDropTarget()`, `UpdateDragAndTearOff()`, and `BeginWindow` drop resolution return `headerH = 0.0f` for single-panel `NoTitleBar` targets.
+- **Per-Context Top-Most Window Input Gate (`ForgeContext`):** Added fixed-capacity `SubmitHoveredWindow()`, `BeginInputWindow()`, `EndInputWindow()`, `GetHoveredWindowID()`, `IsInputAllowedForWindow()`, and `IsInputAllowedForCurrentWindow()` (latched in `BeginFrame()`). Standard single-pass immediate-mode 1-frame latch applies when the cursor jumps directly across overlapping windows in the same frame.
+- **Content-Hugging Cards (`BeginCard` / `EndCard`):** Immediate-mode auto-sizing card container that starts at a 2 px single-quad SDF box (never band-split), patches exact final height in a single pass via `PatchRoundedBoxHeight()`, caches height in a fixed 64-slot pool for 9-slice skins, returns the measured outer height, and advances the parent layout cursor.
+- **Native `BeginRow()` Wrap & Shrink (`ForgeRowFlags`):** Added `ForgeRowFlags` (`None`, `Wrap`, `Shrink`), bitwise operators, `HasRowFlag()`, trailing defaulted `flags` parameter on `BeginRow(...)`, and `GetRemainingRowWidth()`. `Wrap` wraps overflowing children onto new lines with per-line auto-height vertical centering; `Shrink` clamps `Button`, `SliderFloat`, `TextInput`, `Dropdown`, and `BeginCard` widths to remaining row width.
+- **Configurable Dock Capacities:** Exposed `#ifndef`-overridable `FORGE_MAX_DOCK_WINDOWS` (default `32`) and `FORGE_MAX_DOCK_NODES` (default `64`) in `ForgeEditorWidgets.h`, shared with `ForgeViewportCoordinator::MAX_WINDOWS` and all fixed docking pools (zero heap, no `std::vector`).
+- **Dedicated Unclipped Overlay Draw List (`ForgeContext::m_overlayDrawList`):** Added `GetOverlayDrawList()`, `SetAutoMergeOverlay(bool)` (default `true`), `GetAutoMergeOverlay()`, `BeginOverlayDraw()` / `EndOverlayDraw()`, `IsDrawingOverlay()`, and `ForgeDrawList::MergeFrom()`. `EndFrame()` finalizes and auto-merges overlay geometry unclipped on top of `m_drawList`. Routed `FlushPendingPopup`, `SetTooltip`, `BeginTooltip`/`EndTooltip`, `BeginPopup`/`EndPopup`, and `FlushDockCompassOverlay` through the overlay draw list.
+- **`DrawDockNodeTabBar()` Color Slots & Horizontal Overflow Scroll:** Added `dockTabMinWidth` (`64`), `dockTabMaxWidth` (`160`), `dockTabInactiveBg`, `dockTabActiveBg`, and `dockTabHoverBg` on `ForgeTheme` (negative alpha inherits `widgetBase`/`widgetActive`/`widgetHover`). Added fixed per-node `scrollX`, clip rect, `<` / `>` scroll buttons, wheel scrolling, visibility culling, and scroll-adjusted hit-testing/reordering.
+- **Cursor-Relative `BeginRetainedPanel()`:** Stored `origin` on `ForgeCachedRegion`, added trailing `currentOrigin` on `ForgeDrawCache::BeginRegion(...)`, and added `offsetX` / `offsetY` translation to `ForgeDrawList::AppendCachedSlice(...)` (translating vertices and non-unclipped clip rects on cache hit with zero misses).
+- **Native `forge::ToggleSwitch`:** Added POD `ForgeToggleSwitchStyle` (`FromTheme`, `operator==`) and `ToggleSwitch(label, value, style, ctx)` with `ForgeAnimTable` thumb slide animation, 9-slice skin slots, `PushScale`, `Disabled`, focus ring, and `labelPlacement` support.
+
+### Fixed
+- **Floating Window, Popup & Modal Input Leaking:** Overlapping in-viewport `BeginWindow` instances (including collapsed headers and resize grips), `BeginPopup`, `FlushPendingPopup`, and `ModalDialog` backdrops now block hover, left/right/middle clicks, context menus, dock tab bars, editor widgets, and scroll wheel from leaking to panels drawn behind them. `EndWindow` and `BeginScrollViewStyled` consume `input.scrollDelta.y` once handled. Active drags continue uninterrupted even if the cursor passes over another window.
+- **Translucent Theme Border Alpha Preservation:** Replaced `ColorWithAlpha(theme.border, ...)` with `ScaleAlpha(theme.border, ...)` in `TextInput`, `FlushPendingPopup`, `Dropdown`, and `BeginPopup` so themes with semi-transparent `border.a` (e.g. `MonochromeSlate`, `Cyberpunk`, custom glass themes) retain scaled alpha instead of being overwritten toward opaque.
+
+### Verification
+- **Test Suite:** **103 / 103** unit tests passing (`ForgeCoreTests`, up from `92 / 92` in `0.1.1`) — added `Widgets_WindowNoTitleBar`, `Viewport_DetachedNoTitleBar`, `Widgets_FloatingWindowInputBlocking`, `Widgets_BorderAlphaPreservation`, `Widgets_BeginCardContentHugging`, `Widgets_RowWrapAndShrink`, `Widgets_ConfigurableDockCaps`, `Widgets_OverlayDrawListUnclippedAndAutoMerge`, `Widgets_DockTabBarColorsAndOverflowScroll`, `Widgets_RetainedPanelCursorRelativeReplay`, and `Widgets_ToggleSwitchInteractionAndAnim`.
+- **100k DOD Stress Test (`ForgeStressTest`):** `4.226 ms` single-core layout (`23.67M elems/sec`), `3.357 ms` parallel vertex gen, `8` draw calls, `0` steady-state heap allocations, `0.17 MiB` initial RAM (`37.20 MiB` warmed).
+- **Platform Isolation:** `SYMBOL_LEAKS=0` verified on `ForgeUI.lib` (`glfw`, `GetCursorPos`, `GetAsyncKeyState`, `HWND`).
+
+---
+
 ## [0.1.1] - 2026-12-29
 
 Patch release adding optional window chrome flags, full ImGui/UE5-style docking interactions, detached viewport collapse, and theme/widget polish fixes — strictly zero-heap and backward-compatible with `0.1.0`.
@@ -114,5 +141,6 @@ Patch release adding optional window chrome flags, full ImGui/UE5-style docking 
   - Gameplay HUD and In-Game Settings Menu: `0.016 ms` (`4.06×` CPU) and `0.044 ms` (`1.70×` CPU)
 - **CI:** GitHub Actions covering Windows (MSVC 2022, DX11), Ubuntu (GCC & Clang, OpenGL 3.3), and macOS (`macos-15-intel`, AppleClang, Metal only) with binary backend leak checks (`SYMBOL_LEAKS=0` verified locally on `ForgeUI.lib`).
 
+[0.1.2]: https://github.com/TimeEngineOrg/ForgeUI/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/TimeEngineOrg/ForgeUI/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/TimeEngineOrg/ForgeUI/releases/tag/v0.1.0

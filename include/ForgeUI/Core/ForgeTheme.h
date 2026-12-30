@@ -63,6 +63,12 @@ struct ForgeTheme {
     float dockCompassBtnSize{24.0f};
     float dockCompassOffset{28.0f};
     float dockDragThreshold{10.0f};
+    float dockTabMinWidth{64.0f};
+    float dockTabMaxWidth{160.0f};
+    // Negative alpha (< 0) inherits widgetBase / widgetActive / widgetHover respectively.
+    ForgeColor dockTabInactiveBg{0.0f, 0.0f, 0.0f, -1.0f};
+    ForgeColor dockTabActiveBg{0.0f, 0.0f, 0.0f, -1.0f};
+    ForgeColor dockTabHoverBg{0.0f, 0.0f, 0.0f, -1.0f};
 
     ForgeColor focusRingColor{0.506f, 0.549f, 0.973f, 0.90f};
     float focusRingThickness{2.0f};

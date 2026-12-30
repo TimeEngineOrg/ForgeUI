@@ -28,6 +28,10 @@ inline bool IsHovered(const ForgeRect& rect, const ForgeVec2& mousePos) noexcept
     return rect.Contains(mousePos);
 }
 
+inline bool CanHover(const ForgeContext* c, const ForgeRect& rect) noexcept {
+    return c && c->IsInputAllowedForCurrentWindow() && rect.Contains(c->GetInput().mousePos);
+}
+
 inline bool IsClippedOut(const ForgeDrawList& drawList, const ForgeRect& bounds) noexcept {
     const ForgeVec4 clip = drawList.CurrentClipRect();
     return (bounds.x + bounds.w <= clip.x) ||
@@ -77,8 +81,8 @@ constexpr size_t MAX_OPEN_POPUPS = 16;
 constexpr size_t MAX_TABLES = 8;
 constexpr size_t MAX_TABLE_COLS = 16;
 constexpr size_t MAX_TAB_BARS = 8;
-constexpr size_t MAX_DOCK_NODES = 64;
-constexpr size_t MAX_DOCK_WINDOWS = 32;
+constexpr size_t MAX_DOCK_NODES = FORGE_MAX_DOCK_NODES;
+constexpr size_t MAX_DOCK_WINDOWS = FORGE_MAX_DOCK_WINDOWS;
 
 struct PopupEntry {
     ForgeID id = FORGE_INVALID_ID;
@@ -146,6 +150,27 @@ ForgeID g_OpenMenuId = FORGE_INVALID_ID;
 
 ForgeDragDropPayload g_DragDropPayload{};
 bool g_DragDropSourceActive = false;
+
+struct DockTabScrollEntry {
+    uint32_t nodeId = 0;
+    float scrollX = 0.0f;
+};
+DockTabScrollEntry g_DockTabScrolls[MAX_DOCK_NODES]{};
+
+float* GetOrAllocDockTabScroll(uint32_t nodeId) noexcept {
+    if (nodeId == 0) return nullptr;
+    DockTabScrollEntry* empty = nullptr;
+    for (auto& e : g_DockTabScrolls) {
+        if (e.nodeId == nodeId) return &e.scrollX;
+        if (!empty && e.nodeId == 0) empty = &e;
+    }
+    if (empty) {
+        empty->nodeId = nodeId;
+        empty->scrollX = 0.0f;
+        return &empty->scrollX;
+    }
+    return nullptr;
+}
 
 ForgeDockNodeInfo g_DockNodes[MAX_DOCK_NODES];
 DockWindowEntry g_DockWindows[MAX_DOCK_WINDOWS];
@@ -402,18 +427,23 @@ bool BeginPopup(std::string_view strId, ForgeContext* ctx) {
             return false;
         }
     }
+    if (g_ActivePopupDepth >= MAX_OPEN_POPUPS) return false;
+    c->BeginOverlayDraw();
     ForgeDrawList& dl = c->GetDrawList();
     ForgeVec2 pMin = pos;
     ForgeVec2 pMax = pos + ForgeVec2(w, h);
+    const bool openingThisFrame = (c->FrameIndex() == g_PopupStack[foundIdx].openedFrame);
+    c->SubmitHoveredWindow(id, ForgeRect(pos.x, pos.y, w, h));
     const uint32_t bgVertStart = dl.GetVertexCount();
     dl.AddShadow(pMin + ForgeVec2(0.0f, 6.0f), pMax + ForgeVec2(0.0f, 6.0f), 8.0f, 16.0f, ShadowColor(theme, 0.72f).ToRGBA8());
     dl.AddRoundedRectGradient(pMin, pMax, 8.0f, ColorWithAlpha(theme.panelBg, 0.98f), ColorWithAlpha(theme.background, 0.99f));
-    dl.AddBorderGradient(pMin, pMax, 8.0f, 1.0f, ColorWithAlpha(theme.border, 0.95f), ColorWithAlpha(theme.border, 0.45f));
+    dl.AddBorderGradient(pMin, pMax, 8.0f, 1.0f, ScaleAlpha(theme.border, 0.95f).ToRGBA8(), ScaleAlpha(theme.border, 0.45f).ToRGBA8());
     const uint32_t bgVertEnd = dl.GetVertexCount();
 
     PushContainerLayout(pos.x + 8.0f, pos.y + 8.0f, w - 16.0f, 4.0f, false);
     if (g_ActivePopupDepth < MAX_OPEN_POPUPS) {
         g_ActivePopupStack[g_ActivePopupDepth++] = {id, pos.y, pos.y + 8.0f, h, bgVertStart, bgVertEnd};
+        c->BeginInputWindow(id, openingThisFrame);
     }
     return true;
 }
@@ -421,7 +451,7 @@ bool BeginPopup(std::string_view strId, ForgeContext* ctx) {
 bool BeginPopupContextWindow(std::string_view strId, int32_t mouseButton, ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c || mouseButton < 0 || mouseButton >= 3) return false;
-    if (c->GetInput().mousePressed[mouseButton]) {
+    if (c->IsInputAllowedForCurrentWindow() && c->GetInput().mousePressed[mouseButton]) {
         OpenPopup(strId, c);
     }
     return BeginPopup(strId, c);
@@ -430,7 +460,7 @@ bool BeginPopupContextWindow(std::string_view strId, int32_t mouseButton, ForgeC
 bool BeginPopupContextItem(std::string_view strId, int32_t mouseButton, ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c || mouseButton < 0 || mouseButton >= 3) return false;
-    if (c->GetLastItem().hovered && c->GetInput().mousePressed[mouseButton]) {
+    if (c->IsInputAllowedForCurrentWindow() && c->GetLastItem().hovered && c->GetInput().mousePressed[mouseButton]) {
         OpenPopup(strId, c);
     }
     return BeginPopup(strId, c);
@@ -456,6 +486,8 @@ void EndPopup(ForgeContext* ctx) {
                     dl.OffsetVertexPositions(active.bgVertStart, dl.GetVertexCount(), 0.0f, clampedShift);
                 }
             }
+            c->EndInputWindow();
+            c->EndOverlayDraw();
         }
         for (size_t i = 0; i < g_PopupStackDepth; ++i) {
             if (g_PopupStack[i].id == active.id) {
@@ -484,20 +516,23 @@ void CloseCurrentPopup(ForgeContext*) noexcept {
 bool BeginTooltip(ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c) return false;
+    c->BeginOverlayDraw();
     const ForgeVec2 pos = c->GetInput().mousePos + ForgeVec2(14.0f, 16.0f);
     g_TooltipCursor = pos;
     PushContainerLayout(pos.x + 8.0f, pos.y + 6.0f, 220.0f, 3.0f, false);
     return true;
 }
 
-void EndTooltip(ForgeContext*) {
+void EndTooltip(ForgeContext* ctx) {
     PopContainerLayout();
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    if (c) c->EndOverlayDraw();
 }
 
 void SetTooltip(std::string_view text, ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (!c || text.empty()) return;
-    ForgeDrawList& dl = c->GetDrawList();
+    ForgeDrawList& dl = c->GetOverlayDrawList();
     ForgeFont_MSDF& font = c->GetActiveFont();
     char buf[256];
     CopyStringView(buf, sizeof(buf), text);
@@ -523,7 +558,7 @@ bool InvisibleButton(std::string_view idStr, const ForgeVec2& size, ForgeContext
     const bool disabled = c->IsDisabled();
     ForgeVec2 pos = AllocateSlot(size.x, size.y, c);
     ForgeRect bounds(pos.x, pos.y, size.x, size.y);
-    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && CanHover(c, bounds);
     bool clicked = false;
     if (!disabled) {
         c->ConsumeKeyboardFocusRequest(id);
@@ -548,7 +583,7 @@ bool ImageButton(std::string_view idStr, ForgeTextureHandle texture, const Forge
     const bool disabled = c->IsDisabled();
     ForgeVec2 pos = AllocateSlot(size.x, size.y, c);
     ForgeRect bounds(pos.x, pos.y, size.x, size.y);
-    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && CanHover(c, bounds);
     bool clicked = false;
     if (!disabled) {
         if (hovered && input.mousePressed[0]) input.activeId = id;
@@ -592,7 +627,7 @@ bool RadioButton(std::string_view label, bool active, ForgeContext* ctx) {
     const float totalH = std::max(r * 2.0f, ts.y);
     ForgeVec2 pos = AllocateSlot(totalW, totalH, c);
     ForgeRect bounds(pos.x, pos.y, totalW, totalH);
-    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && CanHover(c, bounds);
     bool pressed = (!disabled && ((hovered && input.mousePressed[0]) ||
                                   (input.focusedId == id && (input.navConfirm || input.keyEnter))));
 
@@ -634,7 +669,7 @@ bool Selectable(std::string_view label, bool selected, const ForgeVec2& size, Fo
     const float h = (size.y > 0.0f) ? size.y : 24.0f;
     ForgeVec2 pos = AllocateSlot(w, h, c);
     ForgeRect bounds(pos.x, pos.y, w, h);
-    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && CanHover(c, bounds);
     bool clicked = (!disabled && ((hovered && input.mousePressed[0]) ||
                                   (input.focusedId == id && (input.navConfirm || input.keyEnter))));
 
@@ -672,7 +707,7 @@ bool ColorButton(std::string_view descId, const ForgeColor& color, const ForgeVe
 
     ForgeVec2 pos = AllocateSlot(size.x, size.y, c);
     ForgeRect bounds(pos.x, pos.y, size.x, size.y);
-    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && CanHover(c, bounds);
     bool clicked = (!disabled && ((hovered && input.mousePressed[0]) ||
                                   (input.focusedId == id && (input.navConfirm || input.keyEnter))));
 
@@ -703,7 +738,7 @@ bool DragFloat(std::string_view label, float* value, float speed, float minVal, 
     const float h = 26.0f;
     ForgeVec2 pos = AllocateSlot(w, h, c);
     ForgeRect bounds(pos.x, pos.y, w, h);
-    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && CanHover(c, bounds);
     bool changed = false;
     bool deactivated = false;
 
@@ -780,7 +815,7 @@ static bool DragFloatN(std::string_view label, float* values, int count, float s
         c->PushID(i);
         ForgeID id = c->GetID(kAxes[i]);
         ForgeRect bounds(rowPos.x + static_cast<float>(i) * (itemW + gap), rowPos.y, itemW, h);
-        bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+        bool hovered = !disabled && CanHover(c, bounds);
 
         if (!disabled) {
             if (hovered && input.mousePressed[0]) {
@@ -871,13 +906,13 @@ bool InputInt(std::string_view label, int32_t* value, int32_t step, int32_t step
     ForgeRect plusRect(minusRect.x + btnW + 3.0f, pos.y, btnW, h);
     bool changed = false;
     const int32_t delta = input.keyShift ? stepFast : step;
-    if (!disabled && input.mousePressed[0]) {
+    if (!disabled && c->IsInputAllowedForCurrentWindow() && input.mousePressed[0]) {
         if (IsHovered(minusRect, input.mousePos)) { *value -= delta; changed = true; }
         if (IsHovered(plusRect, input.mousePos)) { *value += delta; changed = true; }
     }
 
     ForgeRect full(pos.x, pos.y, w, h);
-    c->RecordLastItem(c->GetID(label), full, !disabled && IsHovered(full, input.mousePos), false, false, changed, changed);
+    c->RecordLastItem(c->GetID(label), full, !disabled && CanHover(c, full), false, false, changed, changed);
     if (!IsClippedOut(dl, full)) {
         const float alpha = disabled ? 0.45f : 1.0f;
         const ForgeTheme& theme = c->GetTheme();
@@ -925,7 +960,7 @@ bool InputTextMultiline(std::string_view label, char* buffer, size_t bufferCapac
     const float h = (size.y > 0.0f) ? size.y : 100.0f;
     ForgeVec2 pos = AllocateSlot(w, h, c);
     ForgeRect bounds(pos.x, pos.y, w, h);
-    bool hovered = !disabled && IsHovered(bounds, input.mousePos);
+    bool hovered = !disabled && CanHover(c, bounds);
     bool modified = false;
     bool deactivated = false;
 
@@ -1031,7 +1066,7 @@ bool BeginCombo(std::string_view label, std::string_view previewValue, const For
     ForgeRect bounds(pos.x, pos.y, w, h);
     ForgeDrawList& dl = c->GetDrawList();
     ForgeFont_MSDF& font = c->GetActiveFont();
-    const bool hovered = !c->IsDisabled() && IsHovered(bounds, c->GetInput().mousePos);
+    const bool hovered = !c->IsDisabled() && CanHover(c, bounds);
 
     if (!c->IsDisabled() && hovered && c->GetInput().mousePressed[0]) {
         *open = !(*open);
@@ -1095,7 +1130,7 @@ bool BeginTabItem(std::string_view label, bool* open, ForgeContext* ctx) {
     tb.curX += tabW + 3.0f;
 
     const bool active = (*tb.selectedIdx == idx);
-    const bool hovered = IsHovered(tabRect, c->GetInput().mousePos);
+    const bool hovered = CanHover(c, tabRect);
     if (hovered && c->GetInput().mousePressed[0]) {
         *tb.selectedIdx = idx;
     }
@@ -1149,7 +1184,7 @@ bool BeginMenu(std::string_view label, bool enabled, ForgeContext* ctx) {
     const ForgeVec2 ts = font.MeasureText(buf, 12.5f);
     ForgeVec2 pos = AllocateSlot(ts.x + 16.0f, 22.0f, c);
     ForgeRect bounds(pos.x, pos.y, ts.x + 16.0f, 22.0f);
-    const bool hovered = enabled && IsHovered(bounds, c->GetInput().mousePos);
+    const bool hovered = enabled && CanHover(c, bounds);
     if (hovered && c->GetInput().mousePressed[0]) {
         g_OpenMenuId = (g_OpenMenuId == id) ? FORGE_INVALID_ID : id;
     }
@@ -1178,7 +1213,7 @@ bool MenuItem(std::string_view label, std::string_view shortcut, bool selected, 
     const float h = 24.0f;
     ForgeVec2 pos = AllocateSlot(w, h, c);
     ForgeRect bounds(pos.x, pos.y, w, h);
-    const bool hovered = enabled && IsHovered(bounds, c->GetInput().mousePos);
+    const bool hovered = enabled && CanHover(c, bounds);
     const bool clicked = (hovered && c->GetInput().mousePressed[0]);
     ForgeDrawList& dl = c->GetDrawList();
     ForgeFont_MSDF& font = c->GetActiveFont();
@@ -1230,7 +1265,7 @@ bool TreeNodeEx(std::string_view label, bool defaultOpen, bool isLeaf, ForgeCont
     const float h = 24.0f;
     ForgeVec2 pos = AllocateSlot(w, h, c);
     ForgeRect bounds(pos.x + g_TreeIndent, pos.y, std::max(w - g_TreeIndent, 20.0f), h);
-    const bool hovered = !c->IsDisabled() && IsHovered(bounds, c->GetInput().mousePos);
+    const bool hovered = !c->IsDisabled() && CanHover(c, bounds);
     bool clicked = false;
     if (!c->IsDisabled() && hovered && c->GetInput().mousePressed[0]) {
         clicked = true;
@@ -1344,7 +1379,7 @@ void TableHeadersRow(ForgeContext* ctx) {
             if (i + 1 < tbl.colCount) {
                 const ForgeID divId = HashCombine(tbl.id, 0x54424C434F4C00ULL + static_cast<uint64_t>(i));
                 const ForgeRect divRect(cx - 3.0f, tbl.curY, 6.0f, 24.0f);
-                const bool divHover = (input.activeId == FORGE_INVALID_ID) && divRect.Contains(input.mousePos);
+                const bool divHover = (input.activeId == FORGE_INVALID_ID) && CanHover(c, divRect);
                 if (divHover && input.mousePressed[0]) {
                     input.activeId = divId;
                 }
@@ -1705,9 +1740,16 @@ ForgeDockDropZone HitTestDockDropZone(uint32_t nodeId, ForgeVec2 pos, ForgeConte
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     const ForgeTheme* theme = c ? &c->GetTheme() : nullptr;
     const size_t winCount = GetDockNodeWindowCount(nodeId);
-    const float headerH = theme
+    float headerH = theme
         ? ((winCount >= 2) ? theme->dockTabBarHeight : theme->windowHeaderHeight)
         : ((winCount >= 2) ? 26.0f : 38.0f);
+    if (winCount == 1) {
+        const char* singleName[1]{};
+        if (GetDockNodeWindows(nodeId, singleName, 1) == 1 &&
+            HasWindowFlag(GetDockWindowFlags(singleName[0]), ForgeWindowFlags::NoTitleBar)) {
+            headerH = 0.0f;
+        }
+    }
     return HitTestRectDropZone(n->bounds, pos, headerH, theme);
 }
 
@@ -1781,7 +1823,8 @@ bool FindFloatingWindowDropTarget(std::string_view draggedName, ForgeVec2 pos,
         if (GetWindowDockNode(e.name, c) != 0) continue;
         if (!e.bounds.Contains(pos)) continue;
 
-        const ForgeDockDropZone zone = HitTestRectDropZone(e.bounds, pos, headerH, theme);
+        const float winHdrH = HasWindowFlag(GetDockWindowFlags(e.name), ForgeWindowFlags::NoTitleBar) ? 0.0f : headerH;
+        const ForgeDockDropZone zone = HitTestRectDropZone(e.bounds, pos, winHdrH, theme);
         if (outTargetName) *outTargetName = e.name;
         if (outZone) *outZone = zone;
         if (outTargetBounds) *outTargetBounds = e.bounds;
@@ -1853,11 +1896,13 @@ void FlushDockCompassOverlay(ForgeContext* ctx) noexcept {
         const bool isTabHeader = slot.isTabHeader;
         const ForgeDockDropZone zone = slot.zone;
         slot = {};
+        if (c) c->BeginOverlayDraw();
         if (hasCustom) {
             DrawDockCompassForRect(customBounds, zone, c, isTabHeader);
         } else {
             DrawDockCompass(nodeId, zone, c);
         }
+        if (c) c->EndOverlayDraw();
         if (ctxRoot != 0) return;
     }
 }
@@ -2169,8 +2214,19 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
 
     const float barH = theme.dockTabBarHeight;
     const float dragThresh = theme.dockDragThreshold;
-    const float tabW = std::min(160.0f, std::max(64.0f, (n->bounds.w - 8.0f) / static_cast<float>(count)));
-    float tx = n->bounds.x + 4.0f;
+    const float minTabW = std::max(40.0f, theme.dockTabMinWidth);
+    const float maxTabW = std::max(minTabW, theme.dockTabMaxWidth);
+    const float availBarW = std::max(0.0f, n->bounds.w - 8.0f);
+    const float tabW = std::clamp(availBarW / static_cast<float>(count), minTabW, maxTabW);
+    const float totalTabsW = tabW * static_cast<float>(count);
+    const bool hasOverflow = totalTabsW > availBarW + 0.5f;
+    const float scrollBtnW = 18.0f;
+    const float tabAreaX = n->bounds.x + 4.0f;
+    const float scrollAreaW = hasOverflow ? std::max(minTabW, availBarW - scrollBtnW * 2.0f - 4.0f) : availBarW;
+    const float maxScroll = hasOverflow ? std::max(0.0f, totalTabsW - scrollAreaW) : 0.0f;
+    float* scrollSlot = GetOrAllocDockTabScroll(nodeId);
+    float scrollX = scrollSlot ? std::clamp(*scrollSlot, 0.0f, maxScroll) : 0.0f;
+    const ForgeRect tabAreaRect(tabAreaX, n->bounds.y, scrollAreaW, barH);
     const float ty = n->bounds.y + 2.0f;
     bool undocked = false;
     const bool barAllowClose = (outClosedName != nullptr);
@@ -2182,15 +2238,63 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
                ScaleAlpha(theme.panelHeader, 0.90f).ToRGBA8());
 
     const uint32_t nodeRootId = FindDockRootId(nodeId);
+    const bool tabBarInputAllowed = c->IsInputAllowedForCurrentWindow();
+
+    if (hasOverflow) {
+        if (tabBarInputAllowed && ForgeRect(n->bounds.x, n->bounds.y, n->bounds.w, barH).Contains(input.mousePos)) {
+            const float wheel = (std::fabs(input.scrollDelta.x) > 0.0f) ? input.scrollDelta.x : input.scrollDelta.y;
+            if (std::fabs(wheel) > 0.0f) {
+                scrollX = std::clamp(scrollX - wheel * theme.scrollWheelStep, 0.0f, maxScroll);
+                if (std::fabs(input.scrollDelta.x) > 0.0f) input.scrollDelta.x = 0.0f;
+                else input.scrollDelta.y = 0.0f;
+            }
+        }
+        const float btnY = n->bounds.y + 2.0f;
+        const float btnH = std::max(10.0f, barH - 4.0f);
+        const ForgeRect prevBtn(n->bounds.x + n->bounds.w - scrollBtnW * 2.0f - 6.0f, btnY, scrollBtnW, btnH);
+        const ForgeRect nextBtn(n->bounds.x + n->bounds.w - scrollBtnW - 4.0f, btnY, scrollBtnW, btnH);
+        const bool canPrev = scrollX > 0.5f;
+        const bool canNext = scrollX < maxScroll - 0.5f;
+        const bool prevHover = tabBarInputAllowed && canPrev && prevBtn.Contains(input.mousePos);
+        const bool nextHover = tabBarInputAllowed && canNext && nextBtn.Contains(input.mousePos);
+        if (prevHover && input.mousePressed[0]) {
+            scrollX = std::max(0.0f, scrollX - tabW);
+            input.mousePressed[0] = false;
+        } else if (nextHover && input.mousePressed[0]) {
+            scrollX = std::min(maxScroll, scrollX + tabW);
+            input.mousePressed[0] = false;
+        }
+        auto drawScrollArrow = [&](const ForgeRect& r, bool isRight, bool enabled, bool hov) {
+            const uint32_t bgCol = hov ? theme.widgetHover.ToRGBA8() : theme.widgetBase.ToRGBA8();
+            const uint32_t fgCol = ScaleAlpha(enabled ? theme.textPrimary : theme.textMuted, enabled ? 1.0f : 0.45f).ToRGBA8();
+            dl.AddRoundedRectWithBorder(r.Position(), r.Position() + r.Size(), 3.0f, bgCol, 1.0f, theme.border.ToRGBA8());
+            const ForgeVec2 cc(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+            const float dx = isRight ? 2.5f : -2.5f;
+            dl.AddLine(cc + ForgeVec2(-dx, -3.5f), cc + ForgeVec2(dx, 0.0f), 1.25f, fgCol);
+            dl.AddLine(cc + ForgeVec2(dx, 0.0f), cc + ForgeVec2(-dx, 3.5f), 1.25f, fgCol);
+        };
+        drawScrollArrow(prevBtn, false, canPrev, prevHover);
+        drawScrollArrow(nextBtn, true, canNext, nextHover);
+    }
+    if (scrollSlot) *scrollSlot = scrollX;
+
+    const ForgeColor inactiveBg = (theme.dockTabInactiveBg.a >= 0.0f) ? theme.dockTabInactiveBg : theme.widgetBase;
+    const ForgeColor activeBg = (theme.dockTabActiveBg.a >= 0.0f) ? theme.dockTabActiveBg : theme.widgetActive;
+    const ForgeColor hoverBg = (theme.dockTabHoverBg.a >= 0.0f) ? theme.dockTabHoverBg : theme.widgetHover;
+
+    float tx = tabAreaX - scrollX;
+    dl.PushClipRect(ForgeVec4(tabAreaX, n->bounds.y, tabAreaX + scrollAreaW, n->bounds.y + barH));
     for (size_t ti = 0; ti < count; ++ti) {
         const auto& win = g_DockWindows[indices[ti]];
         const bool tabAllowClose = barAllowClose && !HasWindowFlag(GetDockWindowFlags(win.name), ForgeWindowFlags::NoClose);
         const ForgeRect tabRect(tx, ty, tabW - 2.0f, barH - 4.0f);
+        const bool tabVisible = (tabRect.x + tabRect.w > tabAreaX) && (tabRect.x < tabAreaX + scrollAreaW);
         const ForgeRect closeRect(tabRect.x + tabRect.w - 18.0f, tabRect.y + 3.0f, 15.0f, tabRect.h - 6.0f);
         const ForgeID tabId = HashCombine(static_cast<uint64_t>(nodeId), HashString(win.name, 0x544142ULL));
         const bool isActive = (static_cast<int32_t>(ti) == activeIdx);
-        const bool hovered = tabRect.Contains(input.mousePos);
-        const bool closeHovered = tabAllowClose && closeRect.Contains(input.mousePos);
+        const bool inArea = tabBarInputAllowed && tabVisible && tabAreaRect.Contains(input.mousePos);
+        const bool hovered = inArea && tabRect.Contains(input.mousePos);
+        const bool closeHovered = inArea && tabAllowClose && closeRect.Contains(input.mousePos);
 
         if (closeHovered && input.mousePressed[0]) {
             static char s_ClosedWinName[48] = {};
@@ -2228,7 +2332,7 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
                     break;
                 }
                 if (count >= 2 && std::fabs(dx) > 1.0f) {
-                    const float rel = std::max(0.0f, input.mousePos.x - (n->bounds.x + 4.0f));
+                    const float rel = std::max(0.0f, input.mousePos.x - tabAreaX + scrollX);
                     const size_t targetIdx = std::min(count - 1, static_cast<size_t>(rel / tabW));
                     if (targetIdx != ti && ReorderDockNodeTab(nodeId, ti, targetIdx)) {
                         activeIdx = static_cast<int32_t>(targetIdx);
@@ -2242,32 +2346,35 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
             }
         }
 
-        const uint32_t bg = isActive ? theme.widgetActive.ToRGBA8()
-                          : hovered  ? theme.widgetHover.ToRGBA8()
-                                     : theme.widgetBase.ToRGBA8();
-        const uint32_t bd = draggingThis ? theme.accentHover.ToRGBA8()
-                          : isActive     ? theme.accent.ToRGBA8()
-                                         : theme.border.ToRGBA8();
-        dl.AddRoundedRectWithBorder(tabRect.Position(), tabRect.Position() + tabRect.Size(), 4.0f, bg, 1.0f, bd);
-        const float textRightPad = tabAllowClose ? 20.0f : 2.0f;
-        dl.PushClipRect(ForgeVec4(tabRect.x + 2.0f, tabRect.y, tabRect.x + tabRect.w - textRightPad, tabRect.y + tabRect.h));
-        font.AppendTextToDrawList(&dl, win.name,
-                                  ForgeVec2(tabRect.x + 8.0f, CapCenterY(font, tabRect.y, tabRect.h, 11.5f)),
-                                  11.5f, isActive ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8());
-        dl.PopClipRect();
-        if (tabAllowClose) {
-            const ForgeVec2 cc(closeRect.x + closeRect.w * 0.5f, closeRect.y + closeRect.h * 0.5f);
-            const float xr = 3.2f;
-            const uint32_t xCol = closeHovered ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8();
-            if (closeHovered) {
-                dl.AddRoundedRect(closeRect.Position(), closeRect.Position() + closeRect.Size(), 3.0f,
-                                  ScaleAlpha(theme.error, 0.35f).ToRGBA8());
+        if (tabVisible) {
+            const uint32_t bg = isActive ? activeBg.ToRGBA8()
+                              : hovered  ? hoverBg.ToRGBA8()
+                                         : inactiveBg.ToRGBA8();
+            const uint32_t bd = draggingThis ? theme.accentHover.ToRGBA8()
+                              : isActive     ? theme.accent.ToRGBA8()
+                                             : theme.border.ToRGBA8();
+            dl.AddRoundedRectWithBorder(tabRect.Position(), tabRect.Position() + tabRect.Size(), 4.0f, bg, 1.0f, bd);
+            const float textRightPad = tabAllowClose ? 20.0f : 2.0f;
+            dl.PushClipRect(ForgeVec4(tabRect.x + 2.0f, tabRect.y, tabRect.x + tabRect.w - textRightPad, tabRect.y + tabRect.h));
+            font.AppendTextToDrawList(&dl, win.name,
+                                      ForgeVec2(tabRect.x + 8.0f, CapCenterY(font, tabRect.y, tabRect.h, 11.5f)),
+                                      11.5f, isActive ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8());
+            dl.PopClipRect();
+            if (tabAllowClose) {
+                const ForgeVec2 cc(closeRect.x + closeRect.w * 0.5f, closeRect.y + closeRect.h * 0.5f);
+                const float xr = 3.2f;
+                const uint32_t xCol = closeHovered ? theme.textPrimary.ToRGBA8() : theme.textMuted.ToRGBA8();
+                if (closeHovered) {
+                    dl.AddRoundedRect(closeRect.Position(), closeRect.Position() + closeRect.Size(), 3.0f,
+                                      ScaleAlpha(theme.error, 0.35f).ToRGBA8());
+                }
+                dl.AddLine(cc + ForgeVec2(-xr, -xr), cc + ForgeVec2(xr, xr), 1.2f, xCol);
+                dl.AddLine(cc + ForgeVec2(xr, -xr), cc + ForgeVec2(-xr, xr), 1.2f, xCol);
             }
-            dl.AddLine(cc + ForgeVec2(-xr, -xr), cc + ForgeVec2(xr, xr), 1.2f, xCol);
-            dl.AddLine(cc + ForgeVec2(xr, -xr), cc + ForgeVec2(-xr, xr), 1.2f, xCol);
         }
         tx += tabW;
     }
+    dl.PopClipRect();
 
     if (activeTabIdx && !undocked) {
         *activeTabIdx = activeIdx;
@@ -2300,6 +2407,7 @@ uint32_t GetWindowDockNode(std::string_view windowName, ForgeContext*) noexcept 
 
 void ClearDockLayout(ForgeContext*) noexcept {
     for (auto& node : g_DockNodes) node = {};
+    for (auto& s : g_DockTabScrolls) s = {};
     g_DockWindowCount = 0;
     g_ActiveDockSpaceId = 0;
     g_NextDockNodeId = 100u;
@@ -3261,10 +3369,15 @@ void ForgeViewportCoordinator::UpdateDragAndTearOff() noexcept {
             btnZone = HitTestDockDropZone(dropLeaf, localCursor, targetCtx);
             if (leftDown) {
                 const ForgeRect leafRect = GetDockNodeRect(dropLeaf, targetCtx);
+                const char* leafNames[2]{};
+                const size_t leafWinCount = GetDockNodeWindows(dropLeaf, leafNames, 2);
                 const float hdrH = targetCtx
-                    ? ((GetDockNodeWindowCount(dropLeaf) >= 2) ? targetCtx->GetTheme().dockTabBarHeight : targetCtx->GetTheme().windowHeaderHeight)
+                    ? ((leafWinCount >= 2)
+                        ? targetCtx->GetTheme().dockTabBarHeight
+                        : ((leafWinCount == 1 && HasWindowFlag(GetDockWindowFlags(leafNames[0]), ForgeWindowFlags::NoTitleBar))
+                            ? 0.0f : targetCtx->GetTheme().windowHeaderHeight))
                     : 38.0f;
-                const bool onHeader = (btnZone == ForgeDockDropZone::Center) &&
+                const bool onHeader = (btnZone == ForgeDockDropZone::Center) && (hdrH > 0.0f) &&
                                       (localCursor.y <= leafRect.y + hdrH);
                 if (onHeader) {
                     QueueDockCompassOverlayForRect(targetRoot, leafRect, btnZone, true);
@@ -3373,7 +3486,8 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
             const char* preWins[MAX_DOCK_WINDOWS]{};
             if (CollectNodeWindows(preLeafIds[0], preWins, MAX_DOCK_WINDOWS) == 1) {
                 const ForgeWindowFlags pf = GetWindowFlags(preWins[0]);
-                singlePanelCollapsed = !HasWindowFlag(pf, ForgeWindowFlags::NoCollapse) &&
+                singlePanelCollapsed = !HasWindowFlag(pf, ForgeWindowFlags::NoTitleBar) &&
+                                       !HasWindowFlag(pf, ForgeWindowFlags::NoCollapse) &&
                                        IsWindowCollapsed(preWins[0], vpCtx);
             }
         }
@@ -3467,6 +3581,11 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
             } else {
                 // Single-panel header handles OS window drag, optional collapse, and optional close.
                 const ForgeWindowFlags panelFlags = GetWindowFlags(activeWinName);
+                const bool panelShowTitleBar = !HasWindowFlag(panelFlags, ForgeWindowFlags::NoTitleBar);
+                if (!panelShowTitleBar) {
+                    headerH = 0.0f;
+                    leafCollapsed = false;
+                } else {
                 const bool panelAllowClose = !HasWindowFlag(panelFlags, ForgeWindowFlags::NoClose);
                 const bool panelAllowCollapse = !HasWindowFlag(panelFlags, ForgeWindowFlags::NoCollapse);
                 leafCollapsed = panelAllowCollapse && IsWindowCollapsed(activeWinName, vpCtx);
@@ -3555,6 +3674,7 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
                     headerRect.Contains(input.mousePos) && !closeHovered && !collapseHovered) {
                     BeginDetachedWindowDrag(vpId, activeWinName, input.mousePos);
                 }
+                }
             }
 
             if (leafCollapsed) continue;
@@ -3570,9 +3690,10 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
             // Clipped scrollable body region.
             const float padX = theme.windowPaddingX;
             const float padY = theme.windowPaddingY;
-            const ForgeRect bodyRect(leafRect.x + 1.0f, leafRect.y + headerH,
+            const float bodyTopInset = (headerH > 0.0f) ? headerH : 1.0f;
+            const ForgeRect bodyRect(leafRect.x + 1.0f, leafRect.y + bodyTopInset,
                                      std::max(1.0f, leafRect.w - 2.0f),
-                                     std::max(1.0f, leafRect.h - headerH - 1.0f));
+                                     std::max(1.0f, leafRect.h - bodyTopInset - 1.0f));
             PanelScrollState* sc = GetScrollSlot(activeWinName);
             const float maxScroll = sc ? std::max(0.0f, sc->lastContentH - bodyRect.h) : 0.0f;
             if (sc) {

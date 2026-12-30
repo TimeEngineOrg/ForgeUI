@@ -83,8 +83,15 @@ public:
     ForgeInputState& GetInput() noexcept { return m_input; }
     const ForgeInputState& GetInput() const noexcept { return m_input; }
 
-    ForgeDrawList& GetDrawList() noexcept { return m_drawList; }
-    const ForgeDrawList& GetDrawList() const noexcept { return m_drawList; }
+    ForgeDrawList& GetDrawList() noexcept { return m_overlayRedirectDepth > 0 ? m_overlayDrawList : m_drawList; }
+    const ForgeDrawList& GetDrawList() const noexcept { return m_overlayRedirectDepth > 0 ? m_overlayDrawList : m_drawList; }
+    ForgeDrawList& GetOverlayDrawList() noexcept { return m_overlayDrawList; }
+    const ForgeDrawList& GetOverlayDrawList() const noexcept { return m_overlayDrawList; }
+    void SetAutoMergeOverlay(bool enable) noexcept { m_autoMergeOverlay = enable; }
+    bool GetAutoMergeOverlay() const noexcept { return m_autoMergeOverlay; }
+    void BeginOverlayDraw() noexcept { m_overlayRedirectDepth++; }
+    void EndOverlayDraw() noexcept { if (m_overlayRedirectDepth > 0) m_overlayRedirectDepth--; }
+    bool IsDrawingOverlay() const noexcept { return m_overlayRedirectDepth > 0; }
 
     ForgeSceneBuffer& GetSceneBuffer() noexcept { return m_sceneBuffer; }
     const ForgeSceneBuffer& GetSceneBuffer() const noexcept { return m_sceneBuffer; }
@@ -221,6 +228,34 @@ public:
     void SetActiveDockSpaceId(uint32_t id) noexcept { m_activeDockSpaceId = id; }
     uint32_t GetActiveDockSpaceId() const noexcept { return m_activeDockSpaceId; }
 
+    // Per-context top-most window hit-test gate (latched each frame in BeginFrame).
+    void SubmitHoveredWindow(ForgeID id, const ForgeRect& bounds) noexcept {
+        if (id != FORGE_INVALID_ID && bounds.Contains(m_input.mousePos)) {
+            m_hoveredWindowId = id;
+        }
+    }
+    void BeginInputWindow(ForgeID id, bool allowBypass = false) noexcept {
+        if (m_inputWindowDepth < FORGE_MAX_STACK_DEPTH) {
+            m_inputWindowStack[m_inputWindowDepth++] = {id, allowBypass};
+        }
+    }
+    void EndInputWindow() noexcept {
+        if (m_inputWindowDepth > 0) {
+            m_inputWindowDepth--;
+        }
+    }
+    ForgeID GetHoveredWindowID() const noexcept { return m_prevHoveredWindowId; }
+    bool IsInputAllowedForWindow(ForgeID id, bool allowBypass = false) const noexcept {
+        if (allowBypass || m_prevHoveredWindowId == FORGE_INVALID_ID) return true;
+        return m_prevHoveredWindowId == id;
+    }
+    bool IsInputAllowedForCurrentWindow() const noexcept {
+        if (m_prevHoveredWindowId == FORGE_INVALID_ID) return true;
+        if (m_inputWindowDepth == 0) return false;
+        const InputWindowEntry& top = m_inputWindowStack[m_inputWindowDepth - 1];
+        return top.allowBypass || (top.id == m_prevHoveredWindowId);
+    }
+
     void RecordLastItem(ForgeID id, const ForgeRect& bounds, bool hovered, bool active, bool focused,
                         bool deactivatedAfterEdit = false, bool clickedL = false,
                         bool clickedR = false, bool clickedM = false,
@@ -238,6 +273,7 @@ public:
                m_frameArena.Capacity() +
                m_persistentArena.Capacity() +
                m_drawList.GetAllocatedBytes() +
+               m_overlayDrawList.GetAllocatedBytes() +
                m_sceneBuffer.AllocatedBytes();
     }
 
@@ -273,6 +309,9 @@ private:
     size_t m_themeStackDepth = 0;
     uint64_t m_themeVersion = 0;
     ForgeDrawList m_drawList;
+    ForgeDrawList m_overlayDrawList;
+    uint32_t m_overlayRedirectDepth = 0;
+    bool m_autoMergeOverlay = true;
     ForgeSceneBuffer m_sceneBuffer;
     float m_deltaTime = 1.0f / 60.0f;
     double m_timeSeconds = 0.0;
@@ -292,6 +331,14 @@ private:
 
     ForgeMouseCursor m_mouseCursor = ForgeMouseCursor::Arrow;
     uint32_t m_activeDockSpaceId = 0;
+    struct InputWindowEntry {
+        ForgeID id = FORGE_INVALID_ID;
+        bool allowBypass = false;
+    };
+    InputWindowEntry m_inputWindowStack[FORGE_MAX_STACK_DEPTH]{};
+    size_t m_inputWindowDepth = 0;
+    ForgeID m_prevHoveredWindowId = FORGE_INVALID_ID;
+    ForgeID m_hoveredWindowId = FORGE_INVALID_ID;
     ForgeLastItemState m_lastItem{};
     ForgeDebugRect m_debugRects[FORGE_MAX_DEBUG_RECTS]{};
     size_t m_debugRectCount = 0;

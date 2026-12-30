@@ -198,7 +198,10 @@ public:
                            const uint16_t* indices, uint32_t idxCount,
                            const ForgeVec4* clips, uint32_t clipCount,
                            uint64_t textureHandle = 0,
-                           ForgeShapeType shapeType = ForgeShapeType::Rectangle) noexcept;
+                           ForgeShapeType shapeType = ForgeShapeType::Rectangle,
+                           float offsetX = 0.0f,
+                           float offsetY = 0.0f) noexcept;
+    bool MergeFrom(const ForgeDrawList& other) noexcept;
 
     // Reserve a non-overlapping slice within a single uint16_t baseVertex command chunk (<= 65532 vertices).
     ForgeDrawSlice ReserveSlice(uint32_t vertexCount, uint32_t indexCount, uint64_t textureHandle = 0);

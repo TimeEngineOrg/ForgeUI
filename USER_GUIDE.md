@@ -225,11 +225,13 @@ forge::LoadIniSettingsFromDisk("layout.ini");
 ## 9. Multi-Window Viewports, Nested Scaling & Window Controls
 
 ### Window Controls (`ForgeWindowFlags`), Collapse, Tab Reordering, Mixed Close & Auto-Scrollbar
-- `BeginWindow(title, &x, &y, &w, &h, &open, style, ctx, flags)` accepts optional `ForgeWindowFlags` (`None`, `NoClose`, `NoCollapse`, `NoResize`) to toggle close (`×`), collapse (`−` / chevron), and 8-way resize/grip individually. Header buttons pack right-to-left dynamically, and windows cannot get trapped collapsed when `NoCollapse` is set.
+- `BeginWindow(title, &x, &y, &w, &h, &open, style, ctx, flags)` accepts optional `ForgeWindowFlags` (`None`, `NoClose`, `NoCollapse`, `NoResize`, `NoTitleBar`) to toggle close (`×`), collapse (`−` / chevron), 8-way resize/grip, and the title bar individually. Header buttons pack right-to-left dynamically, windows cannot get trapped collapsed when `NoCollapse` or `NoTitleBar` is set, and `NoTitleBar` also hides single-panel headers in detached secondary viewports (and removes their invisible tab-merge header drop band) while keeping 8-way resize active unless `NoResize` is also set.
+- Overlapping in-viewport `BeginWindow` instances, `BeginPopup`, `FlushPendingPopup`, and `ModalDialog` backdrops block hover, clicks, context menus, and scroll wheel (`scrollDelta.y` consumed) from leaking to earlier-drawn panels via `ForgeContext`'s per-context top-most window latch (standard 1-frame IMGUI lag when the cursor teleports across overlapping windows and clicks on the same frame). Active drags persist uninterrupted even if the cursor passes over another window.
 - `DockSpace(id, size, ctx, origin)` offsets the dock tree cleanly below pinned toolbars.
 - `HitTestDockDropZone(nodeId, pos, ctx)` supports the 5 directional compass buttons (`DrawDockCompassForRect` renders miniature panel-split glyphs on opaque themed buttons), header/tab-bar drop-to-merge (`Center`), and configurable edge-band drop zones (`ForgeTheme::dockEdgeDropRatio`, default `0.25f`).
 - `RegisterFloatingWindow`, `FindFloatingWindowDropTarget`, and `DockFloatingWindowOnto` allow dragging one floating window directly onto another floating window's header, edge band, or compass buttons.
-- `DrawDockNodeTabBar` supports dragging tabs horizontally within the tab bar to reorder (`ReorderDockNodeTab`), dragging outside to undock/tear off, and per-tab mixed `NoClose` via `SetDockWindowFlags(name, flags)` / `GetDockWindowFlags(name)`.
+- `DrawDockNodeTabBar` supports dragging tabs horizontally within the tab bar to reorder (`ReorderDockNodeTab`), dragging outside to undock/tear off, per-tab mixed `NoClose` via `SetDockWindowFlags(name, flags)` / `GetDockWindowFlags(name)`, custom `ForgeTheme` tab color slots (`dockTabInactiveBg`, `dockTabActiveBg`, `dockTabHoverBg`; negative alpha inherits `widgetBase`/`widgetActive`/`widgetHover`), and automatic horizontal overflow scrolling (`<` / `>` buttons, mouse wheel, clip rect, and scroll-adjusted reorder hit-testing bounded by `dockTabMinWidth` / `dockTabMaxWidth`).
+- Override `FORGE_MAX_DOCK_WINDOWS` (default `32`) and `FORGE_MAX_DOCK_NODES` (default `64`) at compile time before including `ForgeEditorWidgets.h` to raise fixed zero-heap docking capacities (shared with `ForgeViewportCoordinator::MAX_WINDOWS`).
 - Query or restore collapse state with `IsWindowCollapsed`, `SetWindowCollapsed`, and `GetWindowExpandedHeight` (persisted in `.ini` as `WinCollapsed=<name>,<0|1>,<expandedH>`).
 - `BeginWindow` includes an **automatic vertical scrollbar** (`AutoHide` by default, wheel scrolling, draggable thumb, track-click jump, dynamic `contentW` reservation).
 
@@ -243,7 +245,7 @@ forge::PopScale();           // back to 1.0×
 ```
 
 ### Configurable Window & Scroll Chrome (`ForgeTheme`)
-Adjust `windowHeaderHeight`, `windowMinWidth`, `windowMinHeight`, `windowPaddingX`, `windowPaddingY`, `windowEdgeGrip`, `windowCornerGrip`, `scrollWheelStep`, `dockTabBarHeight`, `dockEdgeDropRatio`, `dockCompassBtnSize`, `dockCompassOffset`, and `dockDragThreshold` directly on `ForgeTheme` (all widgets and docking helpers read `ctx->GetTheme()` with zero hardcoded literals).
+Adjust `windowHeaderHeight`, `windowMinWidth`, `windowMinHeight`, `windowPaddingX`, `windowPaddingY`, `windowEdgeGrip`, `windowCornerGrip`, `scrollWheelStep`, `dockTabBarHeight`, `dockEdgeDropRatio`, `dockCompassBtnSize`, `dockCompassOffset`, `dockDragThreshold`, `dockTabMinWidth`, `dockTabMaxWidth`, `dockTabInactiveBg`, `dockTabActiveBg`, and `dockTabHoverBg` directly on `ForgeTheme` (all widgets and docking helpers read `ctx->GetTheme()` with zero hardcoded literals).
 
 ### Multi-Viewport Coordinator, Manager, and GLFW Adapter (`FORGE_ENABLE_MULTI_VIEWPORT=ON`)
 - Implement `forge::IForgeViewportBackend` (`include/ForgeUI/Render/IForgeViewportBackend.h`) or use the header-only OpenGL 3.3 Core adapter `forge::ForgeViewportBackend_GLFW` (`include/ForgeUI/Platform/ForgeViewport_GLFW.h`, configured with `ForgeViewportGLFWConfig`).
@@ -273,7 +275,7 @@ forge::ForgeColor tint = forge::AnimateColor("dmg_flash", targetColor, 14.0f);
 Stored in a fixed 512-slot open-addressed table (`FORGE_ANIM_TABLE_SIZE`) with backward-shift removal and stale-entry eviction (>2 frames untouched under load).
 
 ### Retained Subtree Panels (`BeginRetainedPanel` / `EndRetainedPanel`)
-Combine `ForgeSignalTable` versions with `ForgeDrawCache` so unchanged panels replay their compacted draw slices in O(1) without re-running layout or widget vertex generation:
+Combine `ForgeSignalTable` versions with `ForgeDrawCache` so unchanged panels replay their compacted draw slices in O(1) without re-running layout or widget vertex generation. Retained regions record their `GetLayoutCursor()` origin and translate replayed vertices and non-unclipped clip rects by `(dx, dy)` when moved — zero cache misses when scrolling or repositioning:
 ```cpp
 const uint64_t deps[] = { hpSignalId, ammoSignalId };
 if (forge::BeginRetainedPanel("StatusPanel", deps, 2)) {
@@ -452,7 +454,7 @@ backend.RenderSceneBuffer(scene.ActiveSpan());
 | **Gameplay HUD (Compass/Map/Vitals/CDs)** | `3 DC` / `0.016 ms` CPU / `0.082 ms` GPU / `612` verts / `20.9 KiB` | `1 DC` / `0.065 ms` CPU / `0.074 ms` GPU / `1,398` verts / `35.2 KiB` | **`4.06×` faster CPU, `2.28×` fewer verts** |
 | **In-Game Settings Menu** | `2 DC` / `0.044 ms` CPU / `0.257 ms` GPU / `1,020` verts / `34.9 KiB` | `2 DC` / `0.075 ms` CPU / `0.121 ms` GPU / `1,044` verts / `24.0 KiB` | **`1.70×` faster CPU, `2 vs 2 DC`** |
 
-*Unit tests: **`92 / 92` passing** (`ForgeCoreTests`). 100k-element `ForgeStressTest`: `0.17 MiB` initial RAM, `3.974 ms` (`25.16 M elem/sec`), `0` steady-state allocations, `3.650 ms` parallel vertex gen, `37.19 MiB` warmed RAM.*
+*Unit tests: **`96 / 96` passing** (`ForgeCoreTests`). 100k-element `ForgeStressTest`: `0.17 MiB` initial RAM, `2.780 ms` (`35.97 M elem/sec`), `0` steady-state allocations, `3.106 ms` parallel vertex gen, `37.19 MiB` warmed RAM.*
 
 ### Showcase Demo CLI Flags
 
@@ -485,12 +487,27 @@ theme.buttonNormalSkin = { myTex, {0,0}, {1,1}, {8,8,8,8}, {0.25f,0.25f,0.25f,0.
 ctx.SetTheme(theme); // bumps themeVersion -> invalidates BeginRetainedPanel cache automatically
 ```
 
-### Container Centering, Row Alignment & UE5 `Bare` Slider
+### Container Centering, Row Wrap/Shrink, Auto-Height Cards, Overlay Draw List & `ToggleSwitch`
 ```cpp
 forge::BeginPanel("Menu", forge::ForgeDimension::Px(400), forge::ForgeDimension::Px(300));
     forge::BeginCenter();
         forge::Button("Play", forge::ForgeDimension::Px(140), forge::ForgeDimension::Px(36));
     forge::EndCenter();
+
+    // Wrap overflowing items across lines or shrink wide controls with ForgeRowFlags::Wrap / Shrink
+    forge::BeginRow(0.0f, 8.0f, forge::ForgeAlignment::Center, nullptr,
+                    forge::ForgeRowFlags::Wrap | forge::ForgeRowFlags::Shrink);
+        forge::ToggleSwitch("VSync", &vsyncEnabled);
+        float rem = forge::GetRemainingRowWidth();
+        (void)rem;
+    forge::EndRow();
+
+    // Content-hugging card: fits its children in a single pass and advances the parent cursor
+    float cardH = 0.0f;
+    if (forge::BeginCard("MetricsCard", forge::ForgeDimension::Grow())) {
+        forge::Label("Auto-height card body");
+        forge::EndCard(&cardH);
+    }
 
     forge::BeginRow(44.0f, 8.0f, forge::ForgeAlignment::Center);
         forge::Label("Volume");
@@ -502,6 +519,7 @@ forge::BeginPanel("Menu", forge::ForgeDimension::Px(400), forge::ForgeDimension:
     forge::EndRow();
 forge::EndPanel();
 ```
+Popups (`BeginPopup`, `FlushPendingPopup`), tooltips (`BeginTooltip`, `SetTooltip`), and `FlushDockCompassOverlay` render onto `ctx.GetOverlayDrawList()` — a dedicated unclipped draw list automatically merged on top of `ctx.GetDrawList()` during `EndFrame()` (toggle with `ctx.SetAutoMergeOverlay(false)` for custom multi-pass hosts).
 
 ### Styled Scrollbar
 ```cpp

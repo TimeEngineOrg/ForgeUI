@@ -27,9 +27,11 @@ ForgeContext::ForgeContext(const ForgeContextConfig& config) noexcept
     , m_rootHeight(1080.0f)
     , m_frameAllocCount(0) {
     m_drawList.InitializeOwned(config.initialVertices, config.initialIndices, config.initialCommands);
+    m_overlayDrawList.InitializeOwned(256, 384, 8, 16);
     m_font.Initialize(&m_persistentArena);
     m_storage.SetGrowthCallback(&ForgeContext::OnGrowthCallback, this);
     m_drawList.SetGrowthCallback(&ForgeContext::OnGrowthCallback, this);
+    m_overlayDrawList.SetGrowthCallback(&ForgeContext::OnGrowthCallback, this);
 }
 
 void ForgeContext::BeginFrame() noexcept {
@@ -39,6 +41,8 @@ void ForgeContext::BeginFrame() noexcept {
     m_frameArena.Reset();
     m_idStack.Reset();
     m_drawList.Reset();
+    m_overlayDrawList.Reset();
+    m_overlayRedirectDepth = 0;
     m_input.ResetFrameDeltas();
     m_animTable.BeginFrame(m_frameIndex);
     m_nav.BeginFrame();
@@ -51,6 +55,9 @@ void ForgeContext::BeginFrame() noexcept {
     m_scaleStackDepth = 0;
     m_scaleStack[0] = 1.0f;
     m_mouseCursor = ForgeMouseCursor::Arrow;
+    m_prevHoveredWindowId = m_hoveredWindowId;
+    m_hoveredWindowId = FORGE_INVALID_ID;
+    m_inputWindowDepth = 0;
     m_lastItem = {};
     m_debugRectCount = 0;
     m_focusNextOffset = -1;
@@ -205,6 +212,10 @@ int32_t* ForgeContext::GetIntState(ForgeID id, int32_t defaultValue) noexcept {
 void ForgeContext::EndFrame() noexcept {
     m_nav.ProcessInput(m_input);
     ComputeLayout(m_rootWidth, m_rootHeight);
+    m_overlayDrawList.Finalize();
+    if (m_autoMergeOverlay && m_overlayDrawList.GetVertexCount() > 0) {
+        m_drawList.MergeFrom(m_overlayDrawList);
+    }
     m_drawList.Finalize();
 }
 

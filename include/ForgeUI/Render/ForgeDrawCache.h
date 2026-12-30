@@ -42,6 +42,7 @@ struct ForgeCachedRegion {
 
     ForgeCachedCmdSlice cmds[FORGE_MAX_CACHED_CMDS_PER_REGION]{};
     uint32_t cmdCount = 0;
+    ForgeVec2 origin{0.0f, 0.0f};
     bool valid = false;
 };
 
@@ -57,7 +58,8 @@ public:
 
     // Returns true on cache MISS (caller should build the region and call EndRegion).
     // Returns false on cache HIT (cached geometry was already replayed into drawList).
-    bool BeginRegion(ForgeID id, uint64_t contentKey, ForgeDrawList& drawList, uint64_t frameIndex) noexcept;
+    bool BeginRegion(ForgeID id, uint64_t contentKey, ForgeDrawList& drawList, uint64_t frameIndex,
+                     const ForgeVec2& currentOrigin = {0.0f, 0.0f}) noexcept;
     void EndRegion(ForgeDrawList& drawList) noexcept;
 
     void Invalidate(ForgeID id) noexcept;
@@ -74,6 +76,7 @@ private:
     ForgeCachedRegion m_regions[FORGE_MAX_CACHED_REGIONS]{};
     ForgeCachedRegion* m_activeRegion = nullptr;
     ForgeDrawListCursor m_activeCursor{};
+    ForgeVec2 m_activeOrigin{0.0f, 0.0f};
     uint64_t m_activeKey = 0;
     uint32_t m_hits = 0;
     uint32_t m_misses = 0;

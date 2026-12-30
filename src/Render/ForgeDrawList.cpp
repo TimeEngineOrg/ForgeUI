@@ -1188,12 +1188,20 @@ bool ForgeDrawList::AppendCachedSlice(const ForgeDrawVertex* verts, uint32_t ver
                                       const uint16_t* indices, uint32_t idxCount,
                                       const ForgeVec4* clips, uint32_t clipCount,
                                       uint64_t textureHandle,
-                                      ForgeShapeType shapeType) noexcept {
+                                      ForgeShapeType shapeType,
+                                      float offsetX,
+                                      float offsetY) noexcept {
     if (vertCount == 0 || idxCount == 0) return true;
     if (!verts || !indices || vertCount > FORGE_MAX_BATCH_VERTICES) return false;
     if (!EnsureSpace(vertCount, idxCount, 1, clipCount > 0 ? clipCount : 1)) return false;
 
-    const ForgeVec4 fallbackClip = (clips && clipCount > 0) ? clips[0] : CurrentClipRect();
+    const bool hasOffset = (offsetX != 0.0f || offsetY != 0.0f);
+    auto shiftClip = [&](const ForgeVec4& clip) noexcept -> ForgeVec4 {
+        if (!hasOffset || clip.x <= -99999.0f) return clip;
+        return ForgeVec4(clip.x + offsetX, clip.y + offsetY, clip.z + offsetX, clip.w + offsetY);
+    };
+
+    const ForgeVec4 fallbackClip = (clips && clipCount > 0) ? shiftClip(clips[0]) : CurrentClipRect();
     uint32_t relClip0 = 0;
     ForgeDrawCmd* cmd = GetOrAddCommand(textureHandle, shapeType, fallbackClip, vertCount, &relClip0);
     if (!cmd) return false;
@@ -1204,7 +1212,7 @@ bool ForgeDrawList::AppendCachedSlice(const ForgeDrawVertex* verts, uint32_t ver
         clipRemap[0] = 0;
         for (uint32_t ci = 1; ci < safeClips; ++ci) {
             bool needsSplit = false;
-            uint32_t mapped = GetOrAddClipIndex(cmd, clips[ci], &needsSplit);
+            uint32_t mapped = GetOrAddClipIndex(cmd, shiftClip(clips[ci]), &needsSplit);
             if (needsSplit) {
                 return false;
             }
@@ -1217,6 +1225,13 @@ bool ForgeDrawList::AppendCachedSlice(const ForgeDrawVertex* verts, uint32_t ver
 
     ForgeDrawVertex* dstV = m_Vertices + dstVertBase;
     std::memcpy(dstV, verts, static_cast<size_t>(vertCount) * sizeof(ForgeDrawVertex));
+
+    if (hasOffset) {
+        for (uint32_t vi = 0; vi < vertCount; ++vi) {
+            dstV[vi].pos.x += offsetX;
+            dstV[vi].pos.y += offsetY;
+        }
+    }
 
     if (clips && safeClips > 0) {
         for (uint32_t vi = 0; vi < vertCount; ++vi) {
@@ -1235,6 +1250,57 @@ bool ForgeDrawList::AppendCachedSlice(const ForgeDrawVertex* verts, uint32_t ver
     m_VertexCount += vertCount;
     m_IndexCount += idxCount;
     cmd->elemCount += idxCount;
+    return true;
+}
+
+bool ForgeDrawList::MergeFrom(const ForgeDrawList& other) noexcept {
+    if (this == &other) return false;
+    other.Finalize();
+    if (other.m_VertexCount == 0 || other.m_IndexCount == 0 || other.m_CommandCount == 0) {
+        return true;
+    }
+
+    FlushBuckets();
+    if (!EnsureSpace(other.m_VertexCount, other.m_IndexCount, other.m_CommandCount, other.m_ClipCount)) {
+        return false;
+    }
+
+    const uint32_t dstVertBase = m_VertexCount;
+    const uint32_t dstIdxBase = m_IndexCount;
+    const uint32_t dstClipBase = m_ClipCount;
+    const uint32_t dstCbBase = m_CallbackCount;
+
+    std::memcpy(m_Vertices + dstVertBase, other.m_Vertices,
+                static_cast<size_t>(other.m_VertexCount) * sizeof(ForgeDrawVertex));
+    std::memcpy(m_Indices + dstIdxBase, other.m_Indices,
+                static_cast<size_t>(other.m_IndexCount) * sizeof(uint16_t));
+    if (other.m_ClipCount > 0 && other.m_ClipRects && m_ClipRects) {
+        std::memcpy(m_ClipRects + dstClipBase, other.m_ClipRects,
+                    static_cast<size_t>(other.m_ClipCount) * sizeof(ForgeVec4));
+    }
+
+    for (uint32_t ci = 0; ci < other.m_CommandCount; ++ci) {
+        ForgeDrawCmd cmd = other.m_Commands[ci];
+        cmd.elemOffset += dstIdxBase;
+        cmd.baseVertex += dstVertBase;
+        cmd.clipBase += dstClipBase;
+        if (cmd.reserved != 0) {
+            const uint32_t srcCbIdx = static_cast<uint32_t>(cmd.reserved - 1u);
+            if (srcCbIdx < other.m_CallbackCount && m_CallbackCount < FORGE_MAX_DRAW_CALLBACKS) {
+                const uint32_t newCbIdx = m_CallbackCount++;
+                m_Callbacks[newCbIdx] = other.m_Callbacks[srcCbIdx];
+                cmd.reserved = static_cast<uint16_t>(newCbIdx + 1u);
+            } else {
+                continue;
+            }
+        }
+        m_Commands[m_CommandCount++] = cmd;
+    }
+
+    m_VertexCount += other.m_VertexCount;
+    m_IndexCount += other.m_IndexCount;
+    m_ClipCount += other.m_ClipCount;
+    (void)dstCbBase;
     return true;
 }
 

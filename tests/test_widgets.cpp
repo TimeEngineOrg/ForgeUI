@@ -310,7 +310,10 @@ FORGE_TEST(Widgets_Phase1DisabledQueriesCursorFontWrap) {
     // TextWrapped wraps cleanly with 0 heap allocations
     ctx.ResetFrameAllocCount();
     forge::TextWrapped("This is a long line of text designed to wrap cleanly across multiple lines inside ForgeUI.", 140.0f, 14.0f);
-    if (ctx.GetFrameAllocCount() != 0) return false;
+    if (ctx.GetFrameAllocCount() != 0) {
+        std::fprintf(stderr, "EditorSuite allocs=%u verts=%u\n", ctx.GetFrameAllocCount(), ctx.GetDrawList().GetVertexCount());
+        return false;
+    }
     if (forge::GetItemRect().w != 140.0f || forge::GetItemRect().h <= 14.0f) return false;
 
     // Persistent per-ID state survives frames
@@ -355,34 +358,36 @@ FORGE_TEST(Widgets_EditorSuitePhases2To5) {
     forge::SetTooltip("Inspector tip");
     ctx.EndFrame();
 
-    // Phase 3: Core widgets (zero heap allocs)
-    ctx.BeginFrame();
-    ctx.ResetFrameAllocCount();
-    int32_t radioVal = 0;
-    forge::RadioButton("Mode A", &radioVal, 0);
-    forge::RadioButton("Mode B", &radioVal, 1);
-    bool sel = false;
-    forge::Selectable("Row 1", &sel, {180.0f, 24.0f});
-    forge::ColorButton("Tint", forge::ForgeColor(0.9f, 0.5f, 0.2f, 1.0f));
-    float vec3[3] = {1.0f, 2.0f, 3.0f};
-    forge::DragFloat3("Position", vec3, 0.1f);
-    int32_t count = 5;
-    forge::InputInt("Count", &count, 1, 10);
-    char hintBuf[64] = "";
-    forge::InputTextWithHint("Search", "Filter assets...", hintBuf, sizeof(hintBuf));
-    char multiBuf[128] = "Line 1\nLine 2";
-    forge::InputTextMultiline("Notes", multiBuf, sizeof(multiBuf), {240.0f, 80.0f});
-    if (forge::BeginCombo("Shader", "Lit")) {
-        forge::Selectable("Lit", true);
-        forge::EndCombo();
+    // Phase 3: Core widgets (zero heap allocs in steady state; pass 0 warms draw-list buckets now that Phase 2 draws to overlay)
+    for (int pass = 0; pass < 2; ++pass) {
+        ctx.BeginFrame();
+        if (pass == 1) ctx.ResetFrameAllocCount();
+        int32_t radioVal = 0;
+        forge::RadioButton("Mode A", &radioVal, 0);
+        forge::RadioButton("Mode B", &radioVal, 1);
+        bool sel = false;
+        forge::Selectable("Row 1", &sel, {180.0f, 24.0f});
+        forge::ColorButton("Tint", forge::ForgeColor(0.9f, 0.5f, 0.2f, 1.0f));
+        float vec3[3] = {1.0f, 2.0f, 3.0f};
+        forge::DragFloat3("Position", vec3, 0.1f);
+        int32_t count = 5;
+        forge::InputInt("Count", &count, 1, 10);
+        char hintBuf[64] = "";
+        forge::InputTextWithHint("Search", "Filter assets...", hintBuf, sizeof(hintBuf));
+        char multiBuf[128] = "Line 1\nLine 2";
+        forge::InputTextMultiline("Notes", multiBuf, sizeof(multiBuf), {240.0f, 80.0f});
+        if (forge::BeginCombo("Shader", "Lit")) {
+            forge::Selectable("Lit", true);
+            forge::EndCombo();
+        }
+        if (forge::BeginTabBar("EditorTabs")) {
+            if (forge::BeginTabItem("Scene")) forge::EndTabItem();
+            if (forge::BeginTabItem("Assets")) forge::EndTabItem();
+            forge::EndTabBar();
+        }
+        if (pass == 1 && ctx.GetFrameAllocCount() != 0) return false;
+        ctx.EndFrame();
     }
-    if (forge::BeginTabBar("EditorTabs")) {
-        if (forge::BeginTabItem("Scene")) forge::EndTabItem();
-        if (forge::BeginTabItem("Assets")) forge::EndTabItem();
-        forge::EndTabBar();
-    }
-    if (ctx.GetFrameAllocCount() != 0) return false;
-    ctx.EndFrame();
 
     // Phase 4: Menus, Trees, Tables
     ctx.BeginFrame();
@@ -1619,11 +1624,11 @@ static bool Test_Viewport_ContinuousTearOffAndCompassRedock() {
     mainCtx.BeginFrame();
     forge::DockSpace(1u, forge::ForgeVec2(1000.0f, 700.0f), &mainCtx);
     coord.UpdateDragAndTearOff();
-    const uint32_t vBefore = mainCtx.GetDrawList().GetVertexCount();
+    const uint32_t vBefore = mainCtx.GetOverlayDrawList().GetVertexCount();
     forge::FlushDockCompassOverlay(&mainCtx);
-    const uint32_t vAfter = mainCtx.GetDrawList().GetVertexCount();
+    const uint32_t vAfter = mainCtx.GetOverlayDrawList().GetVertexCount();
     mainCtx.EndFrame();
-    if (!(vAfter > vBefore)) return false; // Compass overlay must render on the target viewport.
+    if (!(vAfter > vBefore)) return false; // Compass overlay must render on the target overlay draw list.
 
     // Release on center compass button to re-dock and destroy the empty secondary viewport.
     backend.leftDown = false;
@@ -1819,6 +1824,7 @@ static bool Test_Widgets_WindowOptionalFlags() {
     if (!open || visibleAfterClick || !forge::IsWindowCollapsed("NoCloseWin", &ctx)) return false;
 
     // NoCollapse ignores pre-existing collapsed state so window cannot get trapped collapsed.
+    ctx.BeginFrame(); ctx.EndFrame(); // Previous window retired; latch clears.
     forge::SetWindowCollapsed("NoColWin", true, 200.0f, &ctx);
     ctx.BeginFrame();
     const bool forcedOpen = forge::BeginWindow("NoColWin", &x, &y, &w, &h, &open, {}, &ctx, forge::ForgeWindowFlags::NoCollapse);
@@ -1841,6 +1847,7 @@ static bool Test_Widgets_WindowOptionalFlags() {
     if (open) return false;
 
     // NoResize blocks edge/corner resize and leaves mouse cursor as Arrow.
+    ctx.BeginFrame(); ctx.EndFrame(); // Previous window retired; latch clears.
     open = true;
     x = 100.0f; y = 100.0f; w = 300.0f; h = 200.0f;
     ctx.BeginFrame();
@@ -1854,6 +1861,7 @@ static bool Test_Widgets_WindowOptionalFlags() {
     if (ctx.GetMouseCursor() != forge::ForgeMouseCursor::Arrow) return false;
 
     // NoClose|NoCollapse drags instead of closing/collapsing at the right header area.
+    ctx.BeginFrame(); ctx.EndFrame(); // Previous window retired; latch clears.
     input.activeId = forge::FORGE_INVALID_ID;
     ctx.BeginFrame();
     input.mousePos = forge::ForgeVec2(x + w - 19.0f, y + 19.0f);
@@ -1873,6 +1881,7 @@ static bool Test_Widgets_WindowOptionalFlags() {
     }
 
     // Dynamic switch to NoResize mid-drag cancels active resize cleanly.
+    ctx.BeginFrame(); ctx.EndFrame(); // Previous window retired; latch clears.
     input.activeId = forge::FORGE_INVALID_ID;
     x = 100.0f; y = 100.0f; w = 300.0f; h = 200.0f;
     ctx.BeginFrame();
@@ -2159,9 +2168,9 @@ static bool Test_Widgets_FloatingWindowToFloatingDockAndCompassIcons() {
     input.mouseDown[0] = true;
     if (forge::BeginWindow("FloatOne", &x1, &y1, &w1, &h1, &open1)) forge::EndWindow();
     if (forge::BeginWindow("FloatTwo", &x2, &y2, &w2, &h2, &open2)) forge::EndWindow();
-    const uint32_t vBefore = ctx.GetDrawList().GetVertexCount();
+    const uint32_t vBefore = ctx.GetOverlayDrawList().GetVertexCount();
     forge::FlushDockCompassOverlay(&ctx);
-    const uint32_t vAfter = ctx.GetDrawList().GetVertexCount();
+    const uint32_t vAfter = ctx.GetOverlayDrawList().GetVertexCount();
     ctx.EndFrame();
     // 5 compass buttons * (outer box + inner frame + directional fill) + tab header preview must emit substantial verts.
     if (vAfter - vBefore < 60u) return false;
@@ -2234,6 +2243,716 @@ static bool Test_Viewport_DetachedSinglePanelCollapse() {
     return expanded;
 }
 
+static bool Test_Widgets_WindowNoTitleBar() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&ctx);
+
+    float wx = 100.0f, wy = 80.0f, ww = 300.0f, wh = 240.0f;
+    bool open = true;
+    const float headerH = ctx.GetTheme().windowHeaderHeight;
+    const float padY = ctx.GetTheme().windowPaddingY;
+
+    // 1. Body reclaims full title-bar height and clears top 1px border.
+    float bodyYNormal = 0.0f, bodyYNoTitle = 0.0f;
+    uint32_t vertsNormal = 0, vertsNoTitle = 0;
+
+    ctx.BeginFrame();
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::None)) {
+        bodyYNormal = forge::GetLayoutCursor().y;
+        forge::EndWindow(&ctx);
+    }
+    vertsNormal = ctx.GetDrawList().GetVertexCount();
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        bodyYNoTitle = forge::GetLayoutCursor().y;
+        forge::EndWindow(&ctx);
+    }
+    vertsNoTitle = ctx.GetDrawList().GetVertexCount();
+    ctx.EndFrame();
+
+    if (std::fabs(bodyYNormal - (wy + headerH + padY)) > 0.5f) return false;
+    if (std::fabs(bodyYNoTitle - (wy + padY)) > 0.5f) return false;
+    if (!(vertsNoTitle < vertsNormal)) return false;
+
+    // 2. Clicking old close/collapse/drag positions must not close, collapse, or drag.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + ww - 19.0f, wy + 19.0f);
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + ww - 19.0f, wy + 19.0f);
+    ctx.GetInput().mouseDown[0] = false;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    if (!open || forge::IsWindowCollapsed("NTBWin", &ctx)) return false;
+
+    // Top band drag does not move window when NoTitleBar is set.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + 80.0f, wy + 20.0f);
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + 140.0f, wy + 50.0f);
+    ctx.GetInput().mouseDelta = forge::ForgeVec2(60.0f, 30.0f);
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    if (std::fabs(wx - 100.0f) > 0.5f || std::fabs(wy - 80.0f) > 0.5f) return false;
+
+    // 3. Mid-drag toggle to NoTitleBar cancels active drag.
+    ctx.BeginFrame();
+    ctx.GetInput().activeId = forge::FORGE_INVALID_ID;
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + 80.0f, wy + 18.0f);
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::None)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    if (ctx.GetInput().activeId == forge::FORGE_INVALID_ID) return false;
+
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + 110.0f, wy + 25.0f);
+    ctx.GetInput().mouseDelta = forge::ForgeVec2(30.0f, 7.0f);
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    if (ctx.GetInput().activeId != forge::FORGE_INVALID_ID) return false;
+
+    // 4. 8-way resize still works with NoTitleBar alone, disabled with NoResize.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + ww, wy + wh);
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + ww + 40.0f, wy + wh + 30.0f);
+    ctx.GetInput().mouseDelta = forge::ForgeVec2(40.0f, 30.0f);
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx, forge::ForgeWindowFlags::NoTitleBar)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    if (std::fabs(ww - 340.0f) > 0.5f || std::fabs(wh - 270.0f) > 0.5f) return false;
+
+    ctx.BeginFrame();
+    ctx.GetInput().activeId = forge::FORGE_INVALID_ID;
+    ctx.GetInput().mousePos = forge::ForgeVec2(wx + ww, wy + wh);
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    if (forge::BeginWindow("NTBWin", &wx, &wy, &ww, &wh, &open, {}, &ctx,
+                           forge::ForgeWindowFlags::NoTitleBar | forge::ForgeWindowFlags::NoResize)) {
+        forge::EndWindow(&ctx);
+    }
+    ctx.EndFrame();
+    const bool lockedNoResize = (ctx.GetInput().activeId == forge::FORGE_INVALID_ID);
+    forge::ClearSavedLayout(&ctx);
+    return lockedNoResize;
+}
+
+static bool Test_Viewport_DetachedNoTitleBar() {
+    auto mainCtxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& mainCtx = *mainCtxPtr;
+    forge::SetCurrentContext(&mainCtx);
+    mainCtx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&mainCtx);
+
+    MockInteractiveViewportBackend backend;
+    forge::ForgeViewportManager mgr;
+    mgr.SetBackend(&backend);
+    mgr.RegisterMainViewport(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(1000.0f, 700.0f), forge::ForgeVec2(1.0f, 1.0f), 1u, 0);
+
+    auto secPoolPtr = std::make_unique<forge::ForgeContext[]>(4);
+    size_t secUsed = 0;
+    struct HostState { forge::ForgeContext* pool; size_t* used; float lastBodyY; };
+    HostState hs{ secPoolPtr.get(), &secUsed, -1.0f };
+    forge::ForgeViewportHostCallbacks cb{};
+    cb.userData = &hs;
+    cb.onCreateContext = [](void* ud, forge::ForgeViewportID, const forge::ForgeViewportDesc&) -> forge::ForgeContext* {
+        auto* s = static_cast<HostState*>(ud);
+        return (*s->used < 4) ? &s->pool[(*s->used)++] : nullptr;
+    };
+    cb.onRenderWindowBody = [](void* ud, forge::ForgeContext&, std::string_view, const forge::ForgeRect& bodyRect,
+                               forge::ForgeViewportID, const forge::ForgeVec2&) {
+        static_cast<HostState*>(ud)->lastBodyY = bodyRect.y;
+    };
+
+    forge::ForgeViewportCoordinator coord;
+    coord.Initialize(&mgr, &mainCtx, 1u, cb);
+    coord.SetWindowFlags("FramelessDet", forge::ForgeWindowFlags::NoTitleBar);
+    if (!coord.TearOffWindow("FramelessDet", forge::ForgeVec2(1200.0f, 100.0f), forge::ForgeVec2(400.0f, 300.0f), false)) return false;
+
+    const forge::ForgeViewportID vpId = coord.GetWindowViewport("FramelessDet");
+    forge::ForgeContext* secCtx = coord.GetSecondaryContext(vpId);
+    if (!secCtx) return false;
+
+    // Pre-mark collapsed; NoTitleBar must keep the detached panel expanded and hide its header.
+    forge::SetWindowCollapsed("FramelessDet", true, 300.0f, secCtx);
+    coord.BeginSecondaryFrames();
+    secCtx->GetInput().mousePos = forge::ForgeVec2(400.0f - 43.0f, 19.0f);
+    secCtx->GetInput().mousePressed[0] = true;
+    secCtx->GetInput().mouseDown[0] = true;
+    coord.RenderSecondaryViewports();
+    if (std::fabs(hs.lastBodyY - 1.0f) > 0.5f) return false;
+
+    // HitTestDockDropZone on a single-panel NoTitleBar leaf must not return Center for the top strip.
+    forge::DockBuilderAddNode(900u, &mainCtx);
+    forge::DockBuilderSetNodeSize(900u, forge::ForgeVec2(600.0f, 400.0f), &mainCtx);
+    forge::DockBuilderDockWindow("NTBSingle", 900u, &mainCtx);
+    forge::SetDockWindowFlags("NTBSingle", forge::ForgeWindowFlags::NoTitleBar);
+    const forge::ForgeDockDropZone leafZone = forge::HitTestDockDropZone(900u, forge::ForgeVec2(300.0f, 10.0f), &mainCtx);
+
+    // FindFloatingWindowDropTarget must also skip header tab-merge for NoTitleBar floating windows.
+    forge::SetDockWindowFlags("NTBFloat", forge::ForgeWindowFlags::NoTitleBar);
+    forge::RegisterFloatingWindow("NTBFloat", forge::ForgeRect(0.0f, 0.0f, 600.0f, 400.0f), &mainCtx);
+    std::string_view targetName;
+    forge::ForgeDockDropZone floatZone = forge::ForgeDockDropZone::None;
+    const bool foundFloat = forge::FindFloatingWindowDropTarget("Dragged", forge::ForgeVec2(300.0f, 10.0f),
+                                                                &targetName, &floatZone, nullptr, &mainCtx);
+
+    coord.Shutdown();
+    forge::ClearSavedLayout(&mainCtx);
+    return (leafZone == forge::ForgeDockDropZone::Top) && foundFloat && (floatZone == forge::ForgeDockDropZone::Top);
+}
+
+static bool Test_Widgets_FloatingWindowInputBlocking() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(1000.0f, 700.0f);
+    forge::ClearSavedLayout(&ctx);
+
+    float ax = 50.0f, ay = 50.0f, aw = 320.0f, ah = 200.0f;
+    float bx = 50.0f, by = 50.0f, bw = 320.0f, bh = 200.0f;
+    bool openA = true, openB = true;
+    bool clickedA = false, clickedB = false;
+    bool popupAOpened = false;
+    float sliderA = 0.25f;
+
+    auto renderPair = [&](bool includeB, bool useModal = false, bool* modalOpen = nullptr, bool renderPopupInB = false) {
+        clickedA = false;
+        clickedB = false;
+        popupAOpened = false;
+        if (forge::BeginWindow("WinA", &ax, &ay, &aw, &ah, &openA, {}, &ctx)) {
+            if (forge::Button("BtnA", forge::ForgeDimension::Px(140.0f), forge::ForgeDimension::Px(32.0f), {}, &ctx)) {
+                clickedA = true;
+            }
+            forge::SliderFloat("SldA", &sliderA, 0.0f, 1.0f, forge::ForgeDimension::Px(180.0f), {}, &ctx);
+            if (forge::BeginPopupContextWindow("CtxA", 1, &ctx)) {
+                popupAOpened = true;
+                forge::EndPopup(&ctx);
+            }
+            for (int i = 0; i < 12; ++i) forge::Label("RowA", 13.0f, {}, &ctx);
+            forge::EndWindow(&ctx);
+        }
+        if (includeB && forge::BeginWindow("WinB", &bx, &by, &bw, &bh, &openB, {}, &ctx)) {
+            if (forge::Button("BtnB", forge::ForgeDimension::Px(140.0f), forge::ForgeDimension::Px(32.0f), {}, &ctx)) {
+                clickedB = true;
+            }
+            if (renderPopupInB && forge::BeginPopup("PopB", &ctx)) {
+                if (forge::Button("PopBtn", forge::ForgeDimension::Px(120.0f), forge::ForgeDimension::Px(24.0f), {}, &ctx)) {
+                    clickedB = true;
+                }
+                forge::EndPopup(&ctx);
+            }
+            for (int i = 0; i < 12; ++i) forge::Label("RowB", 13.0f, {}, &ctx);
+            forge::EndWindow(&ctx);
+        }
+        if (useModal && modalOpen && *modalOpen) {
+            if (forge::ModalDialog("BlockModal", modalOpen, forge::ForgeDimension::Px(240.0f), forge::ForgeDimension::Px(140.0f), &ctx)) {
+                forge::EndModalDialog(&ctx);
+            }
+        }
+    };
+
+    const forge::ForgeVec2 btnPos(ax + 30.0f, ay + ctx.GetTheme().windowHeaderHeight + ctx.GetTheme().windowPaddingY + 12.0f);
+
+    // Warmup frame hovering over WinB (overlapping WinA's button).
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = btnPos;
+    renderPair(true);
+    ctx.EndFrame();
+
+    // Press & release inside WinB's button: must fire B, never A.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = btnPos;
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    renderPair(true);
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = btnPos;
+    ctx.GetInput().mouseReleased[0] = true;
+    ctx.GetInput().mouseDown[0] = false;
+    renderPair(true);
+    ctx.EndFrame();
+    if (!clickedB || clickedA) return false;
+
+    // Right-click over WinB must not open WinA's context popup.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(ax + 200.0f, ay + 120.0f);
+    ctx.GetInput().mousePressed[1] = true;
+    renderPair(true);
+    ctx.EndFrame();
+    if (popupAOpened) return false;
+
+    // Scroll wheel over WinB must scroll B and be consumed before reaching A.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(ax + 200.0f, ay + 140.0f);
+    ctx.GetInput().scrollDelta = forge::ForgeVec2(0.0f, -2.0f);
+    renderPair(true);
+    ctx.EndFrame();
+    if (ctx.GetInput().scrollDelta.y != 0.0f) return false;
+
+    // Clicking WinB's overlapping bottom-right edge resizes B, never A.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(bx + bw, by + bh);
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    renderPair(true);
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(bx + bw + 20.0f, by + bh + 10.0f);
+    ctx.GetInput().mouseDelta = forge::ForgeVec2(20.0f, 10.0f);
+    ctx.GetInput().mouseDown[0] = true;
+    renderPair(true);
+    ctx.EndFrame();
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(bx + bw, by + bh);
+    ctx.GetInput().mouseDown[0] = false;
+    ctx.GetInput().mouseReleased[0] = true;
+    renderPair(true);
+    ctx.EndFrame();
+    if (std::fabs(bw - 340.0f) > 0.5f || std::fabs(aw - 320.0f) > 0.5f) return false;
+
+    // ModalDialog backdrop blocks background WinA on subsequent frames.
+    bool modalOpen = true;
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = btnPos;
+    renderPair(false, true, &modalOpen);
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = btnPos;
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    renderPair(false, true, &modalOpen);
+    ctx.EndFrame();
+    if (clickedA) return false;
+
+    // BeginPopup blocks background WinA while remaining interactive itself.
+    modalOpen = false;
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = btnPos;
+    forge::OpenPopup("PopB", &ctx);
+    renderPair(true, false, nullptr, true);
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = btnPos;
+    ctx.GetInput().mousePressed[0] = true;
+    ctx.GetInput().mouseDown[0] = true;
+    renderPair(true, false, nullptr, true);
+    ctx.EndFrame();
+    const bool blockedBehindPopup = !clickedA;
+
+    forge::ClearSavedLayout(&ctx);
+    return blockedBehindPopup;
+}
+
+static bool Test_Widgets_BorderAlphaPreservation() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(1000.0f, 700.0f);
+
+    forge::ForgeTheme glass = forge::ForgeTheme::ObsidianIndigo();
+    glass.border = forge::ForgeColor(1.0f, 1.0f, 1.0f, 0.25f);
+    ctx.SetTheme(glass);
+
+    auto checkBorderAlpha = [&](uint32_t vStart, uint32_t vEnd) -> bool {
+        const auto* verts = ctx.GetDrawList().GetVertices();
+        bool sawBorder = false;
+        for (uint32_t i = vStart; i < vEnd; ++i) {
+            const uint32_t shapeType = (verts[i].shapePacked >> 16) & 0xFu;
+            if (shapeType == static_cast<uint32_t>(forge::ForgeShapeType::RoundedRectWithBorder)) {
+                sawBorder = true;
+                const uint32_t bA = (verts[i].shapePacked >> 24) & 0xFFu;
+                if (bA > 64u) return false;
+            } else if (shapeType == static_cast<uint32_t>(forge::ForgeShapeType::BorderOnly)) {
+                sawBorder = true;
+                const uint32_t bA = (verts[i].color >> 24) & 0xFFu;
+                if (bA > 64u) return false;
+            }
+        }
+        return sawBorder;
+    };
+
+    char buf[64] = "alpha";
+    int32_t sel = 0;
+    bool ddOpen = false;
+    const char* items[] = {"One", "Two"};
+
+    // Frame 1: verify closed Dropdown trigger border alpha before clicking it open.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(0.0f, 0.0f);
+    if (!forge::BeginPanel("AlphaPanel", forge::ForgeDimension::Px(320.0f), forge::ForgeDimension::Px(260.0f), {}, &ctx)) return false;
+    const uint32_t vTiStart = ctx.GetDrawList().GetVertexCount();
+    forge::TextInput("TI", buf, sizeof(buf), forge::ForgeDimension::Px(200.0f), &ctx);
+    const uint32_t vTiEnd = ctx.GetDrawList().GetVertexCount();
+
+    const uint32_t vDdClosedStart = ctx.GetDrawList().GetVertexCount();
+    forge::Dropdown("DD", &sel, items, 2, &ddOpen, forge::ForgeDimension::Px(200.0f), &ctx);
+    const uint32_t vDdClosedEnd = ctx.GetDrawList().GetVertexCount();
+    forge::EndPanel(&ctx);
+    ctx.EndFrame();
+    const bool okTi = checkBorderAlpha(vTiStart, vTiEnd);
+    const bool okDd = checkBorderAlpha(vDdClosedStart, vDdClosedEnd);
+    if (!okTi || !okDd) return false;
+
+    // Frame 2: click Dropdown trigger so g_ActivePopupId opens its popup menu.
+    ctx.BeginFrame();
+    if (!forge::BeginPanel("AlphaPanel", forge::ForgeDimension::Px(320.0f), forge::ForgeDimension::Px(260.0f), {}, &ctx)) return false;
+    forge::TextInput("TI", buf, sizeof(buf), forge::ForgeDimension::Px(200.0f), &ctx);
+    const float ddClickY = forge::GetLayoutCursor().y + 14.0f;
+    const float ddClickX = forge::GetLayoutCursor().x + 40.0f;
+    ctx.GetInput().mousePos = forge::ForgeVec2(ddClickX, ddClickY);
+    ctx.GetInput().mousePressed[0] = true;
+    forge::Dropdown("DD", &sel, items, 2, &ddOpen, forge::ForgeDimension::Px(200.0f), &ctx);
+    forge::EndPanel(&ctx);
+    ctx.EndFrame();
+    if (!ddOpen) return false;
+
+    // Frame 3: verify FlushPendingPopup (dropdown popup) and BeginPopup border alpha on the overlay draw list.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(0.0f, 0.0f);
+    if (!forge::BeginPanel("AlphaPanel", forge::ForgeDimension::Px(320.0f), forge::ForgeDimension::Px(260.0f), {}, &ctx)) return false;
+    forge::TextInput("TI", buf, sizeof(buf), forge::ForgeDimension::Px(200.0f), &ctx);
+    forge::Dropdown("DD", &sel, items, 2, &ddOpen, forge::ForgeDimension::Px(200.0f), &ctx);
+    const uint32_t vDdEnd = ctx.GetOverlayDrawList().GetVertexCount();
+    // EndPanel flushes the dropdown popup onto the unclipped overlay draw list right after vDdEnd.
+    forge::EndPanel(&ctx);
+    const uint32_t vPopupEnd = ctx.GetOverlayDrawList().GetVertexCount();
+
+    const uint32_t vBpStart = ctx.GetOverlayDrawList().GetVertexCount();
+    forge::OpenPopup("AlphaPop", &ctx);
+    if (forge::BeginPopup("AlphaPop", &ctx)) {
+        forge::Label("Item", 13.0f, {}, &ctx);
+        forge::EndPopup(&ctx);
+    }
+    const uint32_t vBpEnd = ctx.GetOverlayDrawList().GetVertexCount();
+    auto checkOverlayAlpha = [&](uint32_t vStart, uint32_t vEnd) -> bool {
+        const auto* verts = ctx.GetOverlayDrawList().GetVertices();
+        bool sawBorder = false;
+        for (uint32_t i = vStart; i < vEnd; ++i) {
+            const uint32_t shapeType = (verts[i].shapePacked >> 16) & 0xFu;
+            if (shapeType == static_cast<uint32_t>(forge::ForgeShapeType::RoundedRectWithBorder)) {
+                sawBorder = true;
+                if (((verts[i].shapePacked >> 24) & 0xFFu) > 64u) return false;
+            } else if (shapeType == static_cast<uint32_t>(forge::ForgeShapeType::BorderOnly)) {
+                sawBorder = true;
+                if (((verts[i].color >> 24) & 0xFFu) > 64u) return false;
+            }
+        }
+        return sawBorder;
+    };
+    const bool okOverlay = checkOverlayAlpha(vDdEnd, vPopupEnd) && checkOverlayAlpha(vBpStart, vBpEnd);
+    ctx.EndFrame();
+
+    return okOverlay;
+}
+
+static bool Test_Widgets_BeginCardContentHugging() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+
+    float hSmall = 0.0f, hLarge = 0.0f;
+    float yAfterSmall = 0.0f, yAfterLarge = 0.0f;
+    const float gap = ctx.GetTheme().itemSpacing;
+
+    ctx.BeginFrame();
+    if (!forge::BeginPanel("CardHost", forge::ForgeDimension::Px(400.0f), forge::ForgeDimension::Px(500.0f), {}, &ctx)) return false;
+    const float yStart = forge::GetLayoutCursor().y;
+    if (forge::BeginCard("SmallCard", forge::ForgeDimension::Px(260.0f), {}, 10.0f, &ctx)) {
+        forge::Button("One", forge::ForgeDimension::Px(80.0f), forge::ForgeDimension::Px(28.0f), {}, &ctx);
+        forge::EndCard(&hSmall, &ctx);
+    }
+    yAfterSmall = forge::GetLayoutCursor().y;
+
+    if (forge::BeginCard("LargeCard", forge::ForgeDimension::Px(260.0f), {}, 10.0f, &ctx)) {
+        forge::Button("A", forge::ForgeDimension::Px(80.0f), forge::ForgeDimension::Px(28.0f), {}, &ctx);
+        forge::Button("B", forge::ForgeDimension::Px(80.0f), forge::ForgeDimension::Px(28.0f), {}, &ctx);
+        forge::Button("C", forge::ForgeDimension::Px(80.0f), forge::ForgeDimension::Px(28.0f), {}, &ctx);
+        forge::EndCard(&hLarge, &ctx);
+    }
+    yAfterLarge = forge::GetLayoutCursor().y;
+    forge::EndPanel(&ctx);
+    ctx.EndFrame();
+
+    // Small card hugs 28px button + 20px padding = 48px; not stretched to 500px panel height.
+    if (std::fabs(hSmall - 48.0f) > 1.0f) return false;
+    if (hLarge <= hSmall + 40.0f || hLarge >= 300.0f) return false;
+    if (std::fabs((yAfterSmall - yStart) - (hSmall + gap)) > 1.0f) return false;
+    return std::fabs((yAfterLarge - yAfterSmall) - (hLarge + gap)) <= 1.0f;
+}
+
+static bool Test_Widgets_RowWrapAndShrink() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+
+    ctx.BeginFrame();
+    if (!forge::BeginPanel("RowHost", forge::ForgeDimension::Px(260.0f), forge::ForgeDimension::Px(400.0f), {}, &ctx)) return false;
+    const float innerW = forge::GetContentWidth(&ctx); // 236px
+
+    // Wrap mode: 3x 100px buttons cannot fit on one 236px row; 3rd must wrap to line 2.
+    forge::BeginRow(0.0f, 8.0f, forge::ForgeAlignment::Start, &ctx, forge::ForgeRowFlags::Wrap);
+    forge::Button("W1", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(24.0f), {}, &ctx);
+    const forge::ForgeRect r1 = forge::GetItemRect(&ctx);
+    forge::Button("W2", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(24.0f), {}, &ctx);
+    const forge::ForgeRect r2 = forge::GetItemRect(&ctx);
+    forge::Button("W3", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(24.0f), {}, &ctx);
+    const forge::ForgeRect r3 = forge::GetItemRect(&ctx);
+    forge::EndRow(&ctx);
+    const float afterWrapY = forge::GetLayoutCursor().y;
+
+    // Shrink mode: a 100px button leaves (innerW - 108)px; a 220px button must shrink to fit.
+    forge::BeginRow(0.0f, 8.0f, forge::ForgeAlignment::Start, &ctx, forge::ForgeRowFlags::Shrink);
+    forge::Button("S1", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(24.0f), {}, &ctx);
+    const float rem = forge::GetRemainingRowWidth(&ctx);
+    forge::Button("S2", forge::ForgeDimension::Px(220.0f), forge::ForgeDimension::Px(24.0f), {}, &ctx);
+    const forge::ForgeRect s2 = forge::GetItemRect(&ctx);
+    forge::EndRow(&ctx);
+    forge::EndPanel(&ctx);
+    ctx.EndFrame();
+
+    if (std::fabs(r1.y - r2.y) > 0.5f) return false;
+    if (r3.y <= r1.y + 24.0f) return false;
+    if (std::fabs(r3.x - r1.x) > 0.5f) return false;
+    if (afterWrapY < r3.y + r3.h) return false;
+    if (std::fabs(rem - (innerW - 108.0f)) > 1.0f) return false;
+    return std::fabs(s2.w - rem) <= 1.0f;
+}
+
+static bool Test_Widgets_ConfigurableDockCaps() {
+    static_assert(FORGE_MAX_DOCK_WINDOWS >= 16, "FORGE_MAX_DOCK_WINDOWS must be defined");
+    static_assert(FORGE_MAX_DOCK_NODES >= 32, "FORGE_MAX_DOCK_NODES must be defined");
+    return forge::ForgeViewportCoordinator::MAX_WINDOWS == static_cast<size_t>(FORGE_MAX_DOCK_WINDOWS);
+}
+
+static bool Test_Widgets_OverlayDrawListUnclippedAndAutoMerge() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+
+    ctx.BeginFrame();
+    ctx.GetDrawList().PushClipRect(forge::ForgeVec4(10.0f, 10.0f, 40.0f, 40.0f));
+    ctx.GetDrawList().AddRect(forge::ForgeVec2(10.0f, 10.0f), forge::ForgeVec2(30.0f, 30.0f), 0xFFFFFFFFu);
+    const uint32_t baseVerts = ctx.GetDrawList().GetVertexCount();
+
+    forge::SetTooltip("Unclipped overlay tooltip", &ctx);
+    const uint32_t overlayVerts = ctx.GetOverlayDrawList().GetVertexCount();
+    ctx.GetDrawList().PopClipRect();
+    ctx.EndFrame();
+
+    // Auto-merge appends overlay vertices into main draw list with unclipped clip slot.
+    if (overlayVerts == 0) return false;
+    if (ctx.GetDrawList().GetVertexCount() < baseVerts + overlayVerts) return false;
+
+    // Auto-merge can also be disabled for custom multi-pass hosts.
+    ctx.SetAutoMergeOverlay(false);
+    ctx.BeginFrame();
+    ctx.GetDrawList().AddRect(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(20.0f, 20.0f), 0xFFFFFFFFu);
+    const uint32_t beforeEnd = ctx.GetDrawList().GetVertexCount();
+    forge::SetTooltip("Manual pass tooltip", &ctx);
+    ctx.EndFrame();
+    const bool separatePassOk = (ctx.GetDrawList().GetVertexCount() == beforeEnd) &&
+                                (ctx.GetOverlayDrawList().GetVertexCount() > 0);
+    ctx.SetAutoMergeOverlay(true);
+    return separatePassOk;
+}
+
+static bool Test_Widgets_DockTabBarColorsAndOverflowScroll() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+    forge::ClearDockLayout(&ctx);
+
+    forge::ForgeTheme th = forge::ForgeTheme::ObsidianIndigo();
+    th.dockTabMinWidth = 80.0f;
+    th.dockTabMaxWidth = 100.0f;
+    th.dockTabInactiveBg = forge::ForgeColor(0.20f, 0.10f, 0.10f, 1.0f);
+    th.dockTabActiveBg = forge::ForgeColor(0.10f, 0.80f, 0.20f, 1.0f);
+    th.dockTabHoverBg = forge::ForgeColor(0.10f, 0.20f, 0.90f, 1.0f);
+    ctx.SetTheme(th);
+
+    const uint32_t rootId = 710;
+    ctx.BeginFrame();
+    forge::DockSpace(rootId, forge::ForgeVec2(260.0f, 200.0f), &ctx);
+    forge::DockBuilderDockWindow("TabA", rootId, &ctx);
+    forge::DockBuilderDockWindow("TabB", rootId, &ctx);
+    forge::DockBuilderDockWindow("TabC", rootId, &ctx);
+    forge::DockBuilderDockWindow("TabD", rootId, &ctx);
+    forge::DockBuilderDockWindow("TabE", rootId, &ctx);
+    ctx.EndFrame();
+
+    // Verify custom active/inactive colors appear and scroll '>' shifts visible active tab left by ~tabW.
+    int32_t activeTab = 2; // TabC stays visible before and after scrolling right by 1 tab.
+    const uint32_t activeCol = th.dockTabActiveBg.ToRGBA8();
+    const uint32_t inactiveCol = th.dockTabInactiveBg.ToRGBA8();
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(0.0f, 0.0f);
+    forge::DrawDockNodeTabBar(rootId, &activeTab, nullptr, &ctx);
+    bool sawActive = false, sawInactive = false;
+    float activeMinXBefore = 1e9f;
+    const auto* verts = ctx.GetDrawList().GetVertices();
+    for (uint32_t i = 0; i < ctx.GetDrawList().GetVertexCount(); ++i) {
+        if (verts[i].color == activeCol) {
+            sawActive = true;
+            if (verts[i].pos.x < activeMinXBefore) activeMinXBefore = verts[i].pos.x;
+        }
+        if (verts[i].color == inactiveCol) sawInactive = true;
+    }
+    ctx.EndFrame();
+    if (!sawActive || !sawInactive) return false;
+
+    // Click '>' scroll button at right end of 260px bar (btn center ~= 260 - 4 - 9 = 247, y = 13).
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(247.0f, 13.0f);
+    ctx.GetInput().mousePressed[0] = true;
+    forge::DrawDockNodeTabBar(rootId, &activeTab, nullptr, &ctx);
+    ctx.EndFrame();
+
+    // Next frame should draw active tab shifted left by 1 tab width (~80px).
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(0.0f, 0.0f);
+    forge::DrawDockNodeTabBar(rootId, &activeTab, nullptr, &ctx);
+    float activeMinXAfter = 1e9f;
+    verts = ctx.GetDrawList().GetVertices();
+    for (uint32_t i = 0; i < ctx.GetDrawList().GetVertexCount(); ++i) {
+        if (verts[i].color == activeCol && verts[i].pos.x < activeMinXAfter) {
+            activeMinXAfter = verts[i].pos.x;
+        }
+    }
+    ctx.EndFrame();
+    forge::ClearDockLayout(&ctx);
+    return activeMinXAfter < 1e8f && activeMinXAfter < activeMinXBefore - 40.0f;
+}
+
+static bool Test_Widgets_RetainedPanelCursorRelativeReplay() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+    ctx.GetDrawCache().InvalidateAll();
+    ctx.GetDrawCache().ResetStats();
+
+    const forge::ForgeID sigId = ctx.GetID("RetainedSig");
+    ctx.GetSignals().MarkDirty(sigId);
+
+    // Frame 1: miss & record at cursor (10, 20).
+    ctx.BeginFrame();
+    forge::PushContainerLayout(10.0f, 20.0f, 300.0f, 6.0f, false);
+    if (forge::BeginRetainedPanel("RelRetained", forge::ForgeDimension::Px(220.0f), forge::ForgeDimension::Px(120.0f), &sigId, 1, {}, &ctx)) {
+        forge::Button("CachedBtn", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(28.0f), {}, &ctx);
+        forge::EndRetainedPanel(&ctx);
+    }
+    forge::PopContainerLayout();
+    const auto* v1 = ctx.GetDrawList().GetVertices();
+    const uint32_t n1 = ctx.GetDrawList().GetVertexCount();
+    if (n1 == 0) return false;
+    const forge::ForgeVec2 p0Frame1 = v1[0].pos;
+    ctx.EndFrame();
+
+    // Frame 2: move cursor by (+90, +45) -> MUST hit cache and translate vertices by (+90, +45).
+    ctx.BeginFrame();
+    forge::PushContainerLayout(100.0f, 65.0f, 300.0f, 6.0f, false);
+    const bool missed = forge::BeginRetainedPanel("RelRetained", forge::ForgeDimension::Px(220.0f), forge::ForgeDimension::Px(120.0f), &sigId, 1, {}, &ctx);
+    if (missed) {
+        forge::Button("CachedBtn", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(28.0f), {}, &ctx);
+        forge::EndRetainedPanel(&ctx);
+    }
+    forge::PopContainerLayout();
+    const auto* v2 = ctx.GetDrawList().GetVertices();
+    const uint32_t n2 = ctx.GetDrawList().GetVertexCount();
+    ctx.EndFrame();
+
+    if (missed || n2 != n1) return false;
+    return std::fabs((v2[0].pos.x - p0Frame1.x) - 90.0f) < 0.5f &&
+           std::fabs((v2[0].pos.y - p0Frame1.y) - 45.0f) < 0.5f &&
+           ctx.GetDrawCache().GetHitCount() == 1 &&
+           ctx.GetDrawCache().GetMissCount() == 1;
+}
+
+static bool Test_Widgets_ToggleSwitchInteractionAndAnim() {
+    auto ctxPtr = std::make_unique<forge::ForgeContext>();
+    forge::ForgeContext& ctx = *ctxPtr;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+
+    bool enabled = false;
+    ctx.SetDeltaTime(1.0f / 60.0f);
+
+    // Frame 1: draw unchecked ToggleSwitch and locate bounds.
+    ctx.BeginFrame();
+    if (!forge::BeginPanel("ToggleHost", forge::ForgeDimension::Px(300.0f), forge::ForgeDimension::Px(140.0f), {}, &ctx)) return false;
+    forge::ToggleSwitch("Enable VSync", &enabled, {}, &ctx);
+    const forge::ForgeRect rect = forge::GetItemRect(&ctx);
+    forge::EndPanel(&ctx);
+    ctx.EndFrame();
+    if (rect.w < 36.0f || rect.h < 20.0f) return false;
+
+    // Frame 2: click inside toggle switch -> flips bool & reports changed=true.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(rect.x + 12.0f, rect.y + rect.h * 0.5f);
+    ctx.GetInput().mousePressed[0] = true;
+    if (!forge::BeginPanel("ToggleHost", forge::ForgeDimension::Px(300.0f), forge::ForgeDimension::Px(140.0f), {}, &ctx)) return false;
+    const bool changed = forge::ToggleSwitch("Enable VSync", &enabled, {}, &ctx);
+    forge::EndPanel(&ctx);
+    ctx.EndFrame();
+    if (!changed || !enabled) return false;
+
+    // Disabled toggle switch must ignore clicks.
+    ctx.BeginFrame();
+    ctx.GetInput().mousePos = forge::ForgeVec2(rect.x + 12.0f, rect.y + rect.h * 0.5f);
+    ctx.GetInput().mousePressed[0] = true;
+    if (!forge::BeginPanel("ToggleHost", forge::ForgeDimension::Px(300.0f), forge::ForgeDimension::Px(140.0f), {}, &ctx)) return false;
+    forge::BeginDisabled(true, &ctx);
+    const bool changedDisabled = forge::ToggleSwitch("Enable VSync", &enabled, {}, &ctx);
+    forge::EndDisabled(&ctx);
+    forge::EndPanel(&ctx);
+    ctx.EndFrame();
+    return !changedDisabled && enabled;
+}
+
 void RegisterWidgetsTests() {
     RegisterTest("Widgets_ButtonInteraction", Test_Widgets_ButtonInteraction);
     RegisterTest("Widgets_SliderFloatClamping", Test_Widgets_SliderFloatClamping);
@@ -2279,4 +2998,15 @@ void RegisterWidgetsTests() {
     RegisterTest("Widgets_DockTabReorderAndMixedClose", Test_Widgets_DockTabReorderAndMixedClose);
     RegisterTest("Widgets_FloatingWindowToFloatingDockAndCompassIcons", Test_Widgets_FloatingWindowToFloatingDockAndCompassIcons);
     RegisterTest("Viewport_DetachedSinglePanelCollapse", Test_Viewport_DetachedSinglePanelCollapse);
+    RegisterTest("Widgets_WindowNoTitleBar", Test_Widgets_WindowNoTitleBar);
+    RegisterTest("Viewport_DetachedNoTitleBar", Test_Viewport_DetachedNoTitleBar);
+    RegisterTest("Widgets_FloatingWindowInputBlocking", Test_Widgets_FloatingWindowInputBlocking);
+    RegisterTest("Widgets_BorderAlphaPreservation", Test_Widgets_BorderAlphaPreservation);
+    RegisterTest("Widgets_BeginCardContentHugging", Test_Widgets_BeginCardContentHugging);
+    RegisterTest("Widgets_RowWrapAndShrink", Test_Widgets_RowWrapAndShrink);
+    RegisterTest("Widgets_ConfigurableDockCaps", Test_Widgets_ConfigurableDockCaps);
+    RegisterTest("Widgets_OverlayDrawListUnclippedAndAutoMerge", Test_Widgets_OverlayDrawListUnclippedAndAutoMerge);
+    RegisterTest("Widgets_DockTabBarColorsAndOverflowScroll", Test_Widgets_DockTabBarColorsAndOverflowScroll);
+    RegisterTest("Widgets_RetainedPanelCursorRelativeReplay", Test_Widgets_RetainedPanelCursorRelativeReplay);
+    RegisterTest("Widgets_ToggleSwitchInteractionAndAnim", Test_Widgets_ToggleSwitchInteractionAndAnim);
 }
