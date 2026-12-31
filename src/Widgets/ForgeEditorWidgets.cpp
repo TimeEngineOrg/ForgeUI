@@ -117,7 +117,7 @@ struct TabBarState {
 };
 
 struct DockWindowEntry {
-    char name[48] = {};
+    char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
     uint32_t nodeId = 0;
 };
 
@@ -190,14 +190,14 @@ struct PendingDockCompass {
 PendingDockCompass g_PendingDockCompasses[FORGE_MAX_VIEWPORTS]{};
 
 struct WindowFlagsEntry {
-    char name[48] = {};
+    char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
     ForgeWindowFlags flags = ForgeWindowFlags::None;
     bool valid = false;
 };
 WindowFlagsEntry g_WindowFlags[MAX_DOCK_WINDOWS]{};
 
 struct FloatingWindowEntry {
-    char name[48] = {};
+    char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
     ForgeRect bounds{};
     uint64_t frameIndex = 0;
     bool valid = false;
@@ -208,7 +208,7 @@ ForgeSavedViewportEntry g_SavedViewports[FORGE_MAX_VIEWPORTS]{};
 size_t g_SavedViewportCount = 0;
 
 struct SavedWinViewportEntry {
-    char name[48] = {};
+    char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
     ForgeViewportID vpId = FORGE_MAIN_VIEWPORT_ID;
 };
 SavedWinViewportEntry g_SavedWinViewports[MAX_DOCK_WINDOWS]{};
@@ -2297,7 +2297,7 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
         const bool closeHovered = inArea && tabAllowClose && closeRect.Contains(input.mousePos);
 
         if (closeHovered && input.mousePressed[0]) {
-            static char s_ClosedWinName[48] = {};
+            static char s_ClosedWinName[FORGE_MAX_WINDOW_NAME_LEN] = {};
             CopyStringView(s_ClosedWinName, sizeof(s_ClosedWinName), win.name);
             if (outClosedName) *outClosedName = s_ClosedWinName;
             UndockWindow(s_ClosedWinName, c);
@@ -2322,7 +2322,7 @@ bool DrawDockNodeTabBar(uint32_t nodeId, int32_t* activeTabIdx, std::string_view
                                          (input.mousePos.x > n->bounds.x + n->bounds.w + dragThresh);
                 const bool tearOffSingle = (count == 1) && ((dx * dx + dy * dy) > dragThresh * dragThresh);
                 if (outsideVert || outsideHorz || tearOffSingle) {
-                    static char s_UndockedWinName[48] = {};
+                    static char s_UndockedWinName[FORGE_MAX_WINDOW_NAME_LEN] = {};
                     CopyStringView(s_UndockedWinName, sizeof(s_UndockedWinName), win.name);
                     if (outUndockedName) *outUndockedName = s_UndockedWinName;
                     UndockWindow(s_UndockedWinName, c);
@@ -2415,7 +2415,7 @@ void ClearDockLayout(ForgeContext*) noexcept {
 }
 
 struct SavedWindowRectEntry {
-    char name[48] = {};
+    char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
     ForgeRect rect{};
 };
 SavedWindowRectEntry g_SavedWinRects[MAX_DOCK_WINDOWS];
@@ -2447,7 +2447,7 @@ bool GetSavedWindowRect(std::string_view windowName, ForgeRect* outRect, ForgeCo
 }
 
 struct SavedWindowCollapseEntry {
-    char name[48] = {};
+    char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
     bool collapsed = false;
     float expandedH = 0.0f;
 };
@@ -2746,22 +2746,22 @@ bool LoadLayoutFromMemory(std::string_view data, ForgeContext*) noexcept {
                 if (auto* dst = AllocDockNode(n.id)) *dst = n, dst->active = true;
             }
         } else if (std::strncmp(lineBuf, "Win=", 4) == 0) {
-            char name[48] = {};
+            char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
             uint32_t nodeId = 0;
-            if (sscanf(lineBuf + 4, "%47[^,],%u", name, &nodeId) == 2) {
+            if (sscanf(lineBuf + 4, "%127[^,],%u", name, &nodeId) == 2) {
                 DockBuilderDockWindow(name, nodeId);
             }
         } else if (std::strncmp(lineBuf, "WinRect=", 8) == 0) {
-            char name[48] = {};
+            char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
             ForgeRect r{};
-            if (sscanf(lineBuf + 8, "%47[^,],%f,%f,%f,%f", name, &r.x, &r.y, &r.w, &r.h) == 5) {
+            if (sscanf(lineBuf + 8, "%127[^,],%f,%f,%f,%f", name, &r.x, &r.y, &r.w, &r.h) == 5) {
                 RegisterWindowRect(name, r);
             }
         } else if (std::strncmp(lineBuf, "WinCollapsed=", 13) == 0) {
-            char name[48] = {};
+            char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
             int col = 0;
             float expH = 0.0f;
-            if (sscanf(lineBuf + 13, "%47[^,],%d,%f", name, &col, &expH) == 3) {
+            if (sscanf(lineBuf + 13, "%127[^,],%d,%f", name, &col, &expH) == 3) {
                 SetWindowCollapsed(name, col != 0, expH);
             }
         } else if (std::strncmp(lineBuf, "Viewport=", 9) == 0) {
@@ -2774,9 +2774,9 @@ bool LoadLayoutFromMemory(std::string_view data, ForgeContext*) noexcept {
                 RegisterSavedViewport(ve);
             }
         } else if (std::strncmp(lineBuf, "WinViewport=", 12) == 0) {
-            char name[48] = {};
+            char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
             uint32_t vpId = 0;
-            if (sscanf(lineBuf + 12, "%47[^,],%u", name, &vpId) == 2) {
+            if (sscanf(lineBuf + 12, "%127[^,],%u", name, &vpId) == 2) {
                 RegisterSavedWindowViewport(name, static_cast<ForgeViewportID>(vpId));
             }
         } else if (std::strncmp(lineBuf, "Table=", 6) == 0) {
@@ -3390,7 +3390,7 @@ void ForgeViewportCoordinator::UpdateDragAndTearOff() noexcept {
 
     if (!leftDown) {
         if (targetVp != static_cast<ForgeViewportID>(-1) && dropLeaf != 0 && btnZone != ForgeDockDropZone::None) {
-            char titleCopy[48] = {};
+            char titleCopy[FORGE_MAX_WINDOW_NAME_LEN] = {};
             CopyStringView(titleCopy, sizeof(titleCopy), m_drag.windowTitle);
             m_drag = {};
             DockWindowToViewport(titleCopy, targetVp, dropLeaf, btnZone, 0.5f);
@@ -3425,7 +3425,7 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
                 if (w.valid && w.vpId == vpId && wn < MAX_DOCK_WINDOWS) winNames[wn++] = w.name;
             }
             for (size_t wi = 0; wi < wn; ++wi) {
-                char nm[48] = {};
+                char nm[FORGE_MAX_WINDOW_NAME_LEN] = {};
                 CopyStringView(nm, sizeof(nm), winNames[wi]);
                 if (m_cb.onWindowClosed) {
                     const uint32_t pn = GetWindowDockNode(nm, GetSecondaryContext(vpId));
@@ -3549,7 +3549,7 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
                 // Each tab individually checks ForgeWindowFlags::NoClose inside DrawDockNodeTabBar.
                 const bool tabChanged = DrawDockNodeTabBar(leafId, tabSlot, &undockedName, vpCtx, &closedName);
                 if (!closedName.empty()) {
-                    char closedBuf[48] = {};
+                    char closedBuf[FORGE_MAX_WINDOW_NAME_LEN] = {};
                     CopyStringView(closedBuf, sizeof(closedBuf), closedName);
                     SetWindowViewportInternal(closedBuf, FORGE_MAIN_VIEWPORT_ID);
                     if (m_cb.onWindowClosed) m_cb.onWindowClosed(m_cb.userData, closedBuf);
@@ -3558,7 +3558,7 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
                     break;
                 }
                 if (tabChanged && !undockedName.empty()) {
-                    char tearBuf[48] = {};
+                    char tearBuf[FORGE_MAX_WINDOW_NAME_LEN] = {};
                     CopyStringView(tearBuf, sizeof(tearBuf), undockedName);
                     ForgeVec2 curScreen = entry->screenPos + input.mousePos;
                     if (be) be->GetGlobalCursorPos(&curScreen);
@@ -3646,7 +3646,7 @@ void ForgeViewportCoordinator::RenderSecondaryViewports() noexcept {
                 dl.PopClipRect();
 
                 if (closeHovered && input.mousePressed[0]) {
-                    char closedBuf[48] = {};
+                    char closedBuf[FORGE_MAX_WINDOW_NAME_LEN] = {};
                     CopyStringView(closedBuf, sizeof(closedBuf), activeWinName);
                     UndockWindow(closedBuf, vpCtx);
                     if (rootId != 0) CollapseEmptyDockNodes(rootId, vpCtx);

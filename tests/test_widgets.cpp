@@ -999,6 +999,56 @@ static bool Test_Widgets_IniPersistenceRoundTrip() {
            std::fabs(restored.h - 384.0f) < 0.2f;
 }
 
+static bool Test_Widgets_LongWindowNameIniRoundTrip() {
+    // Names longer than the old fixed 47-character limit used to be silently truncated.
+    const char* longName =
+        "Workspace/Long Panel Title - Exceeds Old 48 Byte Buffer 0123456789ABCDEF";
+    if (std::string(longName).size() <= 47) return false;
+
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    forge::ClearSavedLayout(&ctx);
+
+    const uint32_t rootId = 310;
+    uint32_t leftId = 0, rightId = 0;
+    ctx.BeginFrame();
+    forge::DockSpace(rootId, forge::ForgeVec2(1000.0f, 600.0f), &ctx);
+    forge::DockBuilderSplitNode(rootId, forge::ForgeSplitDir::Left, 0.35f, &leftId, &rightId, &ctx);
+    forge::DockBuilderDockWindow(longName, leftId, &ctx);
+    forge::RegisterWindowRect(longName, forge::ForgeRect(11.0f, 22.0f, 333.0f, 222.0f), &ctx);
+    forge::SetWindowCollapsed(longName, true, 444.0f, &ctx);
+    forge::RegisterSavedWindowViewport(longName, static_cast<forge::ForgeViewportID>(3u));
+    ctx.EndFrame();
+
+    if (forge::GetWindowDockNode(longName, &ctx) != leftId) return false;
+    if (!forge::IsWindowCollapsed(longName, &ctx)) return false;
+
+    char buf[4096] = {};
+    const size_t n = forge::SaveLayoutToMemory(buf, sizeof(buf), &ctx);
+    if (n == 0) return false;
+
+    forge::ClearSavedLayout(&ctx);
+    if (forge::GetWindowDockNode(longName, &ctx) != 0) return false;
+    if (!forge::LoadLayoutFromMemory(std::string_view(buf, n), &ctx)) return false;
+
+    // Every persisted name must still match the full (>47 char) title after loading.
+    if (forge::GetWindowDockNode(longName, &ctx) != leftId) return false;
+
+    forge::ForgeRect restored{};
+    if (!forge::GetSavedWindowRect(longName, &restored, &ctx)) return false;
+    if (std::fabs(restored.x - 11.0f) > 0.2f || std::fabs(restored.y - 22.0f) > 0.2f ||
+        std::fabs(restored.w - 333.0f) > 0.2f || std::fabs(restored.h - 222.0f) > 0.2f) return false;
+
+    if (!forge::IsWindowCollapsed(longName, &ctx)) return false;
+
+    forge::ForgeViewportID vpId = forge::FORGE_MAIN_VIEWPORT_ID;
+    if (!forge::GetSavedWindowViewport(longName, &vpId)) return false;
+    if (vpId != static_cast<forge::ForgeViewportID>(3u)) return false;
+
+    forge::ClearSavedLayout(&ctx);
+    return true;
+}
+
 static bool Test_Widgets_AutoDragToDockAndCollapse() {
     forge::ForgeContext ctx;
     forge::SetCurrentContext(&ctx);
@@ -2977,6 +3027,7 @@ void RegisterWidgetsTests() {
     RegisterTest("Widgets_TableColumnResize", Test_Widgets_TableColumnResize);
     RegisterTest("Widgets_Window8WayResizeAndClose", Test_Widgets_Window8WayResizeAndClose);
     RegisterTest("Widgets_IniPersistenceRoundTrip", Test_Widgets_IniPersistenceRoundTrip);
+    RegisterTest("Widgets_LongWindowNameIniRoundTrip", Test_Widgets_LongWindowNameIniRoundTrip);
     RegisterTest("Widgets_AutoDragToDockAndCollapse", Test_Widgets_AutoDragToDockAndCollapse);
     RegisterTest("Widgets_TextInputCaretArrowsAndDelete", Test_Widgets_TextInputCaretArrowsAndDelete);
     RegisterTest("Widgets_SliderCtrlClickNumericEntry", Test_Widgets_SliderCtrlClickNumericEntry);
