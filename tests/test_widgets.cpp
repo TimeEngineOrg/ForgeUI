@@ -1001,9 +1001,13 @@ static bool Test_Widgets_IniPersistenceRoundTrip() {
 
 static bool Test_Widgets_LongWindowNameIniRoundTrip() {
     // Names longer than the old fixed 47-character limit used to be silently truncated.
-    const char* longName =
+    const char* longName72 =
         "Workspace/Long Panel Title - Exceeds Old 48 Byte Buffer 0123456789ABCDEF";
-    if (std::string(longName).size() <= 47) return false;
+    std::string longName(longName72);
+    if (longName.size() > FORGE_MAX_WINDOW_NAME_LEN - 1) {
+        longName.resize(FORGE_MAX_WINDOW_NAME_LEN - 1);
+    }
+    if (longName.size() <= 47) return false;
 
     forge::ForgeContext ctx;
     forge::SetCurrentContext(&ctx);
@@ -3003,6 +3007,68 @@ static bool Test_Widgets_ToggleSwitchInteractionAndAnim() {
     return !changedDisabled && enabled;
 }
 
+static bool Test_Widgets_MaxWindowNameLenOverrideRoundTrip() {
+    static_assert(FORGE_MAX_WINDOW_NAME_LEN >= 64, "test requires at least 63-character names");
+    // Exercise the longest name the configured buffer can hold, so overrides below and
+    // above the default 128 are both covered (old %127[^,] overflowed or truncated).
+    std::string longName;
+    longName.reserve(FORGE_MAX_WINDOW_NAME_LEN - 1);
+    for (size_t i = 0; i < FORGE_MAX_WINDOW_NAME_LEN - 1; ++i) {
+        longName.push_back(static_cast<char>('A' + (i % 26)));
+    }
+
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    forge::ClearSavedLayout(&ctx);
+
+    const uint32_t rootId = 911;
+    uint32_t leftId = 0, rightId = 0;
+    ctx.BeginFrame();
+    forge::DockSpace(rootId, forge::ForgeVec2(1000.0f, 600.0f), &ctx);
+    forge::DockBuilderSplitNode(rootId, forge::ForgeSplitDir::Left, 0.35f, &leftId, &rightId, &ctx);
+    forge::DockBuilderDockWindow(longName, leftId, &ctx);
+    forge::RegisterWindowRect(longName, forge::ForgeRect(17.0f, 29.0f, 331.0f, 227.0f), &ctx);
+    forge::SetWindowCollapsed(longName, true, 432.0f, &ctx);
+    forge::RegisterSavedWindowViewport(longName, static_cast<forge::ForgeViewportID>(4u));
+    ctx.EndFrame();
+
+    char buf[4096] = {};
+    const size_t n = forge::SaveLayoutToMemory(buf, sizeof(buf), &ctx);
+    if (n == 0) return false;
+    forge::ClearSavedLayout(&ctx);
+    if (!forge::LoadLayoutFromMemory(std::string_view(buf, n), &ctx)) return false;
+
+    if (forge::GetWindowDockNode(longName, &ctx) != leftId) return false;
+    forge::ForgeRect restored{};
+    if (!forge::GetSavedWindowRect(longName, &restored, &ctx)) return false;
+    if (std::fabs(restored.x - 17.0f) > 0.2f || std::fabs(restored.y - 29.0f) > 0.2f ||
+        std::fabs(restored.w - 331.0f) > 0.2f || std::fabs(restored.h - 227.0f) > 0.2f) return false;
+    if (!forge::IsWindowCollapsed(longName, &ctx)) return false;
+    forge::ForgeViewportID vpId = forge::FORGE_MAIN_VIEWPORT_ID;
+    if (!forge::GetSavedWindowViewport(longName, &vpId) || vpId != static_cast<forge::ForgeViewportID>(4u)) return false;
+
+    // TearOffWindow() must also keep the full title, not a fixed 63-byte prefix.
+    MockInteractiveViewportBackend backend;
+    forge::ForgeViewportManager mgr;
+    mgr.SetBackend(&backend);
+    mgr.RegisterMainViewport(forge::ForgeVec2(0.0f, 0.0f), forge::ForgeVec2(1000.0f, 700.0f),
+                             forge::ForgeVec2(1.0f, 1.0f), 1u, 0);
+    std::string tornTitle;
+    forge::ForgeViewportHostCallbacks cb{};
+    cb.userData = &tornTitle;
+    cb.onCreateContext = [](void* ud, forge::ForgeViewportID, const forge::ForgeViewportDesc& desc) -> forge::ForgeContext* {
+        *static_cast<std::string*>(ud) = desc.title;
+        return nullptr;
+    };
+    forge::ForgeViewportCoordinator coord;
+    coord.Initialize(&mgr, &ctx, 1u, cb);
+    const bool torn = coord.TearOffWindow(longName, forge::ForgeVec2(1200.0f, 100.0f),
+                                          forge::ForgeVec2(400.0f, 300.0f), false);
+    coord.Shutdown();
+    forge::ClearSavedLayout(&ctx);
+    return torn && tornTitle == longName;
+}
+
 void RegisterWidgetsTests() {
     RegisterTest("Widgets_ButtonInteraction", Test_Widgets_ButtonInteraction);
     RegisterTest("Widgets_SliderFloatClamping", Test_Widgets_SliderFloatClamping);
@@ -3028,6 +3094,7 @@ void RegisterWidgetsTests() {
     RegisterTest("Widgets_Window8WayResizeAndClose", Test_Widgets_Window8WayResizeAndClose);
     RegisterTest("Widgets_IniPersistenceRoundTrip", Test_Widgets_IniPersistenceRoundTrip);
     RegisterTest("Widgets_LongWindowNameIniRoundTrip", Test_Widgets_LongWindowNameIniRoundTrip);
+    RegisterTest("Widgets_MaxWindowNameLenOverrideRoundTrip", Test_Widgets_MaxWindowNameLenOverrideRoundTrip);
     RegisterTest("Widgets_AutoDragToDockAndCollapse", Test_Widgets_AutoDragToDockAndCollapse);
     RegisterTest("Widgets_TextInputCaretArrowsAndDelete", Test_Widgets_TextInputCaretArrowsAndDelete);
     RegisterTest("Widgets_SliderCtrlClickNumericEntry", Test_Widgets_SliderCtrlClickNumericEntry);

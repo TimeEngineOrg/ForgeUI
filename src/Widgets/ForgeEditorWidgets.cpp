@@ -74,6 +74,18 @@ void CopyStringView(char* dst, size_t dstCap, std::string_view src) noexcept {
     dst[n] = '\0';
 }
 
+// Split the "<name>,<rest>" payload of a saved layout line at the first comma.
+// The name is copied with a width derived solely from FORGE_MAX_WINDOW_NAME_LEN,
+// so no sscanf width can overflow or truncate when the macro is overridden.
+inline bool SplitLayoutLineName(const char* payload, char (&name)[FORGE_MAX_WINDOW_NAME_LEN],
+                                const char*& rest) noexcept {
+    const char* comma = std::strchr(payload, ',');
+    if (!comma) return false;
+    CopyStringView(name, sizeof(name), std::string_view(payload, static_cast<size_t>(comma - payload)));
+    rest = comma + 1;
+    return true;
+}
+
 // -----------------------------------------------------------------------------
 // Fixed-capacity state pools
 // -----------------------------------------------------------------------------
@@ -2733,7 +2745,8 @@ bool LoadLayoutFromMemory(std::string_view data, ForgeContext*) noexcept {
         size_t nl = data.find('\n', pos);
         std::string_view line = (nl == std::string_view::npos) ? data.substr(pos) : data.substr(pos, nl - pos);
         pos = (nl == std::string_view::npos) ? data.size() : nl + 1;
-        char lineBuf[256];
+        // Sized from the macro so a long window name is never clipped before parsing.
+        char lineBuf[FORGE_MAX_WINDOW_NAME_LEN + 256];
         CopyStringView(lineBuf, sizeof(lineBuf), line);
 
         if (std::strncmp(lineBuf, "Node=", 5) == 0) {
@@ -2747,21 +2760,25 @@ bool LoadLayoutFromMemory(std::string_view data, ForgeContext*) noexcept {
             }
         } else if (std::strncmp(lineBuf, "Win=", 4) == 0) {
             char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
-            uint32_t nodeId = 0;
-            if (sscanf(lineBuf + 4, "%127[^,],%u", name, &nodeId) == 2) {
+            const char* rest = nullptr;
+            unsigned nodeId = 0;
+            if (SplitLayoutLineName(lineBuf + 4, name, rest) && sscanf(rest, "%u", &nodeId) == 1) {
                 DockBuilderDockWindow(name, nodeId);
             }
         } else if (std::strncmp(lineBuf, "WinRect=", 8) == 0) {
             char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
+            const char* rest = nullptr;
             ForgeRect r{};
-            if (sscanf(lineBuf + 8, "%127[^,],%f,%f,%f,%f", name, &r.x, &r.y, &r.w, &r.h) == 5) {
+            if (SplitLayoutLineName(lineBuf + 8, name, rest) &&
+                sscanf(rest, "%f,%f,%f,%f", &r.x, &r.y, &r.w, &r.h) == 4) {
                 RegisterWindowRect(name, r);
             }
         } else if (std::strncmp(lineBuf, "WinCollapsed=", 13) == 0) {
             char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
+            const char* rest = nullptr;
             int col = 0;
             float expH = 0.0f;
-            if (sscanf(lineBuf + 13, "%127[^,],%d,%f", name, &col, &expH) == 3) {
+            if (SplitLayoutLineName(lineBuf + 13, name, rest) && sscanf(rest, "%d,%f", &col, &expH) == 2) {
                 SetWindowCollapsed(name, col != 0, expH);
             }
         } else if (std::strncmp(lineBuf, "Viewport=", 9) == 0) {
@@ -2775,8 +2792,9 @@ bool LoadLayoutFromMemory(std::string_view data, ForgeContext*) noexcept {
             }
         } else if (std::strncmp(lineBuf, "WinViewport=", 12) == 0) {
             char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
-            uint32_t vpId = 0;
-            if (sscanf(lineBuf + 12, "%127[^,],%u", name, &vpId) == 2) {
+            const char* rest = nullptr;
+            unsigned vpId = 0;
+            if (SplitLayoutLineName(lineBuf + 12, name, rest) && sscanf(rest, "%u", &vpId) == 1) {
                 RegisterSavedWindowViewport(name, static_cast<ForgeViewportID>(vpId));
             }
         } else if (std::strncmp(lineBuf, "Table=", 6) == 0) {
@@ -3079,7 +3097,7 @@ bool ForgeViewportCoordinator::TearOffWindow(std::string_view title, const Forge
     ForgeViewportDesc desc{};
     desc.pos = screenPos;
     desc.size = ForgeVec2(std::max(240.0f, size.x), std::max(160.0f, size.y));
-    char titleBuf[64] = {};
+    char titleBuf[FORGE_MAX_WINDOW_NAME_LEN] = {};
     CopyStringView(titleBuf, sizeof(titleBuf), title);
     desc.title = titleBuf;
     desc.focused = true;
