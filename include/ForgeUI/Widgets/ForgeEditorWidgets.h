@@ -12,6 +12,13 @@
 #ifndef FORGE_MAX_DOCK_NODES
 #define FORGE_MAX_DOCK_NODES 64
 #endif
+// Maximum size (in bytes, including the terminating null) of a window/panel name buffer.
+// The old hard-coded 48 silently truncated real titles in CopyStringView and then broke the
+// exact std::string_view comparisons used for dock / flag / collapse / viewport lookups, so
+// every window-name buffer must use this single, larger size.
+#ifndef FORGE_MAX_WINDOW_NAME_LEN
+#define FORGE_MAX_WINDOW_NAME_LEN 128
+#endif
 
 namespace forge {
 
@@ -275,7 +282,7 @@ public:
 
 private:
     struct WinVpEntry {
-        char name[48] = {};
+        char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
         ForgeViewportID vpId = FORGE_MAIN_VIEWPORT_ID;
         ForgeWindowFlags flags = ForgeWindowFlags::None;
         bool valid = false;
@@ -291,7 +298,7 @@ private:
         bool valid = false;
     };
     struct PanelScrollState {
-        char name[48] = {};
+        char name[FORGE_MAX_WINDOW_NAME_LEN] = {};
         float scrollY = 0.0f;
         float lastContentH = 0.0f;
         bool valid = false;
@@ -302,7 +309,7 @@ private:
         uint8_t resizeEdgeMask = 0; // 1=L, 2=R, 4=T, 8=B
         ForgeViewportID draggedVpId = FORGE_MAIN_VIEWPORT_ID;
         ForgeViewportID sourceVpId = FORGE_MAIN_VIEWPORT_ID;
-        char windowTitle[48] = {};
+        char windowTitle[FORGE_MAX_WINDOW_NAME_LEN] = {};
         ForgeVec2 grabOffset = {0.0f, 0.0f};
         ForgeVec2 resizeStartCursor = {0.0f, 0.0f};
         ForgeRect resizeStartRect{};
