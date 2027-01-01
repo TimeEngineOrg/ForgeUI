@@ -63,6 +63,10 @@ namespace forge {
 #define GL_BLEND_EQUATION_ALPHA           0x883D
 #define GL_COLOR_BUFFER_BIT               0x00004000
 #define GL_INVALID_INDEX                  0xFFFFFFFFu
+#define GL_VERSION                        0x1F02
+#define GL_EXTENSIONS                     0x1F03
+#define GL_MAJOR_VERSION                  0x821B
+#define GL_MINOR_VERSION                  0x821C
 
 typedef unsigned int GLenum;
 typedef unsigned int GLuint;
@@ -70,6 +74,7 @@ typedef unsigned int GLbitfield;
 typedef int GLint;
 typedef int GLsizei;
 typedef unsigned char GLboolean;
+typedef unsigned char GLubyte;
 typedef char GLchar;
 typedef ptrdiff_t GLsizeiptr;
 typedef ptrdiff_t GLintptr;
@@ -133,6 +138,7 @@ typedef void (GL_APIENTRY *PFNGLTEXIMAGE2DPROC)(GLenum target, GLint level, GLin
 typedef void (GL_APIENTRY *PFNGLTEXSUBIMAGE2DPROC)(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
 typedef void (GL_APIENTRY *PFNGLPIXELSTOREIPROC)(GLenum pname, GLint param);
 typedef void (GL_APIENTRY *PFNGLGETINTEGERVPROC)(GLenum pname, GLint *data);
+typedef const GLubyte* (GL_APIENTRY *PFNGLGETSTRINGPROC)(GLenum name);
 typedef GLboolean (GL_APIENTRY *PFNGLISENABLEDPROC)(GLenum cap);
 typedef void (GL_APIENTRY *PFNGLBLENDFUNCSEPARATEPROC)(GLenum sfactorRGB, GLenum dfactorRGB, GLenum sfactorAlpha, GLenum dfactorAlpha);
 typedef void (GL_APIENTRY *PFNGLBLENDEQUATIONPROC)(GLenum mode);
@@ -190,6 +196,7 @@ static PFNGLTEXIMAGE2DPROC               glTexImage2D_ = nullptr;
 static PFNGLTEXSUBIMAGE2DPROC            glTexSubImage2D_ = nullptr;
 static PFNGLPIXELSTOREIPROC              glPixelStorei_ = nullptr;
 static PFNGLGETINTEGERVPROC              glGetIntegerv_ = nullptr;
+static PFNGLGETSTRINGPROC                glGetString_ = nullptr;
 static PFNGLISENABLEDPROC                glIsEnabled_ = nullptr;
 static PFNGLBLENDFUNCSEPARATEPROC        glBlendFuncSeparate_ = nullptr;
 static PFNGLBLENDEQUATIONPROC            glBlendEquation_ = nullptr;
@@ -279,6 +286,60 @@ void ForgeBackend_OpenGL::SetMSDFParams(float pxRange, float atlasSize) {
 
 void ForgeBackend_OpenGL::SetShaderProfile(ForgeShaderProfile profile) {
     m_ShaderProfile = profile;
+    if (m_GLLoaded) m_UseBaseVertexDraw = SupportsBaseVertexDraw();
+}
+
+bool ForgeBackend_OpenGL::SupportsBaseVertexDraw() const {
+    if (!glDrawElementsBaseVertex_) return false;
+
+    bool isES = (m_ShaderProfile == ForgeShaderProfile::GLSL_ES_300);
+    int major = 0, minor = 0;
+    if (glGetString_) {
+        const char* version = reinterpret_cast<const char*>(glGetString_(GL_VERSION));
+        if (version) {
+            isES = (std::strncmp(version, "OpenGL ES ", 10) == 0);
+            int ma = 0, mi = 0;
+            if (std::sscanf(version + (isES ? 10 : 0), "%d.%d", &ma, &mi) == 2) {
+                major = ma;
+                minor = mi;
+            }
+        }
+    }
+    if (major == 0 && glGetIntegerv_) {
+        glGetIntegerv_(GL_MAJOR_VERSION, &major);
+        glGetIntegerv_(GL_MINOR_VERSION, &minor);
+    }
+
+    bool hasExtension = false;
+    if (glGetString_) {
+        const char* ext = reinterpret_cast<const char*>(glGetString_(GL_EXTENSIONS));
+        if (ext) {
+            hasExtension = (std::strstr(ext, "GL_OES_draw_elements_base_vertex") != nullptr ||
+                            std::strstr(ext, "GL_EXT_draw_elements_base_vertex") != nullptr);
+        }
+    }
+
+    // ANGLE's libGLESv2 exports glDrawElementsBaseVertex even on ES 3.0 contexts;
+    // calling it there raises GL_INVALID_OPERATION. ES 3.2 / desktop GL 3.2+ or the
+    // OES/EXT extension are required.
+    if (isES) {
+        if (m_ShaderProfile == ForgeShaderProfile::GLSL_ES_300 && !hasExtension) return false;
+        return hasExtension || major > 3 || (major == 3 && minor >= 2);
+    }
+    if (major == 0) return m_ShaderProfile != ForgeShaderProfile::GLSL_ES_300;
+    return major > 3 || (major == 3 && minor >= 2);
+}
+
+void ForgeBackend_OpenGL::BindMeshAttributePointers(size_t byteOffset) {
+    glBindBuffer_(GL_ARRAY_BUFFER, m_VBO);
+    const GLsizei stride = static_cast<GLsizei>(sizeof(ForgeDrawVertex));
+    const char* base = reinterpret_cast<const char*>(byteOffset);
+    glVertexAttribPointer_(0, 2, GL_FLOAT, GL_FALSE, stride, base + offsetof(ForgeDrawVertex, pos));
+    glVertexAttribPointer_(1, 2, GL_FLOAT, GL_FALSE, stride, base + offsetof(ForgeDrawVertex, uv));
+    glVertexAttribIPointer_(2, 1, GL_UNSIGNED_INT, stride, base + offsetof(ForgeDrawVertex, color));
+    glVertexAttribIPointer_(3, 1, GL_UNSIGNED_INT, stride, base + offsetof(ForgeDrawVertex, halfSizeQ));
+    glVertexAttribIPointer_(4, 1, GL_UNSIGNED_INT, stride, base + offsetof(ForgeDrawVertex, shapePacked));
+    glVertexAttribIPointer_(5, 1, GL_UNSIGNED_INT, stride, base + offsetof(ForgeDrawVertex, clipIndex));
 }
 
 bool ForgeBackend_OpenGL::LoadGLFunctions() {
@@ -340,6 +401,7 @@ bool ForgeBackend_OpenGL::LoadGLFunctions() {
     glPixelStorei_ = (PFNGLPIXELSTOREIPROC)GetGLProc("glPixelStorei");
 
     glGetIntegerv_ = (PFNGLGETINTEGERVPROC)GetGLProc("glGetIntegerv");
+    glGetString_ = (PFNGLGETSTRINGPROC)GetGLProc("glGetString");
     glIsEnabled_ = (PFNGLISENABLEDPROC)GetGLProc("glIsEnabled");
     glBlendFuncSeparate_ = (PFNGLBLENDFUNCSEPARATEPROC)GetGLProc("glBlendFuncSeparate");
     glBlendEquation_ = (PFNGLBLENDEQUATIONPROC)GetGLProc("glBlendEquation");
@@ -352,6 +414,7 @@ bool ForgeBackend_OpenGL::LoadGLFunctions() {
         return false;
     }
 
+    m_UseBaseVertexDraw = SupportsBaseVertexDraw();
     m_GLLoaded = true;
     return true;
 }
@@ -510,25 +573,13 @@ bool ForgeBackend_OpenGL::CreatePipelineShaders() {
     glBindBuffer_(GL_ARRAY_BUFFER, m_VBO);
     glBindBuffer_(GL_ELEMENT_ARRAY_BUFFER, m_IBO);
 
-    const GLsizei stride = static_cast<GLsizei>(sizeof(ForgeDrawVertex));
-
     glEnableVertexAttribArray_(0);
-    glVertexAttribPointer_(0, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ForgeDrawVertex, pos));
-
     glEnableVertexAttribArray_(1);
-    glVertexAttribPointer_(1, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ForgeDrawVertex, uv));
-
     glEnableVertexAttribArray_(2);
-    glVertexAttribIPointer_(2, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, color));
-
     glEnableVertexAttribArray_(3);
-    glVertexAttribIPointer_(3, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, halfSizeQ));
-
     glEnableVertexAttribArray_(4);
-    glVertexAttribIPointer_(4, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, shapePacked));
-
     glEnableVertexAttribArray_(5);
-    glVertexAttribIPointer_(5, 1, GL_UNSIGNED_INT, stride, (void*)offsetof(ForgeDrawVertex, clipIndex));
+    BindMeshAttributePointers(0);
 
     glBindVertexArray_(0);
     glBindBuffer_(GL_ARRAY_BUFFER, 0);
@@ -713,6 +764,7 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
 
     const uint32_t cmdCount = drawList->GetCommandCount();
     const ForgeDrawCmd* cmds = drawList->GetCommands();
+    bool reboundVertexAttribs = false;
 
     for (uint32_t i = 0; i < cmdCount; ++i) {
         const ForgeDrawCmd& cmd = cmds[i];
@@ -771,12 +823,22 @@ void ForgeBackend_OpenGL::RenderDrawList(const ForgeDrawList* drawList) {
         }
 
         const void* indexOffsetPtr = reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd.elemOffset) * sizeof(uint16_t));
-        if (glDrawElementsBaseVertex_) {
+        if (m_UseBaseVertexDraw) {
             glDrawElementsBaseVertex_(GL_TRIANGLES, static_cast<GLsizei>(cmd.elemCount), GL_UNSIGNED_SHORT, indexOffsetPtr, static_cast<GLint>(cmd.baseVertex));
+        } else if (glDrawElements_) {
+            if (cmd.baseVertex != 0) {
+                BindMeshAttributePointers(static_cast<size_t>(cmd.baseVertex) * sizeof(ForgeDrawVertex));
+                reboundVertexAttribs = true;
+            } else if (reboundVertexAttribs) {
+                BindMeshAttributePointers(0);
+                reboundVertexAttribs = false;
+            }
+            glDrawElements_(GL_TRIANGLES, static_cast<GLsizei>(cmd.elemCount), GL_UNSIGNED_SHORT, indexOffsetPtr);
         }
         m_Stats.drawCallCount++;
     }
 
+    if (reboundVertexAttribs) BindMeshAttributePointers(0);
     glBindVertexArray_(0);
     glUseProgram_(0);
 

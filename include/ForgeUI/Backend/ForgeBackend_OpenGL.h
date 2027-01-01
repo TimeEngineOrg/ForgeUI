@@ -3,6 +3,7 @@
 #include "../Render/IForgeBackend.h"
 #include "../Render/ForgePipelines.h"
 #include "../Core/ForgeTypes.h"
+#include <cstddef>
 
 namespace forge {
 
@@ -76,6 +77,8 @@ public:
 
 private:
     bool LoadGLFunctions();
+    bool SupportsBaseVertexDraw() const;
+    void BindMeshAttributePointers(size_t byteOffset);
     bool CreatePipelineShaders();
     void DestroyPipelineShaders();
     uint32_t CompileShader(uint32_t type, const char* source);
@@ -120,6 +123,7 @@ private:
 
     ForgeShaderProfile m_ShaderProfile;
     bool m_GLLoaded;
+    bool m_UseBaseVertexDraw = false;
 };
 
 }
