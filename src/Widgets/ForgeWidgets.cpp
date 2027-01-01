@@ -1,6 +1,7 @@
 #include "ForgeUI/Widgets/ForgeWidgets.h"
 #include "ForgeUI/Widgets/ForgeEditorWidgets.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 

@@ -27,7 +27,7 @@ jobs:
             os: windows-latest
             toolchain: clang-cl
             build_type: Release
-            cmake_flags: "-DFORGE_BUILD_TESTS=ON -DCMAKE_CXX_FLAGS=/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+            cmake_flags: '-DFORGE_BUILD_TESTS=ON -DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /EHsc /D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"'
           - name: "Windows (MinGW-w64 GCC - DX11 default)"
             os: windows-latest
             toolchain: mingw
