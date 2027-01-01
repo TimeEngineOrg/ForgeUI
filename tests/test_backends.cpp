@@ -145,17 +145,46 @@ struct FakeES3GLState {
     int drawElementsCalls = 0;
     int baseVertexCalls = 0;
     int pointerCalls = 0;
+    int legacyExtensionsQueries = 0;
+    int indexedExtensionsQueries = 0;
     size_t pointerOffsets[32]{};
 };
 static FakeES3GLState g_fakeGL;
 static const char* g_fakeVersion = "OpenGL ES 3.0.0 (ANGLE 2.1.0)";
+static const char* g_fakeExtensions[] = {
+    "GL_EXT_color_buffer_float",
+    "GL_OES_draw_elements_base_vertex",
+};
+static int g_fakeExtensionCount = 1;
 
 void FakeGLVoid() {}
 unsigned int FakeGLZeroUInt() { return 0; }
 const unsigned char* FakeGLGetString(unsigned int name) {
     if (name == 0x1F02) return reinterpret_cast<const unsigned char*>(g_fakeVersion);
-    if (name == 0x1F03) return reinterpret_cast<const unsigned char*>("GL_EXT_color_buffer_float");
+    if (name == 0x1F03) {
+        // GL_EXTENSIONS as a string is only valid on pre-3.0 contexts.
+        ++g_fakeGL.legacyExtensionsQueries;
+        return reinterpret_cast<const unsigned char*>(g_fakeExtensions[0]);
+    }
     return nullptr;
+}
+const unsigned char* FakeGLGetStringi(unsigned int name, unsigned int index) {
+    if (name == 0x1F03) {
+        ++g_fakeGL.indexedExtensionsQueries;
+        if (static_cast<int>(index) < g_fakeExtensionCount) {
+            return reinterpret_cast<const unsigned char*>(g_fakeExtensions[index]);
+        }
+    }
+    return nullptr;
+}
+void FakeGLGetIntegerv(unsigned int pname, int* data) {
+    if (!data) return;
+    if (pname == 0x821D) {  // GL_NUM_EXTENSIONS
+        *data = g_fakeExtensionCount;
+    } else {
+        // Version queries return 0: the version must come from GL_VERSION.
+        data[0] = 0;
+    }
 }
 void FakeGLDrawElements(unsigned int, int, unsigned int, const void*) { ++g_fakeGL.drawElementsCalls; }
 void FakeGLDrawElementsBaseVertex(unsigned int, int, unsigned int, const void*, int) { ++g_fakeGL.baseVertexCalls; }
@@ -167,6 +196,8 @@ void FakeGLVertexAttribPointer(unsigned int, int, unsigned int, unsigned char, i
 }
 void* FakeES3Loader(const char* name) {
     if (std::strcmp(name, "glGetString") == 0) return reinterpret_cast<void*>(&FakeGLGetString);
+    if (std::strcmp(name, "glGetStringi") == 0) return reinterpret_cast<void*>(&FakeGLGetStringi);
+    if (std::strcmp(name, "glGetIntegerv") == 0) return reinterpret_cast<void*>(&FakeGLGetIntegerv);
     if (std::strcmp(name, "glDrawElements") == 0) return reinterpret_cast<void*>(&FakeGLDrawElements);
     if (std::strcmp(name, "glDrawElementsBaseVertex") == 0) return reinterpret_cast<void*>(&FakeGLDrawElementsBaseVertex);
     if (std::strcmp(name, "glVertexAttribPointer") == 0 ||
@@ -179,6 +210,8 @@ void* FakeES3Loader(const char* name) {
 
 FORGE_TEST(Backends_OpenGL_ES3BaseVertexFallback) {
     g_fakeGL = {};
+    g_fakeVersion = "OpenGL ES 3.0.0 (ANGLE 2.1.0)";
+    g_fakeExtensionCount = 1;
     forge::ForgeBackend_OpenGL glBackend;
     glBackend.SetShaderProfile(forge::ForgeShaderProfile::GLSL_ES_300);
     glBackend.SetCustomLoader(&FakeES3Loader);
@@ -198,16 +231,41 @@ FORGE_TEST(Backends_OpenGL_ES3BaseVertexFallback) {
                     g_fakeGL.drawElementsCalls == 1 &&
                     g_fakeGL.pointerCalls >= 12 &&
                     g_fakeGL.pointerOffsets[0] == expectedOffset &&
-                    g_fakeGL.pointerOffsets[12] == 0;
+                    g_fakeGL.pointerOffsets[12] == 0 &&
+                    g_fakeGL.legacyExtensionsQueries == 0 &&
+                    g_fakeGL.indexedExtensionsQueries > 0;
     if (!ok) {
         glBackend.SetCustomLoader(nullptr);
         glBackend.Shutdown();
         return false;
     }
 
-    // Desktop GL 3.3 keeps the native base-vertex path.
+    // ES 3.0 with the OES extension uses the native base-vertex path.
     g_fakeGL = {};
-    g_fakeVersion = "OpenGL 3.3.0";
+    g_fakeExtensionCount = 2;
+    glBackend.SetShaderProfile(forge::ForgeShaderProfile::GLSL_ES_300);
+    glBackend.SetCustomLoader(&FakeES3Loader);
+    glBackend.Initialize();
+    glBackend.BeginFrame(64, 64);
+    glBackend.RenderDrawList(&drawList);
+    glBackend.EndFrame();
+
+    const bool esExtensionOk = g_fakeGL.baseVertexCalls == 1 &&
+                               g_fakeGL.drawElementsCalls == 0 &&
+                               g_fakeGL.pointerCalls == 0 &&
+                               g_fakeGL.legacyExtensionsQueries == 0 &&
+                               g_fakeGL.indexedExtensionsQueries > 0;
+    if (!esExtensionOk) {
+        glBackend.SetCustomLoader(nullptr);
+        glBackend.Shutdown();
+        return false;
+    }
+
+    // Desktop GL 3.3 reports GL_VERSION as "3.3.0" (no "OpenGL " prefix)
+    // and keeps the native base-vertex path.
+    g_fakeGL = {};
+    g_fakeVersion = "3.3.0";
+    g_fakeExtensionCount = 1;
     glBackend.SetShaderProfile(forge::ForgeShaderProfile::GLSL_330_Core);
     glBackend.SetCustomLoader(&FakeES3Loader);
     glBackend.Initialize();
@@ -217,7 +275,9 @@ FORGE_TEST(Backends_OpenGL_ES3BaseVertexFallback) {
 
     const bool desktopOk = g_fakeGL.baseVertexCalls == 1 &&
                            g_fakeGL.drawElementsCalls == 0 &&
-                           g_fakeGL.pointerCalls == 0;
+                           g_fakeGL.pointerCalls == 0 &&
+                           g_fakeGL.legacyExtensionsQueries == 0 &&
+                           g_fakeGL.indexedExtensionsQueries > 0;
     glBackend.SetCustomLoader(nullptr);
     glBackend.Shutdown();
     return desktopOk;

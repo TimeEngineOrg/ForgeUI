@@ -67,6 +67,7 @@ namespace forge {
 #define GL_EXTENSIONS                     0x1F03
 #define GL_MAJOR_VERSION                  0x821B
 #define GL_MINOR_VERSION                  0x821C
+#define GL_NUM_EXTENSIONS                 0x821D
 
 typedef unsigned int GLenum;
 typedef unsigned int GLuint;
@@ -139,6 +140,7 @@ typedef void (GL_APIENTRY *PFNGLTEXSUBIMAGE2DPROC)(GLenum target, GLint level, G
 typedef void (GL_APIENTRY *PFNGLPIXELSTOREIPROC)(GLenum pname, GLint param);
 typedef void (GL_APIENTRY *PFNGLGETINTEGERVPROC)(GLenum pname, GLint *data);
 typedef const GLubyte* (GL_APIENTRY *PFNGLGETSTRINGPROC)(GLenum name);
+typedef const GLubyte* (GL_APIENTRY *PFNGLGETSTRINGIPROC)(GLenum name, GLuint index);
 typedef GLboolean (GL_APIENTRY *PFNGLISENABLEDPROC)(GLenum cap);
 typedef void (GL_APIENTRY *PFNGLBLENDFUNCSEPARATEPROC)(GLenum sfactorRGB, GLenum dfactorRGB, GLenum sfactorAlpha, GLenum dfactorAlpha);
 typedef void (GL_APIENTRY *PFNGLBLENDEQUATIONPROC)(GLenum mode);
@@ -197,6 +199,7 @@ static PFNGLTEXSUBIMAGE2DPROC            glTexSubImage2D_ = nullptr;
 static PFNGLPIXELSTOREIPROC              glPixelStorei_ = nullptr;
 static PFNGLGETINTEGERVPROC              glGetIntegerv_ = nullptr;
 static PFNGLGETSTRINGPROC                glGetString_ = nullptr;
+static PFNGLGETSTRINGIPROC               glGetStringi_ = nullptr;
 static PFNGLISENABLEDPROC                glIsEnabled_ = nullptr;
 static PFNGLBLENDFUNCSEPARATEPROC        glBlendFuncSeparate_ = nullptr;
 static PFNGLBLENDEQUATIONPROC            glBlendEquation_ = nullptr;
@@ -310,8 +313,23 @@ bool ForgeBackend_OpenGL::SupportsBaseVertexDraw() const {
         glGetIntegerv_(GL_MINOR_VERSION, &minor);
     }
 
+    // GL_EXTENSIONS is only valid as a string on pre-3.0 contexts; Core GL 3.0+
+    // and ES 3.0+ require the indexed GL_NUM_EXTENSIONS / glGetStringi query.
     bool hasExtension = false;
-    if (glGetString_) {
+    if (major >= 3) {
+        if (glGetStringi_ && glGetIntegerv_) {
+            GLint numExtensions = 0;
+            glGetIntegerv_(GL_NUM_EXTENSIONS, &numExtensions);
+            for (GLint i = 0; i < numExtensions; ++i) {
+                const char* ext = reinterpret_cast<const char*>(glGetStringi_(GL_EXTENSIONS, static_cast<GLuint>(i)));
+                if (ext && (std::strcmp(ext, "GL_OES_draw_elements_base_vertex") == 0 ||
+                            std::strcmp(ext, "GL_EXT_draw_elements_base_vertex") == 0)) {
+                    hasExtension = true;
+                    break;
+                }
+            }
+        }
+    } else if (glGetString_) {
         const char* ext = reinterpret_cast<const char*>(glGetString_(GL_EXTENSIONS));
         if (ext) {
             hasExtension = (std::strstr(ext, "GL_OES_draw_elements_base_vertex") != nullptr ||
@@ -327,7 +345,7 @@ bool ForgeBackend_OpenGL::SupportsBaseVertexDraw() const {
         return hasExtension || major > 3 || (major == 3 && minor >= 2);
     }
     if (major == 0) return m_ShaderProfile != ForgeShaderProfile::GLSL_ES_300;
-    return major > 3 || (major == 3 && minor >= 2);
+    return hasExtension || major > 3 || (major == 3 && minor >= 2);
 }
 
 void ForgeBackend_OpenGL::BindMeshAttributePointers(size_t byteOffset) {
@@ -402,6 +420,7 @@ bool ForgeBackend_OpenGL::LoadGLFunctions() {
 
     glGetIntegerv_ = (PFNGLGETINTEGERVPROC)GetGLProc("glGetIntegerv");
     glGetString_ = (PFNGLGETSTRINGPROC)GetGLProc("glGetString");
+    glGetStringi_ = (PFNGLGETSTRINGIPROC)GetGLProc("glGetStringi");
     glIsEnabled_ = (PFNGLISENABLEDPROC)GetGLProc("glIsEnabled");
     glBlendFuncSeparate_ = (PFNGLBLENDFUNCSEPARATEPROC)GetGLProc("glBlendFuncSeparate");
     glBlendEquation_ = (PFNGLBLENDEQUATIONPROC)GetGLProc("glBlendEquation");
