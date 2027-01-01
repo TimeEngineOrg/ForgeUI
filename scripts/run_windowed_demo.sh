@@ -8,7 +8,7 @@ echo "===================================================="
 
 if [ "$1" == "--build" ] || [ "$1" == "-b" ] || ([ ! -f "./build/examples/ForgeWindowedDemo" ] && [ ! -f "./build/ForgeWindowedDemo" ]); then
     echo "[INFO] Configuring & building ForgeWindowedDemo..."
-    cmake -B build -DCMAKE_BUILD_TYPE=Release -DFORGE_BUILD_WINDOWED_DEMO=ON
+    cmake -B build -DCMAKE_BUILD_TYPE=Release -DFORGE_ENABLE_OPENGL=ON -DFORGE_BUILD_WINDOWED_DEMO=ON
     cmake --build build --target ForgeWindowedDemo --config Release
 fi
 

@@ -190,6 +190,10 @@ struct ContainerLayoutState {
     float curY = 0.0f;
     float contentW = 0.0f;
     float contentH = 0.0f;
+    float outerW = 0.0f;
+    float outerH = 0.0f;
+    bool widthConcrete = false;
+    bool heightConcrete = false;
     float maxCrossUsed = 0.0f;
     float gap = 6.0f;
     bool isRow = false;
@@ -200,6 +204,7 @@ struct ContainerLayoutState {
     uint32_t lineAutoSlotStart = 0;
     uint32_t autoSlotCount = 0;
     AutoRowSlot autoSlots[FORGE_MAX_AUTO_ROW_SLOTS]{};
+    ContainerLayoutState* parent = nullptr;
 };
 
 struct CardHeightEntry {
@@ -215,6 +220,7 @@ struct CardRuntimeFrame {
     float initialH = 2.0f;
     uint32_t bgVertStart = 0;
     uint32_t bgVertEnd = 0;
+    uint32_t layoutIndex = 0;
     bool usesSkin = false;
 };
 
@@ -537,6 +543,8 @@ void PushContainerLayout(float startX, float startY, float contentW, float gap, 
         state.curY = startY;
         state.contentW = contentW;
         state.contentH = 0.0f;
+        state.widthConcrete = true;
+        state.heightConcrete = false;
         state.maxCrossUsed = 0.0f;
         state.gap = gap;
         state.isRow = isRow;
@@ -605,9 +613,19 @@ void EndCenter(ForgeContext* ctx) noexcept {
     EndAlign(ctx);
 }
 
-void BeginRow(float height, float gap, ForgeAlignment alignment, ForgeContext*, ForgeRowFlags flags) noexcept {
+void BeginRow(float height, float gap, ForgeAlignment alignment, ForgeContext* ctx, ForgeRowFlags flags) noexcept {
     if (g_ContainerStackDepth >= FORGE_MAX_CONTAINER_DEPTH) return;
     ContainerLayoutState* parent = CurrentContainer();
+    ForgeContext* c = ctx ? ctx : GetCurrentContext();
+    const float rowW = (parent && parent->widthConcrete) ? parent->contentW : 0.0f;
+    const bool rowWConcrete = (parent && parent->widthConcrete);
+    if (c) {
+        ForgeElementConfig config{};
+        config.layout.width = rowWConcrete ? ForgeDimension::Px(rowW) : ForgeDimension::Fit();
+        config.layout.height = (height > 0.0f) ? ForgeDimension::Px(height) : ForgeDimension::Fit();
+        config.layout.direction = ForgeFlexDirection::Row;
+        c->Begin(c->GetID("ForgeRow"), config);
+    }
     auto& state = g_ContainerStack[g_ContainerStackDepth++];
     if (parent) {
         state.startX = parent->curX;
@@ -623,6 +641,8 @@ void BeginRow(float height, float gap, ForgeAlignment alignment, ForgeContext*, 
         state.contentW = 0.0f;
     }
     state.contentH = height;
+    state.widthConcrete = rowWConcrete;
+    state.heightConcrete = (height > 0.0f);
     state.maxCrossUsed = 0.0f;
     state.gap = gap;
     state.isRow = true;
@@ -647,16 +667,47 @@ void EndRow(ForgeContext* ctx) noexcept {
         parent->curY = ended.startY + rowH + parent->gap;
         parent->curX = parent->startX;
     }
+    if (ForgeContext* c = ctx ? ctx : GetCurrentContext()) {
+        c->End();
+    }
 }
 
-float GetRemainingRowWidth(ForgeContext*) noexcept {
-    ContainerLayoutState* cont = CurrentContainer();
-    if (!cont) return 240.0f;
-    if (cont->contentW <= 0.0f) return 0.0f;
-    if (cont->isRow) {
-        return std::max(0.0f, (cont->startX + cont->contentW) - cont->curX);
+bool ResolveRemainingRowWidth(const ContainerLayoutState* cont, float* out) noexcept {
+    if (!cont || !cont->widthConcrete || !out) return false;
+    if (cont->contentW <= 0.0f) {
+        *out = 0.0f;
+        return true;
     }
-    return cont->contentW;
+    if (cont->isRow) {
+        *out = std::max(0.0f, (cont->startX + cont->contentW) - cont->curX);
+    } else {
+        *out = cont->contentW;
+    }
+    return true;
+}
+
+bool ResolveRemainingColHeight(const ContainerLayoutState* cont, float* out) noexcept {
+    if (!cont || !cont->heightConcrete || !out) return false;
+    if (cont->contentH <= 0.0f) {
+        *out = 0.0f;
+        return true;
+    }
+
+    if (!cont->isRow)
+    {
+        *out = std::max(0.0f,(cont->startY + cont->contentH) - cont->curY);
+    } else {
+        *out = cont->contentH;
+    }
+    return true;
+}
+
+float GetRemainingRowWidth(ForgeContext* ctx) noexcept {
+    (void)ctx;
+    ContainerLayoutState* cont = CurrentContainer();
+    float out = 0.0f;
+    if (!cont) return 240.0f;
+    return ResolveRemainingRowWidth(cont, &out) ? out : 0.0f;
 }
 
 ForgeVec2 GetLayoutCursor() noexcept {
@@ -678,9 +729,17 @@ bool BeginPanel(std::string_view title, const ForgeDimension& width, const Forge
 
     const ForgePanelStyle resolved = ResolvePanelStyle(style, c->GetTheme());
 
+    ContainerLayoutState* parent = CurrentContainer();
+    float remainingW = 0.0f;
+    float remainingH = 0.0f;
+    const bool hasRemainingW = ResolveRemainingRowWidth(parent, &remainingW);
+    const bool hasRemainingH = ResolveRemainingColHeight(parent, &remainingH);
+    const bool resolvedWidthGrow = (width.mode == ForgeSizingMode::Grow && hasRemainingW);
+    const bool resolvedHeightGrow = (height.mode == ForgeSizingMode::Grow && hasRemainingH);
+
     ForgeElementConfig config{};
-    config.layout.width = width;
-    config.layout.height = height;
+    config.layout.width = resolvedWidthGrow ? ForgeDimension::Px(std::max(0.0f, remainingW)) : width;
+    config.layout.height = resolvedHeightGrow ? ForgeDimension::Px(std::max(0.0f, remainingH)) : height;
     config.layout.padding = ForgeVec4(12.0f, 12.0f, 12.0f, 12.0f);
     config.layout.gap = c->GetTheme().itemSpacing;
     config.layout.direction = ForgeFlexDirection::Column;
@@ -700,12 +759,41 @@ bool BeginPanel(std::string_view title, const ForgeDimension& width, const Forge
         state.startY = 12.0f;
         state.curX = state.startX;
         state.curY = state.startY;
-        state.contentW = (width.mode == ForgeSizingMode::Fixed) ? std::max(0.0f, width.value - 24.0f) : 300.0f;
-        state.contentH = (height.mode == ForgeSizingMode::Fixed) ? std::max(0.0f, height.value - 24.0f) : 0.0f;
+        state.parent = parent;
+        state.outerW = (width.mode == ForgeSizingMode::Fixed) ? width.value
+                     : (resolvedWidthGrow ? std::max(0.0f, remainingW) : 0.0f);
+        state.outerH = (height.mode == ForgeSizingMode::Fixed) ? height.value
+                     : (resolvedHeightGrow ? std::max(0.0f, remainingH) : 0.0f);
+        if (width.mode == ForgeSizingMode::Fixed)
+        {
+            state.contentW = std::max(0.0f,width.value - 24.0f);
+        }
+        else if(width.mode == ForgeSizingMode::Grow)
+        {
+            state.contentW = hasRemainingW ? std::max(0.0f,remainingW - 24.0f) : 300.0f;
+        }
+        else 
+        {
+            state.contentW = 300.0f;
+        }
+        if (height.mode == ForgeSizingMode::Fixed)
+        {
+            state.contentH = std::max(0.0f,height.value - 24.0f);
+        }
+        else if(height.mode == ForgeSizingMode::Grow)
+        {
+            state.contentH = hasRemainingH ? std::max(0.0f,remainingH - 24.0f) : 0.0f;
+        }
+        else 
+        {
+            state.contentH = 0.0f;
+        }
         state.maxCrossUsed = 0.0f;
         state.gap = c->GetTheme().itemSpacing;
         state.isRow = false;
         state.alignment = ForgeAlignment::Start;
+        state.widthConcrete = (width.mode == ForgeSizingMode::Fixed) || resolvedWidthGrow;
+        state.heightConcrete = (height.mode == ForgeSizingMode::Fixed) || resolvedHeightGrow;
     }
 
     return true;
@@ -718,7 +806,29 @@ void EndPanel(ForgeContext* ctx) {
         c->End();
     }
     if (g_ContainerStackDepth > 0) {
-        g_ContainerStackDepth--;
+        const ContainerLayoutState ended = g_ContainerStack[--g_ContainerStackDepth];
+        ContainerLayoutState* parent = ended.parent;
+        if (parent) {
+            float outerW = ended.outerW;
+            float outerH = ended.outerH;
+            if (outerW <= 0.0f && ended.maxCrossUsed > 0.0f) {
+                outerW = ended.maxCrossUsed + 24.0f;
+            }
+            if (outerH <= 0.0f && ended.curY > ended.startY) {
+                outerH = std::max(0.0f, (ended.curY - ended.startY) - ended.gap) + 24.0f;
+            }
+            if (parent->isRow) {
+                if (outerW > 0.0f) {
+                    parent->curX += outerW + parent->gap;
+                }
+                if (outerH > 0.0f && outerH > parent->lineMaxH) {
+                    parent->lineMaxH = outerH;
+                }
+            } else if (outerH > 0.0f) {
+                parent->curY += outerH + parent->gap;
+                parent->curX = parent->startX;
+            }
+        }
     }
 }
 
@@ -734,7 +844,11 @@ bool BeginCard(std::string_view idStr, const ForgeDimension& width, const ForgeP
 
     ContainerLayoutState* parent = CurrentContainer();
     const float fallbackW = (parent && parent->contentW > 0.0f) ? parent->contentW : 240.0f * uiScale;
-    float cardW = (width.mode == ForgeSizingMode::Fixed) ? (width.value * uiScale) : fallbackW;
+    float remainingW = 0.0f;
+    const bool hasRemainingW = ResolveRemainingRowWidth(parent, &remainingW);
+    const bool resolvedGrow = (width.mode == ForgeSizingMode::Grow && hasRemainingW);
+    float cardW = (width.mode == ForgeSizingMode::Fixed) ? (width.value * uiScale)
+                : (resolvedGrow ? std::max(0.0f, remainingW) : fallbackW);
     if (parent && parent->isRow) {
         cardW = ClampRowWidth(parent, cardW);
         if (HasRowFlag(parent->rowFlags, ForgeRowFlags::Wrap) && parent->contentW > 0.0f &&
@@ -785,8 +899,19 @@ bool BeginCard(std::string_view idStr, const ForgeDimension& width, const ForgeP
     }
     const uint32_t bgVertEnd = dl.GetVertexCount();
 
-    g_CardRuntimeStack[g_CardRuntimeDepth++] = { id, slotPos, cardW, pad, initialH, bgVertStart, bgVertEnd, usesSkin };
+    ForgeElementConfig config{};
+    config.layout.width = ForgeDimension::Px(cardW);
+    config.layout.height = ForgeDimension::Fit();
+    config.layout.padding = ForgeVec4(pad, pad, pad, pad);
+    config.layout.gap = theme.itemSpacing;
+    config.layout.direction = ForgeFlexDirection::Column;
+    const uint32_t layoutIndex = c->Begin(id, config);
+    g_CardRuntimeStack[g_CardRuntimeDepth++] = { id, slotPos, cardW, pad, initialH, bgVertStart, bgVertEnd, layoutIndex, usesSkin };
     PushContainerLayout(slotPos.x + pad, slotPos.y + pad, std::max(0.0f, cardW - pad * 2.0f), theme.itemSpacing, false);
+    if (ContainerLayoutState* card = CurrentContainer()) {
+        card->widthConcrete = true;
+        card->heightConcrete = false;
+    }
     return true;
 }
 
@@ -815,6 +940,8 @@ float EndCard(float* outHeight, ForgeContext* ctx) {
             }
         }
         c->RecordLastItem(frame.id, ForgeRect(frame.slotPos.x, frame.slotPos.y, frame.cardW, cardH), false, false, false);
+        c->GetStorage().SetHeight(frame.layoutIndex, cardH);
+        c->End();
     }
 
     if (CardHeightEntry* entry = FindOrAllocCardHeight(frame.id)) {
@@ -1285,6 +1412,8 @@ bool BeginWindow(std::string_view title, float* posX, float* posY, float* width,
         state.curY = state.startY;
         state.contentW = std::max(0.0f, *width - padX * 2.0f - sbReserve);
         state.contentH = std::max(0.0f, *height - headerH - padTop - padBottom);
+        state.widthConcrete = true;
+        state.heightConcrete = true;
         state.maxCrossUsed = 0.0f;
         state.gap = c->GetTheme().itemSpacing;
         state.isRow = false;
@@ -2849,6 +2978,7 @@ bool ModalDialog(std::string_view title, bool* isOpen, const ForgeDimension& wid
     c->RecordDebugRect(id, cardRect);
     PushContainerLayout(mx + 16.0f, my + headerH + 14.0f, std::max(0.0f, mw - 32.0f), theme.itemSpacing, false);
     CurrentContainer()->contentH = std::max(0.0f, mh - headerH - 28.0f);
+    CurrentContainer()->heightConcrete = true;
     ++g_ModalDepth;
     c->BeginInputWindow(id, openingThisFrame);
     return true;
@@ -2891,6 +3021,15 @@ bool BeginScrollViewStyled(std::string_view label, const ForgeDimension& width, 
     float w = (width.mode == ForgeSizingMode::Fixed) ? width.value : fallbackW;
     float h = (height.mode == ForgeSizingMode::Fixed) ? height.value : 400.0f;
 
+    float remainingW = 0.0f;
+    float remainingH = 0.0f;
+    const bool hasRemainingW = ResolveRemainingRowWidth(cont, &remainingW);
+    const bool hasRemainingH = ResolveRemainingColHeight(cont, &remainingH);
+    const bool resolvedWidthGrow = (width.mode == ForgeSizingMode::Grow && hasRemainingW);
+    const bool resolvedHeightGrow = (height.mode == ForgeSizingMode::Grow && hasRemainingH);
+    if (resolvedWidthGrow) w = std::max(0.0f, remainingW);
+    if (resolvedHeightGrow) h = std::max(0.0f, remainingH);
+
     ForgeVec2 pos = AllocateWidgetSlot(w, h);
     ForgeRect bounds(pos.x, pos.y, w, h);
     if (CanHover(c, bounds) && input.scrollDelta.y != 0.0f) {
@@ -2903,8 +3042,8 @@ bool BeginScrollViewStyled(std::string_view label, const ForgeDimension& width, 
     }
 
     ForgeElementConfig config{};
-    config.layout.width = width;
-    config.layout.height = height;
+    config.layout.width = resolvedWidthGrow ? ForgeDimension::Px(w) : width;
+    config.layout.height = resolvedHeightGrow ? ForgeDimension::Px(h) : height;
     config.layout.clipContent = true;
     config.layout.direction = ForgeFlexDirection::Column;
 
@@ -2927,6 +3066,8 @@ bool BeginScrollViewStyled(std::string_view label, const ForgeDimension& width, 
         state.gap = 4.0f;
         state.isRow = false;
         state.alignment = ForgeAlignment::Start;
+        state.widthConcrete = (width.mode == ForgeSizingMode::Fixed) || resolvedWidthGrow;
+        state.heightConcrete = (height.mode == ForgeSizingMode::Fixed) || resolvedHeightGrow;
     }
 
     if (g_ScrollViewDepth < FORGE_MAX_CONTAINER_DEPTH) {

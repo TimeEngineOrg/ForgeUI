@@ -15,6 +15,14 @@ extern void RegisterTest(const std::string& name, std::function<bool()> func);
     } g_register_##name; \
     bool Test_##name()
 
+static uint32_t FindStorageElement(const forge::ForgeContext& ctx, forge::ForgeID id) {
+    const forge::ForgeStorage& storage = ctx.GetStorage();
+    for (uint32_t i = 0; i < storage.Count(); ++i) {
+        if (storage.GetID(i) == id) return i;
+    }
+    return static_cast<uint32_t>(storage.Count());
+}
+
 FORGE_TEST(Widgets_ButtonInteraction) {
     forge::ForgeContext ctx;
     forge::SetCurrentContext(&ctx);
@@ -2842,6 +2850,7 @@ static bool Test_Widgets_BeginCardContentHugging() {
         forge::Button("One", forge::ForgeDimension::Px(80.0f), forge::ForgeDimension::Px(28.0f), {}, &ctx);
         forge::EndCard(&hSmall, &ctx);
     }
+
     yAfterSmall = forge::GetLayoutCursor().y;
 
     if (forge::BeginCard("LargeCard", forge::ForgeDimension::Px(260.0f), {}, 10.0f, &ctx)) {
@@ -2859,6 +2868,73 @@ static bool Test_Widgets_BeginCardContentHugging() {
     if (hLarge <= hSmall + 40.0f || hLarge >= 300.0f) return false;
     if (std::fabs((yAfterSmall - yStart) - (hSmall + gap)) > 1.0f) return false;
     return std::fabs((yAfterLarge - yAfterSmall) - (hLarge + gap)) <= 1.0f;
+}
+
+static bool Test_Widgets_GrowHeightInWindow() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+
+    float x = 20.0f;
+    float y = 20.0f;
+    float w = 400.0f;
+    float h = 300.0f;
+    bool open = true;
+
+    ctx.BeginFrame();
+    if (!forge::BeginWindow("GrowWindow", &x, &y, &w, &h, &open, {}, &ctx)) return false;
+    if (!forge::BeginPanel("GrowWindowPanel", forge::ForgeDimension::Grow(), forge::ForgeDimension::Grow(), {}, &ctx)) return false;
+    forge::EndPanel(&ctx);
+    forge::EndWindow(&ctx);
+    ctx.ComputeLayout(800.0f, 600.0f);
+
+    ctx.PushID("GrowWindow");
+    const forge::ForgeID panelId = ctx.GetID("GrowWindowPanel");
+    ctx.PopID();
+    const uint32_t panelIndex = FindStorageElement(ctx, panelId);
+    const forge::ForgeStorage& storage = ctx.GetStorage();
+    const forge::ForgeTheme& theme = ctx.GetTheme();
+    const float expectedW = w - theme.windowPaddingX * 2.0f;
+    const float expectedH = h - theme.windowHeaderHeight - theme.windowPaddingY * 2.0f;
+    const bool ok = panelIndex < storage.Count() &&
+                    std::fabs(storage.GetWidth(panelIndex) - expectedW) <= 0.5f &&
+                    std::fabs(storage.GetHeight(panelIndex) - expectedH) <= 0.5f;
+    ctx.EndFrame();
+    return ok;
+}
+
+static bool Test_Widgets_StackedSiblingGrowHeight() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+
+    ctx.BeginFrame();
+    if (!forge::BeginPanel("StackHost", forge::ForgeDimension::Px(400.0f), forge::ForgeDimension::Px(300.0f), {}, &ctx)) return false;
+    if (!forge::BeginPanel("StackFixed", forge::ForgeDimension::Px(200.0f), forge::ForgeDimension::Px(60.0f), {}, &ctx)) return false;
+    forge::EndPanel(&ctx);
+    if (!forge::BeginPanel("StackGrow", forge::ForgeDimension::Grow(), forge::ForgeDimension::Grow(), {}, &ctx)) return false;
+    forge::EndPanel(&ctx);
+    forge::EndPanel(&ctx);
+    ctx.ComputeLayout(800.0f, 600.0f);
+
+    ctx.PushID("StackHost");
+    const forge::ForgeID fixedId = ctx.GetID("StackFixed");
+    const forge::ForgeID growId = ctx.GetID("StackGrow");
+    ctx.PopID();
+    const uint32_t fixedIndex = FindStorageElement(ctx, fixedId);
+    const uint32_t growIndex = FindStorageElement(ctx, growId);
+    const forge::ForgeStorage& storage = ctx.GetStorage();
+    const float gap = ctx.GetTheme().itemSpacing;
+    const float hostInnerH = 300.0f - 24.0f;
+    const float expectedGrowH = hostInnerH - 60.0f - gap;
+    const float hostInnerW = 400.0f - 24.0f;
+    const bool ok = fixedIndex < storage.Count() && growIndex < storage.Count() &&
+                    std::fabs(storage.GetHeight(fixedIndex) - 60.0f) <= 0.5f &&
+                    std::fabs(storage.GetWidth(growIndex) - hostInnerW) <= 0.5f &&
+                    std::fabs(storage.GetHeight(growIndex) - expectedGrowH) <= 0.5f &&
+                    std::fabs(storage.GetY(growIndex) - (storage.GetY(fixedIndex) + 60.0f + gap)) <= 0.5f;
+    ctx.EndFrame();
+    return ok;
 }
 
 static bool Test_Widgets_RowWrapAndShrink() {
@@ -3211,6 +3287,8 @@ void RegisterWidgetsTests() {
     RegisterTest("Widgets_BorderAlphaPreservation", Test_Widgets_BorderAlphaPreservation);
     RegisterTest("Widgets_BeginCardContentHugging", Test_Widgets_BeginCardContentHugging);
     RegisterTest("Widgets_RowWrapAndShrink", Test_Widgets_RowWrapAndShrink);
+    RegisterTest("Widgets_GrowHeightInWindow", Test_Widgets_GrowHeightInWindow);
+    RegisterTest("Widgets_StackedSiblingGrowHeight", Test_Widgets_StackedSiblingGrowHeight);
     RegisterTest("Widgets_ConfigurableDockCaps", Test_Widgets_ConfigurableDockCaps);
     RegisterTest("Widgets_OverlayDrawListUnclippedAndAutoMerge", Test_Widgets_OverlayDrawListUnclippedAndAutoMerge);
     RegisterTest("Widgets_DockTabBarColorsAndOverflowScroll", Test_Widgets_DockTabBarColorsAndOverflowScroll);
