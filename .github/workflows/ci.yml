@@ -18,22 +18,43 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: "Windows (MSVC 2022 - DX11 default)"
+          - name: "Windows (MSVC - DX11 default)"
             os: windows-latest
+            toolchain: msvc
+            build_type: Release
+            cmake_flags: "-DFORGE_BUILD_TESTS=ON"
+          - name: "Windows (Clang-CL - DX11 default)"
+            os: windows-latest
+            toolchain: clang-cl
+            build_type: Release
+            cmake_flags: '-DFORGE_BUILD_TESTS=ON -DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /EHsc /D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"'
+          - name: "Windows (MinGW-w64 GCC - DX11 default)"
+            os: windows-latest
+            toolchain: mingw
             build_type: Release
             cmake_flags: "-DFORGE_BUILD_TESTS=ON"
           - name: "Ubuntu (GCC - Linux OpenGL default)"
             os: ubuntu-latest
+            toolchain: gcc
             build_type: Release
+            cxx_compiler: g++
+            c_compiler: gcc
             cmake_flags: "-DFORGE_BUILD_TESTS=ON -DFORGE_BUILD_WINDOWED_DEMO=ON"
           - name: "Ubuntu (Clang - Linux OpenGL default)"
             os: ubuntu-latest
+            toolchain: clang
             build_type: Release
             cxx_compiler: clang++
             c_compiler: clang
             cmake_flags: "-DFORGE_BUILD_TESTS=ON -DFORGE_BUILD_WINDOWED_DEMO=ON"
-          - name: "macOS (AppleClang - Metal only)"
-            os: macos-15-intel
+          - name: "macOS (Xcode / AppleClang - Metal only)"
+            os: macos-latest
+            toolchain: xcode
+            build_type: Release
+            cmake_flags: "-DFORGE_BUILD_TESTS=ON"
+          - name: "macOS (Homebrew Clang - Metal only)"
+            os: macos-latest
+            toolchain: macos-clang
             build_type: Release
             cmake_flags: "-DFORGE_BUILD_TESTS=ON"
 
@@ -41,11 +62,33 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Setup MSVC Developer Environment (Clang-CL)
+        if: matrix.toolchain == 'clang-cl'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install MinGW-w64 (MSYS2)
+        if: matrix.toolchain == 'mingw'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-binutils
+
       - name: Install Linux Dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+
+      - name: Install Homebrew LLVM (macOS Clang)
+        if: matrix.toolchain == 'macos-clang'
+        run: brew install llvm ninja
 
       - name: Verify macOS rejects OpenGL
         if: runner.os == 'macOS'
@@ -56,18 +99,57 @@ jobs:
           fi
           rm -rf build_reject_gl
 
-      - name: Configure CMake
+      # --- Standard (non-MinGW, non-Homebrew-Clang, non-Xcode) Configure/Build/Test ---
+      - name: Configure CMake (MSVC / Clang-CL / Linux)
+        if: matrix.toolchain != 'mingw' && matrix.toolchain != 'xcode' && matrix.toolchain != 'macos-clang'
         run: >
           cmake -B build
+          ${{ matrix.toolchain == 'clang-cl' && '-G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl' || '' }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           ${{ matrix.cxx_compiler && format('-DCMAKE_CXX_COMPILER={0} -DCMAKE_C_COMPILER={1}', matrix.cxx_compiler, matrix.c_compiler) || '' }}
           ${{ matrix.cmake_flags }}
 
+      - name: Configure CMake (macOS Xcode)
+        if: matrix.toolchain == 'xcode'
+        run: >
+          cmake -B build -G Xcode
+          ${{ matrix.cmake_flags }}
+
+      - name: Configure CMake (macOS Homebrew Clang)
+        if: matrix.toolchain == 'macos-clang'
+        run: |
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          SDKROOT="$(xcrun --show-sdk-path)"
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \
+            -DCMAKE_CXX_COMPILER="$LLVM_PREFIX/bin/clang++" \
+            -DCMAKE_OBJCXX_COMPILER="$LLVM_PREFIX/bin/clang++" \
+            -DCMAKE_OSX_SYSROOT="$SDKROOT" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$LLVM_PREFIX/lib/c++ -Wl,-rpath,$LLVM_PREFIX/lib/c++" \
+            ${{ matrix.cmake_flags }}
+
+      - name: Configure CMake (Windows MinGW-w64)
+        if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            ${{ matrix.cmake_flags }}
+
       - name: Build Targets
+        if: matrix.toolchain != 'mingw'
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
 
-      - name: Check Binary Backend Leaks (Windows DX11)
-        if: runner.os == 'Windows'
+      - name: Build Targets (MinGW-w64)
+        if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel
+
+      - name: Check Binary Backend Leaks (Windows MSVC / Clang-CL DX11)
+        if: matrix.toolchain == 'msvc' || matrix.toolchain == 'clang-cl'
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -82,10 +164,25 @@ jobs:
           if (-not ($deps -match 'd3d11\.dll')) { throw "ERROR: d3d11.dll missing from Windows binary" }
           if ($deps -match 'opengl32\.dll') { throw "ERROR: opengl32.dll leaked into Windows binary" }
 
+      - name: Check Binary Backend Leaks (Windows MinGW-w64 DX11)
+        if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: |
+          EXE=$(find build -name "ForgeCoreTests.exe" | head -n 1)
+          echo "Checking $EXE"
+          objdump -p "$EXE" | grep "DLL Name:" | tee deps.txt
+          grep -qi "d3d11\.dll" deps.txt || (echo "ERROR: d3d11.dll missing from Windows MinGW binary" && exit 1)
+          if grep -qi "opengl32\.dll" deps.txt; then
+            echo "ERROR: opengl32.dll leaked into Windows MinGW binary"
+            exit 1
+          fi
+
       - name: Check Binary Backend Leaks (macOS Metal)
         if: runner.os == 'macOS'
         run: |
-          otool -L build/tests/ForgeCoreTests | tee deps.txt
+          EXE=$(find build -name "ForgeCoreTests" -type f | head -n 1)
+          echo "Checking $EXE"
+          otool -L "$EXE" | tee deps.txt
           grep -qi "Metal.framework" deps.txt
           if grep -qi "OpenGL" deps.txt; then
             echo "ERROR: OpenGL leaked into macOS binary"
@@ -102,5 +199,12 @@ jobs:
           fi
 
       - name: Run Test Suite
+        if: matrix.toolchain != 'mingw'
+        working-directory: build
+        run: ctest --output-on-failure -C ${{ matrix.build_type }}
+
+      - name: Run Test Suite (MinGW-w64)
+        if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
         working-directory: build
         run: ctest --output-on-failure -C ${{ matrix.build_type }}
