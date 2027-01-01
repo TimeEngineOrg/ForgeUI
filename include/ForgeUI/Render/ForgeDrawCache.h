@@ -10,7 +10,9 @@ namespace forge {
 class ForgeContext;
 
 inline constexpr size_t FORGE_MAX_CACHED_REGIONS = 64;
-inline constexpr size_t FORGE_MAX_CACHED_CMDS_PER_REGION = 16;
+#ifndef FORGE_MAX_CACHED_CMDS_PER_REGION
+#define FORGE_MAX_CACHED_CMDS_PER_REGION 64u
+#endif
 
 struct ForgeCachedCmdSlice {
     ForgeShapeType shapeType = ForgeShapeType::Rectangle;
@@ -40,7 +42,8 @@ struct ForgeCachedRegion {
     uint32_t clipCapacity = 0;
     uint32_t clipCount = 0;
 
-    ForgeCachedCmdSlice cmds[FORGE_MAX_CACHED_CMDS_PER_REGION]{};
+    ForgeCachedCmdSlice* cmds = nullptr;
+    uint32_t cmdCapacity = 0;
     uint32_t cmdCount = 0;
     ForgeVec2 origin{0.0f, 0.0f};
     bool valid = false;
@@ -67,7 +70,8 @@ public:
 
     uint32_t GetHitCount() const noexcept { return m_hits; }
     uint32_t GetMissCount() const noexcept { return m_misses; }
-    void ResetStats() noexcept { m_hits = 0; m_misses = 0; }
+    uint32_t GetOverflowCount() const noexcept { return m_overflows; }
+    void ResetStats() noexcept { m_hits = 0; m_misses = 0; m_overflows = 0; }
 
 private:
     ForgeCachedRegion* FindOrAllocate(ForgeID id, uint64_t frameIndex) noexcept;
@@ -80,6 +84,7 @@ private:
     uint64_t m_activeKey = 0;
     uint32_t m_hits = 0;
     uint32_t m_misses = 0;
+    uint32_t m_overflows = 0;
 };
 
 bool BeginCachedRegion(ForgeID id, uint64_t contentHash, ForgeContext* ctx = nullptr) noexcept;
