@@ -2790,11 +2790,11 @@ bool CollapsingHeader(std::string_view label, bool defaultOpen, ForgeContext* ct
     return CollapsingHeader(label, state, c);
 }
 
-static bool g_ModalActive = false;
+static size_t g_ModalDepth = 0;
 
 bool ModalDialog(std::string_view title, bool* isOpen, const ForgeDimension& width, const ForgeDimension& height, ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
-    if (!c || !isOpen || !(*isOpen)) return false;
+    if (!c || !isOpen || !*isOpen || g_ContainerStackDepth >= FORGE_MAX_CONTAINER_DEPTH) return false;
 
     const ForgeID id = c->GetID(title);
     ForgeInputState& input = c->GetInput();
@@ -2807,20 +2807,24 @@ bool ModalDialog(std::string_view title, bool* isOpen, const ForgeDimension& wid
     const ForgeRect cardRect(mx, my, mw, mh);
 
     static ForgeID s_ModalId = FORGE_INVALID_ID;
-    static uint64_t s_ModalOpenFrame = 0;
-    const bool openingThisFrame = (s_ModalId != id || c->FrameIndex() > s_ModalOpenFrame + 1);
-    if (openingThisFrame) {
-        s_ModalId = id;
-        s_ModalOpenFrame = c->FrameIndex();
-    } else if (input.keyEscape || (input.mousePressed[0] && !cardRect.Contains(input.mousePos))) {
+    static uint64_t s_LastModalFrame = 0;
+    // Ignore the opening click only on the first frame of a continuous run.
+    const bool openingThisFrame = (s_ModalId != id || c->FrameIndex() > s_LastModalFrame + 1);
+    const bool outsideClick = input.mousePressed[0] && !cardRect.Contains(input.mousePos);
+    if (!openingThisFrame && (input.keyEscape || outsideClick)) {
+        if (outsideClick) input.mousePressed[0] = false;
+        input.keyEscape = false;
         *isOpen = false;
         s_ModalId = FORGE_INVALID_ID;
         return false;
     }
+    s_ModalId = id;
+    s_LastModalFrame = c->FrameIndex();
 
     c->SubmitHoveredWindow(id, ForgeRect(0.0f, 0.0f, vpW, vpH));
 
     const ForgeTheme& theme = c->GetTheme();
+    c->BeginOverlayDraw();
     ForgeDrawList& dl = c->GetDrawList();
     ForgeFont_MSDF& font = c->GetActiveFont();
 
@@ -2843,31 +2847,23 @@ bool ModalDialog(std::string_view title, bool* isOpen, const ForgeDimension& wid
                               13.0f, theme.textPrimary.ToRGBA8());
 
     c->RecordDebugRect(id, cardRect);
-    if (g_ContainerStackDepth < FORGE_MAX_CONTAINER_DEPTH) {
-        auto& state = g_ContainerStack[g_ContainerStackDepth++];
-        state.startX = mx + 16.0f;
-        state.startY = my + headerH + 14.0f;
-        state.curX = state.startX;
-        state.curY = state.startY;
-        state.contentW = std::max(0.0f, mw - 32.0f);
-        state.contentH = std::max(0.0f, mh - headerH - 28.0f);
-        state.maxCrossUsed = 0.0f;
-        state.gap = theme.itemSpacing;
-        state.isRow = false;
-        state.alignment = ForgeAlignment::Start;
-        g_ModalActive = true;
-        c->BeginInputWindow(id, openingThisFrame);
-    }
+    PushContainerLayout(mx + 16.0f, my + headerH + 14.0f, std::max(0.0f, mw - 32.0f), theme.itemSpacing, false);
+    CurrentContainer()->contentH = std::max(0.0f, mh - headerH - 28.0f);
+    ++g_ModalDepth;
+    c->BeginInputWindow(id, openingThisFrame);
     return true;
 }
 
 void EndModalDialog(ForgeContext* ctx) {
     ForgeContext* c = ctx ? ctx : GetCurrentContext();
     if (c) FlushPendingPopup(c);
-    if (g_ModalActive && g_ContainerStackDepth > 0) {
-        g_ContainerStackDepth--;
-        g_ModalActive = false;
-        if (c) c->EndInputWindow();
+    if (g_ModalDepth > 0) {
+        PopContainerLayout();
+        --g_ModalDepth;
+        if (c) {
+            c->EndInputWindow();
+            c->EndOverlayDraw();
+        }
     }
 }
 

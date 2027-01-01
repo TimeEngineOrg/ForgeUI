@@ -47,6 +47,92 @@ FORGE_TEST(Widgets_ButtonInteraction) {
     return true;
 }
 
+FORGE_TEST(Widgets_ModalEscapesScrollClip) {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+    bool open = true;
+    float scroll = 0.0f;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        ctx.BeginFrame();
+        if (!forge::BeginScrollView("Parent", forge::ForgeDimension::Px(120.0f),
+                                    forge::ForgeDimension::Px(80.0f), &scroll)) return false;
+        auto& parent = ctx.GetDrawList();
+        auto& overlay = ctx.GetOverlayDrawList();
+        const auto clip = parent.CurrentClipRect();
+        const uint32_t before = parent.GetVertexCount();
+        const bool shown = forge::ModalDialog("Overlay", &open);
+        const uint32_t afterCard = overlay.GetVertexCount();
+        if (shown) {
+            forge::Button("Inside modal");
+            forge::EndModalDialog();
+        }
+        const bool restored = &ctx.GetDrawList() == &parent && parent.CurrentClipRect().z == clip.z;
+        const bool unclipped = clip.z < 400.0f && afterCard > 0 && overlay.GetVertexCount() > afterCard &&
+                               parent.GetVertexCount() == before;
+        forge::EndScrollView();
+        ctx.EndFrame();
+        if (!shown || !restored || !unclipped) return false;
+        if (pass == 1 && ctx.GetFrameAllocCount() != 0) return false;
+    }
+    return true;
+}
+
+FORGE_TEST(Widgets_ModalConsumesOutsideClick) {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    auto& input = ctx.GetInput();
+    bool open = true;
+
+    ctx.BeginFrame();
+    // Avoid latching the backdrop as hovered, so the button can receive a leaked press.
+    input.mousePos = forge::ForgeVec2(-1.0f, -1.0f);
+    if (!forge::ModalDialog("Dismiss", &open)) return false;
+    forge::EndModalDialog();
+    ctx.EndFrame();
+
+    auto behind = [] {
+        return forge::Button("Behind", forge::ForgeDimension::Px(100.0f), forge::ForgeDimension::Px(30.0f));
+    };
+    ctx.BeginFrame();
+    input.mousePos = forge::ForgeVec2(50.0f, 15.0f);
+    input.mousePressed[0] = input.mouseDown[0] = true;
+    const bool shown = forge::ModalDialog("Dismiss", &open);
+    if (shown) forge::EndModalDialog();
+    behind();
+    const bool dismissed = !shown && !open && !input.mousePressed[0] && input.mouseDown[0];
+    const bool blocked = forge::IsItemHovered() && !forge::IsItemActive();
+    ctx.EndFrame();
+
+    ctx.BeginFrame();
+    input.mouseDown[0] = false;
+    input.mouseReleased[0] = true;
+    const bool clicked = behind();
+    ctx.EndFrame();
+    return dismissed && blocked && !clicked;
+}
+
+FORGE_TEST(Widgets_ModalConsumesEscape) {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    // Escape should work on either the second or the third frame of an open modal.
+    for (int delay : {1, 2}) {
+        bool open = true;
+        for (int frame = 0; frame <= delay; ++frame) {
+            ctx.BeginFrame();
+            ctx.GetInput().keyEscape = frame == delay;
+            const bool shown = forge::ModalDialog("Escape", &open);
+            if (shown) forge::EndModalDialog();
+            const bool ok = shown == (frame < delay) && open == shown &&
+                            !ctx.GetInput().keyEscape && !ctx.IsDrawingOverlay();
+            ctx.EndFrame();
+            if (!ok) return false;
+        }
+    }
+    return true;
+}
+
 FORGE_TEST(Widgets_SliderFloatClamping) {
     forge::ForgeContext ctx;
     forge::SetCurrentContext(&ctx);
@@ -3071,6 +3157,9 @@ static bool Test_Widgets_MaxWindowNameLenOverrideRoundTrip() {
 
 void RegisterWidgetsTests() {
     RegisterTest("Widgets_ButtonInteraction", Test_Widgets_ButtonInteraction);
+    RegisterTest("Widgets_ModalEscapesScrollClip", Test_Widgets_ModalEscapesScrollClip);
+    RegisterTest("Widgets_ModalConsumesOutsideClick", Test_Widgets_ModalConsumesOutsideClick);
+    RegisterTest("Widgets_ModalConsumesEscape", Test_Widgets_ModalConsumesEscape);
     RegisterTest("Widgets_SliderFloatClamping", Test_Widgets_SliderFloatClamping);
     RegisterTest("Widgets_SliderFloatNoCrossWindowCapture", Test_Widgets_SliderFloatNoCrossWindowCapture);
     RegisterTest("Widgets_CheckboxToggle", Test_Widgets_CheckboxToggle);
