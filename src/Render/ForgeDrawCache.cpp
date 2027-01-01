@@ -90,7 +90,7 @@ ForgeDrawCache::ForgeDrawCache(ForgeDrawCache&& other) noexcept
     , m_misses(other.m_misses) {
     for (size_t i = 0; i < FORGE_MAX_CACHED_REGIONS; ++i) {
         m_regions[i] = other.m_regions[i];
-        other.m_regions[i] = {};
+        other.m_regions[i] = ForgeCachedRegion{};
     }
     if (other.m_activeRegion) {
         ptrdiff_t idx = other.m_activeRegion - other.m_regions;
@@ -106,7 +106,7 @@ ForgeDrawCache& ForgeDrawCache::operator=(ForgeDrawCache&& other) noexcept {
         for (size_t i = 0; i < FORGE_MAX_CACHED_REGIONS; ++i) {
             FreeRegionBuffers(m_regions[i]);
             m_regions[i] = other.m_regions[i];
-            other.m_regions[i] = {};
+            other.m_regions[i] = ForgeCachedRegion{};
         }
         m_activeCursor = other.m_activeCursor;
         m_activeKey = other.m_activeKey;
