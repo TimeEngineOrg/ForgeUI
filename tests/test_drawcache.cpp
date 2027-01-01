@@ -133,8 +133,51 @@ FORGE_TEST(Layout_IncrementalSkipsCleanSubtrees) {
     return storage.GetY(2) == 80.0f;
 }
 
+FORGE_TEST(DrawCache_CachesRegionsWithManyCommands) {
+    forge::ForgeContext ctx;
+    ctx.SetRootDimensions(800.0f, 600.0f);
+    const forge::ForgeID regionId = forge::HashString("many_cmds_region");
+
+    auto build = [&ctx]() {
+        // Overlapping rect + radial gauge forces a bucket flush each iteration -> many draw commands.
+        for (int i = 0; i < 36; ++i) {
+            ctx.GetDrawList().AddRect(forge::ForgeVec2(10, 10), forge::ForgeVec2(26, 26), 0xFFFFFFFFu);
+            ctx.GetDrawList().AddRadialGauge(forge::ForgeVec2(18, 18), 6.0f, 3.0f, 0.5f, 0xFF00FF00u);
+        }
+    };
+
+    int builds = 0;
+    ctx.BeginFrame();
+    if (forge::BeginCachedRegion(regionId, 42ULL, &ctx)) {
+        ++builds;
+        build();
+        forge::EndCachedRegion(&ctx);
+    }
+    const uint32_t v1 = ctx.GetDrawList().GetVertexCount();
+    const uint32_t i1 = ctx.GetDrawList().GetIndexCount();
+    const uint32_t c1 = ctx.GetDrawList().GetCommandCount();
+    ctx.EndFrame();
+    if (builds != 1 || c1 <= FORGE_MAX_CACHED_CMDS_PER_REGION) return false;
+
+    // Second frame: cache HIT replays the same geometry with zero rebuilds.
+    ctx.BeginFrame();
+    if (forge::BeginCachedRegion(regionId, 42ULL, &ctx)) {
+        ++builds;
+        forge::EndCachedRegion(&ctx);
+    }
+    const bool ok = builds == 1 &&
+                    ctx.GetDrawList().GetVertexCount() == v1 &&
+                    ctx.GetDrawList().GetIndexCount() == i1 &&
+                    ctx.GetDrawList().GetCommandCount() == c1 &&
+                    ctx.GetDrawCache().GetHitCount() == 1 &&
+                    ctx.GetDrawCache().GetOverflowCount() == 0;
+    ctx.EndFrame();
+    return ok;
+}
+
 void RegisterDrawCacheTests() {
     RegisterTest("DrawCache_MissHitAndInvalidate", Test_DrawCache_MissHitAndInvalidate);
     RegisterTest("DrawCache_SkipsCustomCallbacksAndRespectsResize", Test_DrawCache_SkipsCustomCallbacksAndRespectsResize);
+    RegisterTest("DrawCache_CachesRegionsWithManyCommands", Test_DrawCache_CachesRegionsWithManyCommands);
     RegisterTest("Layout_IncrementalSkipsCleanSubtrees", Test_Layout_IncrementalSkipsCleanSubtrees);
 }

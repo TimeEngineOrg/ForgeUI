@@ -87,7 +87,8 @@ ForgeDrawCache::ForgeDrawCache(ForgeDrawCache&& other) noexcept
     , m_activeCursor(other.m_activeCursor)
     , m_activeKey(other.m_activeKey)
     , m_hits(other.m_hits)
-    , m_misses(other.m_misses) {
+    , m_misses(other.m_misses)
+    , m_overflows(other.m_overflows) {
     for (size_t i = 0; i < FORGE_MAX_CACHED_REGIONS; ++i) {
         m_regions[i] = other.m_regions[i];
         other.m_regions[i] = ForgeCachedRegion{};
@@ -112,6 +113,7 @@ ForgeDrawCache& ForgeDrawCache::operator=(ForgeDrawCache&& other) noexcept {
         m_activeKey = other.m_activeKey;
         m_hits = other.m_hits;
         m_misses = other.m_misses;
+        m_overflows = other.m_overflows;
         m_activeRegion = nullptr;
         if (other.m_activeRegion) {
             ptrdiff_t idx = other.m_activeRegion - other.m_regions;
@@ -128,12 +130,15 @@ void ForgeDrawCache::FreeRegionBuffers(ForgeCachedRegion& r) noexcept {
     CacheAlignedFree(r.vertices);
     CacheAlignedFree(r.indices);
     CacheAlignedFree(r.clips);
+    CacheAlignedFree(r.cmds);
     r.vertices = nullptr;
     r.indices = nullptr;
     r.clips = nullptr;
+    r.cmds = nullptr;
     r.vertCapacity = 0;
     r.idxCapacity = 0;
     r.clipCapacity = 0;
+    r.cmdCapacity = 0;
     r.vertCount = 0;
     r.idxCount = 0;
     r.clipCount = 0;
@@ -240,8 +245,16 @@ void ForgeDrawCache::EndRegion(ForgeDrawList& drawList) noexcept {
 
     const uint32_t startCmdIdx = (m_activeCursor.commandCount > 0) ? (m_activeCursor.commandCount - 1) : 0;
     const uint32_t endCmdIdx = end.commandCount;
-    if (endCmdIdx <= startCmdIdx || (endCmdIdx - startCmdIdx) > FORGE_MAX_CACHED_CMDS_PER_REGION) {
+    if (endCmdIdx <= startCmdIdx) {
         r->valid = false;
+        return;
+    }
+
+    const uint32_t rawCmdCount = endCmdIdx - startCmdIdx;
+    const uint32_t neededCmdCapacity = (rawCmdCount > FORGE_MAX_CACHED_CMDS_PER_REGION) ? rawCmdCount : FORGE_MAX_CACHED_CMDS_PER_REGION;
+    if (!EnsureRegionBuffer(r->cmds, r->cmdCapacity, neededCmdCapacity)) {
+        r->valid = false;
+        m_overflows++;
         return;
     }
 
