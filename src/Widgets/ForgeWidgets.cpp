@@ -2506,6 +2506,12 @@ bool Dropdown(std::string_view label, int32_t* selectedIndex, const char* const*
         input.mousePressed[0] = false;
     }
 
+    // A caller may seed *isOpen = true before any popup became active; adopt it as the active popup
+    // instead of clearing it. A different active popup still takes precedence and closes this one.
+    if (*isOpen && g_ActivePopupId == FORGE_INVALID_ID) {
+        g_ActivePopupId = id;
+    }
+
     if (g_ActivePopupId != id) {
         *isOpen = false;
     }
