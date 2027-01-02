@@ -786,6 +786,100 @@ static bool Test_Widgets_DropdownChevronOrientation() {
     return true;
 }
 
+// Must run before every other test that opens a Dropdown (see RegisterWidgetsTests): g_ActivePopupId is a
+// file-static in ForgeWidgets.cpp that those tests leave pointing at their own dropdown, and the seeded-open
+// promotion under test only applies while no other popup is active.
+static bool Test_Widgets_DropdownInitialOpenPreserved() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(640.0f, 480.0f);
+
+    const char* items[] = {"Alpha", "Beta"};
+    int32_t seededSel = 0;
+    int32_t otherSel = 0;
+    // Seeded by the caller before frame 1, like --open-dropdown in WindowedDemo.
+    bool seededOpen = true;
+    bool otherOpen = false;
+
+    auto& input = ctx.GetInput();
+    const forge::ForgeVec2 outside(600.0f, 450.0f);
+    auto beginFrame = [&](bool pressed) -> bool {
+        ctx.BeginFrame();
+        input.mousePos = outside;
+        input.mousePressed[0] = pressed;
+        return forge::BeginPanel("InitialOpenPanel", forge::ForgeDimension::Px(320.0f), forge::ForgeDimension::Px(260.0f), {}, &ctx);
+    };
+    auto drawSeeded = [&]() {
+        forge::Dropdown("Seeded", &seededSel, items, 2, &seededOpen, forge::ForgeDimension::Px(200.0f), &ctx);
+    };
+    auto drawOther = [&]() {
+        forge::Dropdown("Other", &otherSel, items, 2, &otherOpen, forge::ForgeDimension::Px(200.0f), &ctx);
+    };
+    // EndPanel flushes the pending dropdown menu onto the overlay draw list and resolves outside clicks.
+    auto endFrame = [&]() -> uint32_t {
+        forge::EndPanel(&ctx);
+        const uint32_t overlayVerts = ctx.GetOverlayDrawList().GetVertexCount();
+        ctx.EndFrame();
+        return overlayVerts;
+    };
+
+    // Frame 1: the seeded state survives when no other popup is active, and its menu is drawn.
+    if (!beginFrame(false)) return false;
+    drawSeeded();
+    const bool keptOnFrame1 = seededOpen;
+    const uint32_t overlayBefore = ctx.GetOverlayDrawList().GetVertexCount();
+    const bool menuDrawn = endFrame() > overlayBefore;
+    if (!keptOnFrame1 || !menuDrawn) return false;
+
+    // Frame 2: no input, still open.
+    if (!beginFrame(false)) return false;
+    drawSeeded();
+    const bool keptOnFrame2 = seededOpen;
+    endFrame();
+    if (!keptOnFrame2) return false;
+
+    // Frame 3: clicking another Dropdown's trigger moves the active popup to it.
+    if (!beginFrame(true)) return false;
+    drawSeeded();
+    const forge::ForgeVec2 otherSlot = forge::GetLayoutCursor();
+    input.mousePos = forge::ForgeVec2(otherSlot.x + 40.0f, otherSlot.y + 14.0f);
+    drawOther();
+    const bool otherOpened = otherOpen;
+    endFrame();
+    if (!otherOpened) return false;
+
+    // Frame 4: the seeded Dropdown closes because another popup is active.
+    if (!beginFrame(false)) return false;
+    drawSeeded();
+    const bool seededClosed = !seededOpen;
+    drawOther();
+    const bool otherStillOpen = otherOpen;
+    endFrame();
+    if (!seededClosed || !otherStillOpen) return false;
+
+    // Frame 5: clicking outside closes the remaining popup and releases the active popup.
+    if (!beginFrame(true)) return false;
+    drawSeeded();
+    drawOther();
+    endFrame();
+    if (otherOpen) return false;
+
+    // Frame 6: with the active popup released, a seeded Dropdown opens again.
+    seededOpen = true;
+    if (!beginFrame(false)) return false;
+    drawSeeded();
+    const bool reopened = seededOpen;
+    endFrame();
+    if (!reopened) return false;
+
+    // Leave the active popup released for the tests that follow.
+    if (!beginFrame(true)) return false;
+    drawSeeded();
+    drawOther();
+    endFrame();
+    return !seededOpen && !otherOpen;
+}
+
 static bool Test_Widgets_WindowEdgeAndCornerResize() {
     forge::ForgeContext ctx;
     forge::SetCurrentContext(&ctx);
@@ -3165,6 +3259,8 @@ void RegisterWidgetsTests() {
     RegisterTest("Widgets_CheckboxToggle", Test_Widgets_CheckboxToggle);
     RegisterTest("Widgets_TextInputEditing", Test_Widgets_TextInputEditing);
     RegisterTest("Widgets_ScrollViewClipping", Test_Widgets_ScrollViewClipping);
+    // Keep ahead of the other Dropdown tests: see Test_Widgets_DropdownInitialOpenPreserved.
+    RegisterTest("Widgets_DropdownInitialOpenPreserved", Test_Widgets_DropdownInitialOpenPreserved);
     RegisterTest("Widgets_AdvancedSuiteDropdownAndTabs", Test_Widgets_AdvancedSuiteDropdownAndTabs);
     RegisterTest("Widgets_ThemePresets", Test_Widgets_ThemePresets);
     RegisterTest("Widgets_ContainerStackOverflowProtection", Test_Widgets_ContainerStackOverflowProtection);
