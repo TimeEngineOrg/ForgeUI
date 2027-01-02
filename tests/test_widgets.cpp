@@ -2937,6 +2937,44 @@ static bool Test_Widgets_StackedSiblingGrowHeight() {
     return ok;
 }
 
+static bool Test_Widgets_BeginScrollViewGrowBoth() {
+    forge::ForgeContext ctx;
+    forge::SetCurrentContext(&ctx);
+    ctx.SetRootDimensions(800.0f, 600.0f);
+    float scrollY = 0.0f;
+
+    ctx.BeginFrame();
+    if (!forge::BeginPanel("ScrollHost", forge::ForgeDimension::Px(400.0f), forge::ForgeDimension::Px(300.0f), {}, &ctx)) return false;
+    if (!forge::BeginScrollView("GrowScroll", forge::ForgeDimension::Grow(), forge::ForgeDimension::Grow(), &scrollY, &ctx)) return false;
+    if (!forge::BeginPanel("ScrollGrowPanel", forge::ForgeDimension::Grow(), forge::ForgeDimension::Grow(), {}, &ctx)) return false;
+    forge::EndPanel(&ctx);
+    forge::EndScrollView(&ctx);
+    forge::EndPanel(&ctx);
+    ctx.ComputeLayout(800.0f, 600.0f);
+
+    ctx.PushID("ScrollHost");
+    const forge::ForgeID scrollId = ctx.GetID("GrowScroll");
+    ctx.PushID("GrowScroll");
+    const forge::ForgeID panelId = ctx.GetID("ScrollGrowPanel");
+    ctx.PopID();
+    ctx.PopID();
+    const uint32_t scrollIndex = FindStorageElement(ctx, scrollId);
+    const uint32_t panelIndex = FindStorageElement(ctx, panelId);
+    const forge::ForgeStorage& storage = ctx.GetStorage();
+    const float hostInnerW = 400.0f - 24.0f;
+    const float hostInnerH = 300.0f - 24.0f;
+    const float sbReserve = ctx.GetTheme().scrollbarWidth + 2.0f;
+    const float innerW = hostInnerW - 8.0f - sbReserve;
+    const float innerH = hostInnerH - 8.0f;
+    const bool ok = scrollIndex < storage.Count() && panelIndex < storage.Count() &&
+                    std::fabs(storage.GetWidth(scrollIndex) - hostInnerW) <= 0.5f &&
+                    std::fabs(storage.GetHeight(scrollIndex) - hostInnerH) <= 0.5f &&
+                    std::fabs(storage.GetWidth(panelIndex) - innerW) <= 0.5f &&
+                    std::fabs(storage.GetHeight(panelIndex) - innerH) <= 0.5f;
+    ctx.EndFrame();
+    return ok;
+}
+
 static bool Test_Widgets_RowWrapAndShrink() {
     auto ctxPtr = std::make_unique<forge::ForgeContext>();
     forge::ForgeContext& ctx = *ctxPtr;
@@ -3289,6 +3327,7 @@ void RegisterWidgetsTests() {
     RegisterTest("Widgets_RowWrapAndShrink", Test_Widgets_RowWrapAndShrink);
     RegisterTest("Widgets_GrowHeightInWindow", Test_Widgets_GrowHeightInWindow);
     RegisterTest("Widgets_StackedSiblingGrowHeight", Test_Widgets_StackedSiblingGrowHeight);
+    RegisterTest("Widgets_BeginScrollViewGrowBoth", Test_Widgets_BeginScrollViewGrowBoth);
     RegisterTest("Widgets_ConfigurableDockCaps", Test_Widgets_ConfigurableDockCaps);
     RegisterTest("Widgets_OverlayDrawListUnclippedAndAutoMerge", Test_Widgets_OverlayDrawListUnclippedAndAutoMerge);
     RegisterTest("Widgets_DockTabBarColorsAndOverflowScroll", Test_Widgets_DockTabBarColorsAndOverflowScroll);

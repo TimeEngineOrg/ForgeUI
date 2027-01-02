@@ -205,7 +205,6 @@ struct ContainerLayoutState {
     uint32_t lineAutoSlotStart = 0;
     uint32_t autoSlotCount = 0;
     AutoRowSlot autoSlots[FORGE_MAX_AUTO_ROW_SLOTS]{};
-    ContainerLayoutState* parent = nullptr;
 };
 
 struct CardHeightEntry {
@@ -760,7 +759,6 @@ bool BeginPanel(std::string_view title, const ForgeDimension& width, const Forge
         state.startY = 12.0f;
         state.curX = state.startX;
         state.curY = state.startY;
-        state.parent = parent;
         state.outerW = (width.mode == ForgeSizingMode::Fixed) ? width.value
                      : (resolvedWidthGrow ? std::max(0.0f, remainingW) : 0.0f);
         state.outerH = (height.mode == ForgeSizingMode::Fixed) ? height.value
@@ -808,7 +806,7 @@ void EndPanel(ForgeContext* ctx) {
     }
     if (g_ContainerStackDepth > 0) {
         const ContainerLayoutState ended = g_ContainerStack[--g_ContainerStackDepth];
-        ContainerLayoutState* parent = ended.parent;
+        ContainerLayoutState* parent = CurrentContainer();
         if (parent) {
             float outerW = ended.outerW;
             float outerH = ended.outerH;
