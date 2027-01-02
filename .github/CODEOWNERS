@@ -1,0 +1,12 @@
+# Default owner for ForgeUI
+* @1SHAMAY1
+
+# Core, layout, and rendering backends
+/include/ForgeUI/Core/     @1SHAMAY1
+/include/ForgeUI/Backend/  @1SHAMAY1
+/src/Core/                 @1SHAMAY1
+/src/Backend/              @1SHAMAY1
+
+# CI and build configuration
+/.github/                  @1SHAMAY1
+/CMakeLists.txt            @1SHAMAY1
