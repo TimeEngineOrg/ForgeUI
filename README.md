@@ -3,7 +3,6 @@
 > **Flex-Oriented Real-time Graphical Engine for User Interfaces**  
 > A lightweight, data-oriented, immediate-mode C++20 GUI library for real-time creative tools, workstation apps, simulations, and game engines.
 
-[![CI](https://github.com/TimeEngineOrg/ForgeUI/actions/workflows/ci.yml/badge.svg)](https://github.com/TimeEngineOrg/ForgeUI/actions)
 [![Latest Release](https://img.shields.io/github/v/release/TimeEngineOrg/ForgeUI)](https://github.com/TimeEngineOrg/ForgeUI/releases/latest)
 ![C++20](https://img.shields.io/badge/c%2B%2B-20-blue.svg)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
